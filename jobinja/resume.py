@@ -2,7 +2,8 @@
 
 from dataclasses import dataclass
 from enum import StrEnum
-from pathlib import Path
+import os
+from pathlib import Path, PureWindowsPath
 import re
 import unicodedata
 from zipfile import BadZipFile
@@ -97,14 +98,17 @@ def extract_resume(path: str | Path, *, min_text_characters: int = 40) -> Extrac
 
 
 def resolve_archived_resume(root: Path, resume_path: str | None) -> Path | None:
-    """Return an existing regular file contained in the archive."""
+    """Resolve a readable, archive-relative regular file."""
     if not resume_path:
+        return None
+    relative = PureWindowsPath(resume_path)
+    if relative.anchor or ".." in relative.parts:
         return None
     try:
         root = root.resolve()
-        path = (root / resume_path).resolve()
-        if path.is_relative_to(root) and path.is_file():
+        path = (root / resume_path).resolve(strict=True)
+        if path.is_relative_to(root) and path.is_file() and os.access(path, os.R_OK):
             return path
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         return None
     return None

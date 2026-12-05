@@ -94,6 +94,8 @@ Open `data/demo/report.xlsx`. The demo generates a synthetic PDF and DOCX, extra
 
 The right-to-left workbook includes Persian headings, filters, score formatting, and resume links. Keep the report and its `resumes/` folder together when moving or sharing the demo. Verify the links using the HR workbook client and its shared-folder permissions before a live rollout.
 
+If an archived resume is unavailable, the next export keeps the application and its evaluation, and shows `فایل رزومه در دسترس نیست` in the resume column. Restoring the file brings back its hyperlink on the next export.
+
 Regenerate just the workbook from a saved snapshot without rerunning extraction or evaluation:
 
 ```python
@@ -208,4 +210,5 @@ Tests use synthetic documents and mock provider responses. They require no API k
 - [M9 final integration](docs/development/M9_FINAL_INTEGRATION.md)
 - [M10 full verification report](docs/development/M10_FULL_VERIFICATION.md)
 - [M11 recovery and regression report](docs/development/M11_FINDINGS_RESOLUTION_AND_REGRESSION.md)
+- [M12 Excel availability and regression report](docs/development/M12_EXCEL_RESUME_AVAILABILITY_AND_REGRESSION.md)
 - [Roadmap](docs/ROADMAP.md)

@@ -124,9 +124,6 @@ def collect_and_report(
             if record.checkpoint == Checkpoint.DOWNLOADED:
                 active = resolve_archived_resume(resume_root, record.resume_path)
                 if active is None:
-                    run.flag(key, ProcessingIssue(
-                        status="failed", reason="The archived resume is unavailable.",
-                    ))
                     continue
                 extracted = extract_resume(active)
                 if extracted.status != ExtractionStatus.EXTRACTED:

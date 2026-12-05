@@ -1,7 +1,7 @@
 from pathlib import Path
 from urllib.parse import unquote
 
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 import pytest
 
 from jobinja.demo import run_demo
@@ -33,7 +33,10 @@ def test_export_preserves_persian_and_literal_excel_text(tmp_path):
         assert sheet.sheet_view.rightToLeft
         assert sheet.freeze_panes == "A2"
         assert sheet.auto_filter.ref == "A1:I2"
-        assert sheet["A1"].value == "نام متقاضی"
+        assert tuple(cell.value for cell in sheet[1]) == (
+            "نام متقاضی", "عنوان شغل", "فایل رزومه", "خلاصه", "امتیاز",
+            "دلیل امتیاز", "اطلاعات نامشخص", "تاریخ درخواست", "وضعیت پردازش",
+        )
         assert sheet["A2"].value == "=1+1"
         assert sheet["A2"].data_type == "s"
         assert sheet["B2"].value == "کارشناس داده"
@@ -46,33 +49,78 @@ def test_export_preserves_persian_and_literal_excel_text(tmp_path):
         workbook.close()
 
 
-def test_failed_export_preserves_previous_workbook_and_can_be_retried(tmp_path):
+@pytest.mark.parametrize("failure_stage", ["save", "replace"])
+def test_failed_export_preserves_previous_workbook_and_can_be_retried(
+    tmp_path, monkeypatch, failure_stage
+):
     output = tmp_path / "report.xlsx"
     export_report([], output, resume_root=tmp_path)
     previous = output.read_bytes()
-    record = _record("missing.pdf")
+    record = _record("sample.pdf")
+    (tmp_path / "sample.pdf").touch()
 
-    with pytest.raises(FileNotFoundError):
-        export_report([record], output, resume_root=tmp_path)
+    def fail_save(workbook, path):
+        path.write_bytes(b"partial workbook")
+        raise OSError("simulated write failure")
+
+    def fail_replace(source, destination):
+        assert source.is_file()
+        raise OSError("simulated write failure")
+
+    with monkeypatch.context() as patch:
+        if failure_stage == "save":
+            patch.setattr(Workbook, "save", fail_save)
+        else:
+            patch.setattr("jobinja.reporting.os.replace", fail_replace)
+        with pytest.raises(OSError, match="simulated write failure"):
+            export_report([record], output, resume_root=tmp_path)
 
     assert output.read_bytes() == previous
-    (tmp_path / "missing.pdf").touch()
+    assert set(tmp_path.iterdir()) == {output, tmp_path / "sample.pdf"}
     export_report([record], output, resume_root=tmp_path)
-
     workbook = load_workbook(output)
     try:
         assert workbook.active.max_row == 2
+        assert workbook.active["C2"].hyperlink.target == "sample.pdf"
     finally:
         workbook.close()
 
 
-def test_export_refuses_resume_paths_outside_root(tmp_path):
+@pytest.mark.parametrize("path_kind", [
+    "absolute-in-root", "absolute-outside", "windows-absolute", "traversal", "external-symlink",
+    "symlink-loop", "directory", "invalid-name",
+])
+def test_export_refuses_unsafe_resume_links_without_dropping_rows(tmp_path, path_kind):
     root = tmp_path / "resumes"
     root.mkdir()
-    (tmp_path / "outside.pdf").touch()
+    outside = tmp_path / "outside.pdf"
+    inside = root / "inside.pdf"
+    outside.touch()
+    inside.touch()
+    (root / "outside-link.pdf").symlink_to(outside)
+    (root / "loop.pdf").symlink_to("loop.pdf")
+    (root / "directory.pdf").mkdir()
+    resume_path = {
+        "absolute-in-root": str(inside),
+        "absolute-outside": str(outside),
+        "windows-absolute": r"C:\archive\inside.pdf",
+        "traversal": "../outside.pdf",
+        "external-symlink": "outside-link.pdf",
+        "symlink-loop": "loop.pdf",
+        "directory": "directory.pdf",
+        "invalid-name": "invalid\x00.pdf",
+    }[path_kind]
 
-    with pytest.raises(ValueError, match="inside"):
-        export_report([_record("../outside.pdf")], tmp_path / "report.xlsx", resume_root=root)
+    output = export_report([_record(resume_path)], tmp_path / "report.xlsx", resume_root=root)
+    workbook = load_workbook(output)
+    try:
+        sheet = workbook.active
+        assert sheet.max_row == 2 and sheet["B2"].value == "کارشناس داده"
+        assert sheet["C2"].value == "فایل رزومه در دسترس نیست"
+        assert sheet["C2"].hyperlink is None
+        assert str(tmp_path) not in str(list(sheet.values))
+    finally:
+        workbook.close()
 
 
 def test_demo_is_repeatable_and_exports_two_original_resumes(tmp_path):
@@ -97,5 +145,109 @@ def test_demo_is_repeatable_and_exports_two_original_resumes(tmp_path):
             ]
             assert {target.suffix for target in targets} == {".pdf", ".docx"}
             assert all(target.is_file() for target in targets)
+        finally:
+            workbook.close()
+
+
+@pytest.mark.parametrize("suffix", [".pdf", ".docx"])
+def test_missing_resume_keeps_row_and_restoring_it_restores_link(tmp_path, suffix):
+    record = _record(f"نمونه #1{suffix}")
+    original = tmp_path / record.resume_path
+    output = tmp_path / "report.xlsx"
+
+    for available in (False, True):
+        if available:
+            original.touch()
+        export_report([record], output, resume_root=tmp_path)
+        workbook = load_workbook(output)
+        try:
+            sheet = workbook.active
+            assert sheet.max_row == 2
+            assert sheet["A2"].value == record.application.candidate_name
+            assert sheet["I2"].value == "دانلودشده"
+            cell = sheet["C2"]
+            if available:
+                assert cell.value == "باز کردن رزومه"
+                target = cell.hyperlink.target
+                assert "%23" in target and "%20" in target
+                assert not Path(target).is_absolute()
+                assert output.parent / unquote(target) == original
+            else:
+                assert cell.value == "فایل رزومه در دسترس نیست"
+                assert cell.hyperlink is None
+        finally:
+            workbook.close()
+
+
+@pytest.mark.parametrize("resume_path", [None, ""])
+def test_unset_resume_path_keeps_application_without_link(tmp_path, resume_path):
+    record = ApplicationRecord(application=_record("sample.pdf").application)
+    record = record.model_copy(update={"resume_path": resume_path})
+    output = export_report([record], tmp_path / "report.xlsx", resume_root=tmp_path)
+    workbook = load_workbook(output)
+    try:
+        assert workbook.active.max_row == 2
+        assert workbook.active["C2"].value == "فایل رزومه در دسترس نیست"
+        assert workbook.active["C2"].hyperlink is None
+    finally:
+        workbook.close()
+
+
+def test_unreadable_archived_file_is_not_linked(tmp_path, monkeypatch):
+    original = tmp_path / "unreadable.pdf"
+    original.touch()
+    monkeypatch.setattr("jobinja.resume.os.access", lambda filename, mode: False)
+    output = export_report([_record(original.name)], tmp_path / "report.xlsx", resume_root=tmp_path)
+    workbook = load_workbook(output)
+    try:
+        assert workbook.active["C2"].value == "فایل رزومه در دسترس نیست"
+        assert workbook.active["C2"].hyperlink is None
+    finally:
+        workbook.close()
+
+
+@pytest.mark.parametrize("missing_count", [1, 2])
+def test_collection_report_preserves_evaluations_with_unavailable_archives(tmp_path, missing_count):
+    report = run_demo(tmp_path)
+    store = JsonApplicationStore(tmp_path / "demo-applications.json")
+    records = store.records()
+    before = store.path.read_bytes()
+    originals = [tmp_path / "resumes" / record.resume_path for record in records]
+    saved = {path: path.read_bytes() for path in originals[:missing_count]}
+    baseline = load_workbook(report)
+    try:
+        baseline_rows = list(baseline.active.values)
+    finally:
+        baseline.close()
+
+    for path in saved:
+        path.unlink()
+    for restored in (False, True):
+        if restored:
+            for path, content in saved.items():
+                path.write_bytes(content)
+        run_demo(tmp_path)
+        assert store.path.read_bytes() == before
+        assert store.records() == records
+        workbook = load_workbook(report)
+        try:
+            sheet = workbook.active
+            current_rows = list(sheet.values)
+            assert len(current_rows) == 3 and current_rows[0] == baseline_rows[0]
+            assert sheet.sheet_view.rightToLeft and sheet.freeze_panes == "A2"
+            assert sheet.auto_filter.ref == "A1:I3"
+            rules, = sheet.conditional_formatting
+            assert str(rules.sqref) == "E2:E3"
+            for index, original in enumerate(originals, start=2):
+                previous_row = baseline_rows[index - 1]
+                row = current_rows[index - 1]
+                assert row[:2] == previous_row[:2] and row[3:] == previous_row[3:]
+                cell = sheet[f"C{index}"]
+                if not restored and original in saved:
+                    assert cell.value == "فایل رزومه در دسترس نیست"
+                    assert cell.hyperlink is None
+                else:
+                    assert cell.value == "باز کردن رزومه"
+                    assert report.parent / unquote(cell.hyperlink.target) == original
         finally:
             workbook.close()

@@ -428,3 +428,26 @@ def test_recovery_accepts_existing_legacy_archive_and_distinct_application_ids(t
     assert all(record.checkpoint == Checkpoint.EXPORTED for record in records)
     assert (resume_root / legacy_name).read_bytes() == corrupt
     assert len({record.resume_path for record in records}) == 2
+
+
+def test_missing_downloaded_archive_does_not_change_checkpoint_or_issue(tmp_path, output):
+    item, = load_bundle(_manifest(tmp_path, jobs=("data",)))
+    store = output["store"]
+    with store.run() as run:
+        run.register(item.application)
+        downloaded = run.advance(item.application.key, Checkpoint.DOWNLOADED,
+                                 resume_path="missing.pdf")
+    before = store.path.read_bytes()
+
+    report = collect_and_report([item], **output, provider=FixtureProvider())
+
+    assert store.path.read_bytes() == before
+    assert store.records() == (downloaded,)
+    workbook = load_workbook(report)
+    try:
+        assert workbook.active.max_row == 2
+        assert workbook.active["C2"].value == "فایل رزومه در دسترس نیست"
+        assert workbook.active["C2"].hyperlink is None
+        assert workbook.active["I2"].value == "دانلودشده"
+    finally:
+        workbook.close()

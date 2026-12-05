@@ -16,3 +16,4 @@ Each milestone starts from the approved base, runs its acceptance checks, and ge
 | M9 Final integration (offline verified) | `feat/m9-final-integration` | Reproduce and document the full demonstration, including repeat scans, and record fixture and live results separately. |
 | M10 Full verification (offline verified) | `feat/m10-full-verification` | Rerun M0–M9, record reproducible findings, and verify offline acceptance independently of live readiness. |
 | M11 M10 findings and reliability (offline verified) | `feat/m11-m10-findings-hardening` | Preserve previous resume versions, recover corrected resumes after extraction failure, report actual file availability, and rerun full offline regression. |
+| M12 Excel availability (offline verified) | `feat/m12-excel-resume-availability` | Keep all rows when archived resumes are unavailable, restore links on regeneration, and preserve atomic export. |

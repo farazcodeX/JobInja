@@ -308,3 +308,42 @@ def test_scan_surfaces_conflict_after_successful_extraction(settings, tmp_path):
         assert detail["issue"]["reason"].startswith("The incoming resume differs")
         with client.get(detail["resume_url"], headers=AUTH) as response:
             assert response.data.startswith(b"%PDF")
+
+
+def test_scan_refreshes_mixed_resume_links_and_keeps_saved_applications(tmp_path, monkeypatch):
+    from jobinja.demo import create_demo_app
+
+    monkeypatch.setenv("JOBINJA_API_TOKEN", "synthetic-test-token")
+    output = tmp_path / "demo"
+    run_demo(output)
+    store = JsonApplicationStore(output / "demo-applications.json")
+    original, = (output / "resumes").glob("*.pdf")
+    saved_pdf = original.read_bytes()
+    snapshot = store.path.read_bytes()
+
+    with create_demo_app(output).test_client() as client:
+        for missing in (True, False):
+            if missing:
+                original.unlink()
+            else:
+                original.write_bytes(saved_pdf)
+            scan = client.post("/api/scan", headers=AUTH)
+            assert scan.status_code == 202
+            assert _wait(client, scan.headers["Location"])["status"] == "completed"
+            with client.get("/api/export", headers=AUTH) as response:
+                assert response.status_code == 200
+                workbook = load_workbook(BytesIO(response.data))
+                try:
+                    sheet = workbook.active
+                    assert sheet.max_row == 3
+                    assert [sheet["E2"].value, sheet["E3"].value] == [100, 100]
+                    assert sheet["C3"].hyperlink.target.endswith(".docx")
+                    if missing:
+                        assert sheet["C2"].value == "فایل رزومه در دسترس نیست"
+                        assert sheet["C2"].hyperlink is None
+                    else:
+                        assert sheet["C2"].hyperlink.target.endswith(".pdf")
+                finally:
+                    workbook.close()
+            assert store.path.read_bytes() == snapshot
+            assert client.get("/api/applications", headers=AUTH).json["total"] == 2

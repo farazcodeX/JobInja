@@ -12,6 +12,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
+from jobinja.resume import resolve_archived_resume
 from jobinja.storage import ApplicationRecord, Checkpoint
 
 
@@ -31,12 +32,10 @@ _STATUS_FA = {
 }
 
 
-def _resume_link(record: ApplicationRecord, resume_root: Path, workbook_dir: Path) -> str:
-    target = (resume_root / record.resume_path).resolve()
-    if not target.is_relative_to(resume_root):
-        raise ValueError("The resume path must stay inside the configured resume folder.")
-    if not target.is_file():
-        raise FileNotFoundError(f"Original resume is unavailable for {record.application.key!r}.")
+def _resume_link(resume_path: str | None, resume_root: Path, workbook_dir: Path) -> str | None:
+    target = resolve_archived_resume(resume_root, resume_path)
+    if target is None:
+        return None
     relative = Path(os.path.relpath(target, workbook_dir)).as_posix()
     return quote(relative, safe="/")
 
@@ -52,10 +51,11 @@ def _add_row(
     status = record.status
     if status == Checkpoint.EVALUATED.value:
         status = Checkpoint.EXPORTED.value
+    link = _resume_link(record.resume_path, resume_root, workbook_dir)
     sheet.append((
         application.candidate_name,
         application.job_title,
-        "باز کردن رزومه" if record.resume_path else None,
+        "باز کردن رزومه" if link else "فایل رزومه در دسترس نیست",
         evaluation.summary_fa if evaluation else None,
         evaluation.score if evaluation else None,
         evaluation.score_reason_fa if evaluation else None,
@@ -69,9 +69,9 @@ def _add_row(
             cell.data_type = "s"
             cell.alignment = Alignment(vertical="top", wrap_text=True)
 
-    if record.resume_path:
+    if link:
         cell = sheet.cell(sheet.max_row, 3)
-        cell.hyperlink = _resume_link(record, resume_root, workbook_dir)
+        cell.hyperlink = link
         cell.style = "Hyperlink"
 
 
@@ -82,7 +82,7 @@ def export_report(
     output = Path(output_path).resolve()
     if output.suffix.lower() != ".xlsx":
         raise ValueError("The report path must use the .xlsx extension.")
-    root = Path(resume_root).resolve()
+    root = Path(resume_root)
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "درخواست‌ها"
