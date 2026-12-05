@@ -13,4 +13,4 @@ Each milestone starts from the approved base, runs its acceptance checks, and ge
 | M6 Flask API (implemented) | `feat/m6-flask-backend` | Protected application data and scan endpoints, status by run ID, overlapping scans rejected. |
 | M7 Dashboard (implemented) | `feat/m7-frontend-dashboard` | Data-backed review views, filters, resume access, and manual scan status. |
 | M8 n8n (implemented) | `feat/m8-n8n-automation` | Import the workflow, trigger the same API on the Tehran schedule, and test completion and failure handling. |
-| M9 Final integration | `feat/m9-final-integration` | Reproduce and document the full demonstration, including repeat scans, and record fixture and live results separately. |
+| M9 Final integration (offline verified) | `feat/m9-final-integration` | Reproduce and document the full demonstration, including repeat scans, and record fixture and live results separately. |

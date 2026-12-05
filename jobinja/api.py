@@ -1,6 +1,7 @@
 """Protected Flask API for applications, reports, and collection runs."""
 
 from collections import Counter
+from collections.abc import Callable
 import hashlib
 from hmac import compare_digest
 import json
@@ -36,7 +37,12 @@ def _summary(record: ApplicationRecord) -> dict:
     }
 
 
-def create_app(config: dict | None = None) -> Flask:
+def create_app(
+    config: dict | None = None,
+    *,
+    store: JsonApplicationStore | None = None,
+    scan: Callable[[], int] | None = None,
+) -> Flask:
     app = Flask(__name__)
     app.config.from_mapping(
         API_TOKEN=os.getenv("JOBINJA_API_TOKEN"),
@@ -53,7 +59,8 @@ def create_app(config: dict | None = None) -> Flask:
     expected = f"Bearer {token}".encode()
 
     data_dir = Path(app.config["DATA_DIR"]).resolve()
-    store = JsonApplicationStore(data_dir / "applications.json")
+    if store is None:
+        store = JsonApplicationStore(data_dir / "applications.json")
     resume_root = data_dir / "resumes"
     report_path = data_dir / "report.xlsx"
     manifest = app.config["MANIFEST"]
@@ -160,9 +167,9 @@ def create_app(config: dict | None = None) -> Flask:
 
     @app.post("/api/scan")
     def start_scan():
-        if not manifest:
+        if scan is None and not manifest:
             abort(503, "Configure JOBINJA_MANIFEST before starting a scan.")
-        run, started = runs.start(process_scan)
+        run, started = runs.start(scan if scan is not None else process_scan)
         response = jsonify(run)
         response.headers["Location"] = url_for("scan_status", run_id=run["run_id"])
         return response, 202 if started else (503 if run["status"] == "failed" else 409)

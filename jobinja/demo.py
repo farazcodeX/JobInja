@@ -1,4 +1,4 @@
-"""Run the offline pipeline with generated sample resumes."""
+"""Run or serve the offline demo with generated sample resumes."""
 
 import argparse
 from datetime import datetime
@@ -8,7 +8,9 @@ from pathlib import Path
 
 from docx import Document
 import pymupdf
+from flask import Flask
 
+from jobinja.api import create_app
 from jobinja.collection import CollectedApplication, collect_and_report
 from jobinja.evaluation import Criterion, JobRubric
 from jobinja.storage import Application, JsonApplicationStore
@@ -47,6 +49,7 @@ def _write_resume(path: Path, text: str) -> None:
 
 def run_demo(output_dir: Path) -> Path:
     """Generate fixture files, resume any unfinished records, and rebuild the report."""
+    _check_demo_directory(output_dir)
     fixtures = (
         (
             "reporting", "کارشناس گزارش‌گیری", "نمونه یک", "sample-reporting.pdf",
@@ -85,11 +88,38 @@ def run_demo(output_dir: Path) -> Path:
     )
 
 
+def _check_demo_directory(output_dir: Path) -> None:
+    if (output_dir / "applications.json").exists():
+        raise ValueError("Choose a dedicated demo directory outside the bundle import output.")
+
+
+def create_demo_app(output_dir: Path) -> Flask:
+    """Serve the synthetic pipeline behind the same protected routes."""
+    output_dir = output_dir.resolve()
+    _check_demo_directory(output_dir)
+    store = JsonApplicationStore(output_dir / "demo-applications.json")
+
+    def scan_demo() -> int:
+        run_demo(output_dir)
+        return sum(record.issue is not None for record in store.records())
+
+    return create_app(
+        {"DATA_DIR": output_dir, "MANIFEST": None, "OPENAI_MODEL": None},
+        store=store, scan=scan_demo,
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, default=Path("data/demo"))
+    parser.add_argument("--serve", action="store_true", help="Serve the dashboard on loopback")
+    parser.add_argument("--port", type=int, default=3000, help="Local port for --serve")
     args = parser.parse_args()
-    print(run_demo(args.output_dir))
+    if args.serve:
+        app = create_demo_app(args.output_dir)
+        app.run(host="127.0.0.1", port=args.port, debug=False, use_reloader=False)
+    else:
+        print(run_demo(args.output_dir))
 
 
 if __name__ == "__main__":

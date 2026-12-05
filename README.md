@@ -104,6 +104,18 @@ records = JsonApplicationStore("data/demo/demo-applications.json").records()
 export_report(records, "data/demo/report.xlsx", resume_root="data/demo/resumes")
 ```
 
+### Demo the dashboard and n8n together
+
+Set `JOBINJA_API_TOKEN` to a private token in your shell. Start the synthetic dashboard on the local machine:
+
+```sh
+python -m jobinja.demo --serve --output-dir data/demo
+```
+
+Open the root URL printed by Flask and sign in. Use the scan button to generate and evaluate two synthetic resumes. Open a candidate, download the original, and export the Persian workbook. Run the scan again and verify the dashboard still shows two applications. The server uses deterministic fixture responses and requires no Jobinja or model credentials. Set `--port` if port 3000 is in use, or choose a fresh demo directory to start with an empty dashboard.
+
+For the n8n portion, import the workflow below and point it at this same demo server. Execute **Manual Test**. Reload the dashboard and sign in to see the latest run. Repeat the workflow to verify the application count stays unchanged. Use a separate data directory for authorized Jobinja bundles.
+
 ## Import an authorized Jobinja bundle
 
 Jobinja's supported export format remains unverified. If Bontech supplies an authorized export and original files, prepare the following **project-defined JSON manifest** alongside those files. Use the actual posting ID, application ID, job description, and approved versioned rubric. Each resume path is relative to the manifest.
@@ -139,7 +151,7 @@ The import copies originals, extracts text, and produces `data/jobinja/report.xl
 
 ## Run the Flask API
 
-Set `JOBINJA_API_TOKEN` to a private, randomly generated token through your environment. Use the same `JOBINJA_DATA_DIR` as the bundle import output directory. Set `JOBINJA_MANIFEST` to the authorized local manifest to enable scans. For approved live model use, set `JOBINJA_OPENAI_MODEL` and `OPENAI_API_KEY`; otherwise the scan stops at extraction and still updates the workbook.
+Use `.env.example` as a reference for the environment variables. Set `JOBINJA_API_TOKEN` to a private, randomly generated token through your environment. Use the same `JOBINJA_DATA_DIR` as the bundle import output directory. Set `JOBINJA_MANIFEST` to the authorized local manifest to enable scans. For approved live model use, set `JOBINJA_OPENAI_MODEL` and `OPENAI_API_KEY`; otherwise the scan stops at extraction and still updates the workbook.
 
 ```sh
 python -m flask --app jobinja.api:create_app run --host 127.0.0.1 --port 3000
@@ -191,4 +203,5 @@ Tests use synthetic documents and mock provider responses. They require no API k
 - [M6 Flask API](docs/development/M6_FLASK_BACKEND.md)
 - [M7 dashboard](docs/development/M7_FRONTEND_DASHBOARD.md)
 - [M8 n8n automation](docs/development/M8_N8N_AUTOMATION.md)
+- [M9 final integration](docs/development/M9_FINAL_INTEGRATION.md)
 - [Roadmap](docs/ROADMAP.md)
