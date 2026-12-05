@@ -1,0 +1,96 @@
+"""Extract and assess text from local resume files."""
+
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+import re
+import unicodedata
+from zipfile import BadZipFile
+
+from docx import Document
+from docx.opc.exceptions import PackageNotFoundError
+from docx.table import Table
+from docx.text.paragraph import Paragraph
+from lxml.etree import XMLSyntaxError
+import pymupdf
+
+
+class ExtractionStatus(StrEnum):
+    EXTRACTED = "extracted"
+    NEEDS_REVIEW = "needs_review"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class ExtractionResult:
+    status: ExtractionStatus
+    text: str = ""
+    reason: str | None = None
+
+
+def _read_pdf(path: Path) -> str:
+    with pymupdf.open(path) as document:
+        if not document.is_pdf:
+            raise ValueError("The file is not a PDF.")
+        if document.needs_pass:
+            raise ValueError("The PDF requires a password.")
+        return "\n\n".join(page.get_text(sort=True) for page in document)
+
+
+def _docx_text(blocks: list[Paragraph | Table]) -> list[str]:
+    parts = []
+    for block in blocks:
+        if isinstance(block, Paragraph):
+            parts.append(block.text)
+            continue
+        seen_cells = set()
+        for row in block.rows:
+            for cell in row.cells:
+                if cell._tc in seen_cells:
+                    continue
+                seen_cells.add(cell._tc)
+                parts.extend(_docx_text(list(cell.iter_inner_content())))
+    return parts
+
+
+def _read_docx(path: Path) -> str:
+    return "\n".join(_docx_text(list(Document(path).iter_inner_content())))
+
+
+def _normalize(text: str) -> str:
+    text = unicodedata.normalize("NFC", text)
+    lines = [re.sub(r"[^\S\n]+", " ", line).strip() for line in text.splitlines()]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+def extract_resume(path: str | Path, *, min_text_characters: int = 40) -> ExtractionResult:
+    """Read a PDF or DOCX and flag documents with sparse extractable text."""
+    if min_text_characters < 1:
+        raise ValueError("min_text_characters must be at least 1.")
+
+    path = Path(path)
+    reader = {".pdf": _read_pdf, ".docx": _read_docx}.get(path.suffix.lower())
+    if reader is None:
+        return ExtractionResult(ExtractionStatus.FAILED, reason="Use a PDF or DOCX file.")
+
+    try:
+        if path.stat().st_size == 0:
+            return ExtractionResult(ExtractionStatus.FAILED, reason="The file is empty.")
+        text = _normalize(reader(path))
+    except FileNotFoundError:
+        return ExtractionResult(ExtractionStatus.FAILED, reason="The file does not exist.")
+    except ValueError as error:
+        return ExtractionResult(ExtractionStatus.FAILED, reason=str(error))
+    except (
+        OSError, pymupdf.FileDataError, PackageNotFoundError, BadZipFile,
+        XMLSyntaxError, KeyError,
+    ):
+        return ExtractionResult(ExtractionStatus.FAILED, reason="Could not read the document.")
+
+    if sum(character.isalnum() for character in text) < min_text_characters:
+        return ExtractionResult(
+            ExtractionStatus.NEEDS_REVIEW,
+            text=text,
+            reason="Too little extractable text. Review the original document.",
+        )
+    return ExtractionResult(ExtractionStatus.EXTRACTED, text=text)
