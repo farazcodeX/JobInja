@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>بررسی رزومه‌ها | بن‌تک</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
+  <script defer src="{{ url_for('static', filename='dashboard.js') }}"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="frame masthead-content">
+      <div class="wordmark"><span class="mark" aria-hidden="true">ب</span> بن‌تک <span class="divider"></span> <span class="product">استخدام</span></div>
+      <button id="logout" type="button" class="quiet" hidden>خروج</button>
+    </div>
+  </header>
+  <main class="frame">
+    <section id="gate" class="gate" aria-labelledby="gate-title">
+      <h1 id="gate-title">بررسی رزومه‌ها</h1>
+      <p>برای دیدن درخواست‌ها، توکن دسترسی را وارد کنید.</p>
+      <form id="login">
+        <label for="token">توکن دسترسی</label>
+        <input id="token" type="password" dir="ltr" autocomplete="off" required>
+        <button class="primary" type="submit">ورود</button>
+        <p id="login-error" class="error" role="alert"></p>
+      </form>
+    </section>
+    <section id="workspace" hidden aria-labelledby="page-title">
+      <div class="page-heading">
+        <div><h1 id="page-title" tabindex="-1">بررسی رزومه‌ها</h1></div>
+        <div class="actions">
+          <button type="button" id="export" disabled>دریافت اکسل</button>
+          <button type="button" id="scan" class="primary">بررسی درخواست‌های جدید</button>
+        </div>
+      </div>
+      <p id="notice" class="notice" role="status" hidden></p>
+      <dl class="metrics" aria-label="آمار درخواست‌ها">
+        <div><dt>کل درخواست‌ها</dt><dd id="total">—</dd></div>
+        <div><dt>درخواست‌های جدید</dt><dd id="new">—</dd></div>
+        <div><dt>ارزیابی‌شده</dt><dd id="analyzed">—</dd></div>
+        <div><dt>در انتظار بررسی</dt><dd id="pending">—</dd></div>
+        <div><dt>میانگین امتیاز</dt><dd id="average">—</dd></div>
+      </dl>
+      <section class="applicants" aria-labelledby="applicants-title">
+        <div class="section-heading">
+          <h2 id="applicants-title">درخواست‌ها</h2>
+          <span id="result-count" class="muted" aria-live="polite"></span>
+        </div>
+        <form id="filters" class="filters">
+          <div class="filter-field">
+            <label for="filter-name">جست‌وجوی متقاضی</label>
+            <input id="filter-name" name="q" type="search" placeholder="نام متقاضی">
+          </div>
+          <div class="filter-field">
+            <label for="filter-job">عنوان شغل</label>
+            <select id="filter-job" name="job_title"><option value="">همه شغل‌ها</option></select>
+          </div>
+          <div class="filter-field">
+            <label for="filter-status">وضعیت</label>
+            <select id="filter-status" name="status"><option value="">همه وضعیت‌ها</option></select>
+          </div>
+          <div class="filter-field">
+            <label for="filter-sort">مرتب‌سازی</label>
+            <select id="filter-sort" name="sort">
+              <option value="">ترتیب ثبت</option>
+              <option value="score_desc">بیشترین امتیاز</option>
+              <option value="score_asc">کمترین امتیاز</option>
+            </select>
+          </div>
+        </form>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">متقاضی</th><th scope="col">عنوان شغل</th><th scope="col">امتیاز</th><th scope="col">وضعیت</th><th scope="col">تاریخ درخواست</th><th scope="col">جزئیات</th></tr></thead>
+            <tbody id="applicant-rows"></tbody>
+          </table>
+          <p id="list-message" class="list-message" role="status" hidden></p>
+        </div>
+      </section>
+    </section>
+  </main>
+  <dialog id="details" aria-labelledby="detail-title">
+    <div class="dialog-heading">
+      <h2 id="detail-title">جزئیات درخواست</h2>
+      <form method="dialog"><button class="quiet">بستن</button></form>
+    </div>
+    <div id="detail-body" class="detail-body"></div>
+  </dialog>
+</body>
+</html>
