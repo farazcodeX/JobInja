@@ -204,4 +204,5 @@ Tests use synthetic documents and mock provider responses. They require no API k
 - [M7 dashboard](docs/development/M7_FRONTEND_DASHBOARD.md)
 - [M8 n8n automation](docs/development/M8_N8N_AUTOMATION.md)
 - [M9 final integration](docs/development/M9_FINAL_INTEGRATION.md)
+- [M10 full verification report](docs/development/M10_FULL_VERIFICATION.md)
 - [Roadmap](docs/ROADMAP.md)
