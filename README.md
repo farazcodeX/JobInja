@@ -1,6 +1,6 @@
 # JobInja
 
-Bontech's resume review assistant will collect applications, prepare Persian evaluations, and generate an Excel workbook for HR. The current milestone, M2, adds job-specific Persian assessment to local PDF and DOCX extraction.
+Bontech's resume review assistant will collect applications, prepare Persian evaluations, and generate an Excel workbook for HR. The current milestone, M3, adds persistent application records and retry checkpoints to resume extraction and Persian evaluation.
 
 ## Install
 
@@ -54,6 +54,34 @@ Pass only usable extracted text to the evaluator. Remove unnecessary identifying
 
 Weights must total 100. Python awards full weight for supported criteria, half for partially supported criteria, and zero for explicit shortfalls or insufficient evidence. The result lists criteria with insufficient evidence and reports evidence coverage independently of the score. Quotes are checked against the supplied text. Recruiters should verify the interpretation and make the hiring decision. Invalid or incomplete provider responses raise an `EvaluationError` for retry or manual review.
 
+## Store applications locally
+
+The JSON store uses Linux/POSIX file locking. Keep its file in a private local data directory on the processing machine. The repository ignores `data/`.
+
+```python
+from jobinja.storage import Application, Checkpoint, JsonApplicationStore
+
+store = JsonApplicationStore("data/applications.json")
+candidate = Application(
+    source="fixture",
+    job_id="reporting",
+    application_id="sample-42",
+    candidate_name="متقاضی نمونه",
+    job_title="کارشناس گزارش‌گیری",
+    job_description="Build weekly reports.",
+)
+
+with store.run() as run:
+    record, created = run.register(candidate)
+    if record.checkpoint == Checkpoint.DISCOVERED:
+        # Advance after the original resume has been saved successfully.
+        run.advance(candidate.key, Checkpoint.DOWNLOADED, resume_path="resumes/sample.pdf")
+
+print(store.records()[0].status)
+```
+
+The combination of source, posting ID, and application ID identifies a record. Re-registering it returns the saved record. Each successful stage saves a checkpoint. Call `run.flag(...)` with a `ProcessingIssue` to record a failure or a review outcome while retaining that checkpoint. On retry, resume at the next stage. Treat `RunInProgress` as a busy result when another job owns the lock.
+
 ## Run tests
 
 ```sh
@@ -68,4 +96,5 @@ Tests use synthetic documents and mock provider responses. They require no API k
 - [M0 discovery](docs/development/M0_PROJECT_DISCOVERY.md)
 - [M1 resume processing](docs/development/M1_RESUME_PROCESSING.md)
 - [M2 AI evaluation](docs/development/M2_AI_EVALUATION.md)
+- [M3 JSON storage](docs/development/M3_JSON_STORAGE.md)
 - [Roadmap](docs/ROADMAP.md)
