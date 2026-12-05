@@ -9,7 +9,7 @@ import shutil
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from jobinja.collection import CollectedApplication, collect_and_report
+from jobinja.collection import CollectedApplication, collect_and_report, file_digest
 from jobinja.evaluation import JobRubric, NonEmpty
 from jobinja.openai_provider import OpenAIEvaluationProvider
 from jobinja.storage import Application, InvalidStore, JsonApplicationStore, RunInProgress
@@ -63,7 +63,8 @@ def load_bundle(manifest: Path) -> tuple[CollectedApplication, ...]:
                 applied_at=entry.applied_at,
             )
             results.append(CollectedApplication(
-                application, posting.rubric, relative.name, partial(shutil.copyfile, original)
+                application, posting.rubric, relative.name, partial(shutil.copyfile, original),
+                resume_digest=partial(file_digest, original),
             ))
     return tuple(results)
 

@@ -198,13 +198,15 @@ async function openDetails(id) {
       addDetail(body, "ارزیابی", "هنوز ارزیابی ثبت نشده است.");
     }
     if (item.issue) addDetail(body, "نیاز به پیگیری", item.issue.reason);
-    if (item.resume_url) {
+    if (item.resume_available && item.resume_url) {
       const button = element("button", "دریافت رزومه");
       button.type = "button";
       button.addEventListener("click", () => download(
         item.resume_url, null, button, body,
       ));
       body.append(button);
+    } else {
+      body.append(unavailableResume());
     }
   } catch (error) {
     if (current === session && version === detailVersion && details.open) {
@@ -213,11 +215,21 @@ async function openDetails(id) {
   }
 }
 
+function unavailableResume() {
+  const message = element("p", "فایل رزومه در دسترس نیست.", "muted");
+  message.setAttribute("role", "status");
+  return message;
+}
+
 async function download(path, filename, button, detailBody) {
   const current = session;
   button.disabled = true;
   try {
     const response = await request(path);
+    if (response.status === 404 && detailBody) {
+      if (current === session && button.isConnected) button.replaceWith(unavailableResume());
+      return;
+    }
     if (!response.ok) throw new Error("فایل در دسترس نیست یا دریافت آن ناموفق بود.");
     const blob = await response.blob();
     if (current !== session) return;

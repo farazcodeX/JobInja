@@ -101,7 +101,7 @@ def create_demo_app(output_dir: Path) -> Flask:
 
     def scan_demo() -> int:
         run_demo(output_dir)
-        return sum(record.issue is not None for record in store.records())
+        return sum(record.review_issue is not None for record in store.records())
 
     return create_app(
         {"DATA_DIR": output_dir, "MANIFEST": None, "OPENAI_MODEL": None},

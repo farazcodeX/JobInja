@@ -10,7 +10,7 @@ from tempfile import NamedTemporaryFile
 
 from jobinja.evaluation import EvaluationError, EvaluationProvider, JobRubric, evaluate_resume
 from jobinja.reporting import export_report
-from jobinja.resume import ExtractionStatus, extract_resume
+from jobinja.resume import ExtractionStatus, extract_resume, resolve_archived_resume
 from jobinja.storage import Application, Checkpoint, JsonApplicationStore, ProcessingIssue
 
 
@@ -20,6 +20,7 @@ class CollectedApplication:
     rubric: JobRubric
     original_name: str
     copy_resume: Callable[[Path], None]
+    resume_digest: Callable[[], str] | None = None
 
     def __post_init__(self) -> None:
         if (self.application.job_id != self.rubric.job_id
@@ -27,16 +28,25 @@ class CollectedApplication:
             raise ValueError("The rubric must match the posting and job description.")
 
 
-def _save_original(item: CollectedApplication, root: Path) -> str:
+def file_digest(path: Path) -> str:
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def _save_original(item: CollectedApplication, root: Path, digest: str | None) -> str:
     suffix = Path(item.original_name).suffix.lower()
     if suffix not in {".pdf", ".docx"}:
         raise ValueError("Supported originals are PDF and DOCX.")
 
-    digest = hashlib.sha256(json.dumps(item.application.key).encode()).hexdigest()
-    filename = f"{digest}{suffix}"
+    identity = hashlib.sha256(json.dumps(item.application.key).encode()).hexdigest()
+    filename = f"{identity}-{digest}{suffix}" if digest else f"{identity}{suffix}"
     destination = root / filename
-    # A previous run may have published the file before saving its checkpoint.
-    if destination.is_file() and not destination.is_symlink() and destination.stat().st_size:
+    # Interrupted runs may have published these bytes before saving the checkpoint.
+    if destination.is_symlink():
+        raise OSError("The archive target is a symbolic link.")
+    if destination.is_file() and destination.stat().st_size:
+        if digest is not None and file_digest(destination) != digest:
+            raise OSError("The archive target contains different bytes.")
         return filename
 
     with NamedTemporaryFile(dir=root, suffix=suffix, delete=False) as temporary:
@@ -46,6 +56,8 @@ def _save_original(item: CollectedApplication, root: Path) -> str:
         with path.open("rb") as downloaded:
             if not os.fstat(downloaded.fileno()).st_size:
                 raise OSError("The downloaded file was empty.")
+            if digest is not None and hashlib.file_digest(downloaded, "sha256").hexdigest() != digest:
+                raise OSError("The source changed during collection.")
             os.fsync(downloaded.fileno())
         os.replace(path, destination)
     finally:
@@ -73,7 +85,8 @@ def collect_and_report(
 
             if record.checkpoint == Checkpoint.DISCOVERED:
                 try:
-                    filename = _save_original(item, resume_root)
+                    digest = item.resume_digest() if item.resume_digest else None
+                    filename = _save_original(item, resume_root, digest)
                 except ValueError:
                     run.flag(key, ProcessingIssue(
                         status="needs_review", reason="The original resume format is unsupported.",
@@ -85,9 +98,37 @@ def collect_and_report(
                     ))
                     continue
                 record = run.advance(key, Checkpoint.DOWNLOADED, resume_path=filename)
+            elif item.resume_digest is not None:
+                active = resolve_archived_resume(resume_root, record.resume_path)
+                try:
+                    digest = item.resume_digest()
+                    changed = file_digest(active) != digest if active is not None else None
+                except OSError:
+                    # An offline source can be removed after the original is archived.
+                    changed = None
 
+                if changed and record.checkpoint == Checkpoint.DOWNLOADED and record.issue:
+                    try:
+                        filename = _save_original(item, resume_root, digest)
+                    except (OSError, ValueError):
+                        run.flag(key, ProcessingIssue(
+                            status="failed", reason="The corrected resume could not be archived. Retry collection.",
+                        ))
+                        continue
+                    record = run.replace_failed_resume(key, filename)
+                elif changed is not None:
+                    record = run.set_resume_conflict(key, changed)
+
+            if record.resume_conflict:
+                continue
             if record.checkpoint == Checkpoint.DOWNLOADED:
-                extracted = extract_resume(resume_root / record.resume_path)
+                active = resolve_archived_resume(resume_root, record.resume_path)
+                if active is None:
+                    run.flag(key, ProcessingIssue(
+                        status="failed", reason="The archived resume is unavailable.",
+                    ))
+                    continue
+                extracted = extract_resume(active)
                 if extracted.status != ExtractionStatus.EXTRACTED:
                     run.flag(key, ProcessingIssue(
                         status=extracted.status.value, reason=extracted.reason,
@@ -108,6 +149,6 @@ def collect_and_report(
         records = store.records()
         report = export_report(records, report_path, resume_root=resume_root)
         for record in records:
-            if record.checkpoint == Checkpoint.EVALUATED and record.issue is None:
+            if record.checkpoint == Checkpoint.EVALUATED and record.review_issue is None:
                 run.advance(record.application.key, Checkpoint.EXPORTED)
         return report

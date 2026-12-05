@@ -187,3 +187,244 @@ def test_local_import_without_provider_prepares_text_for_later_evaluation(tmp_pa
     collect_and_report(items, **output, provider=FixtureProvider())
     record, = output["store"].records()
     assert record.checkpoint == Checkpoint.EXPORTED
+
+
+def test_corrected_cv_recovers_same_application_and_preserves_original(tmp_path, output):
+    original = tmp_path / "original.pdf"
+    corrupt = b"corrupt synthetic PDF"
+    original.write_bytes(corrupt)
+    manifest = _manifest(tmp_path, jobs=("data",))
+    bundle = json.loads(manifest.read_text())
+    posting = bundle["postings"][0]
+    posting["rubric"]["criteria"][0]["weight"] = 75
+    posting["rubric"]["criteria"].append(
+        {"id": "automation", "requirement": "Show formal automation training", "weight": 25}
+    )
+    manifest.write_text(json.dumps(bundle))
+
+    class MissingEvidenceProvider(FixtureProvider):
+        def assess(self, instructions, input_json):
+            response = json.loads(super().assess(instructions, input_json))
+            response["criteria"].append({
+                "criterion_id": "automation", "status": "insufficient_evidence", "evidence": "",
+            })
+            return json.dumps(response)
+
+    provider = MissingEvidenceProvider()
+
+    collect_and_report(load_bundle(manifest), **output, provider=provider)
+    failed, = output["store"].records()
+    assert (failed.checkpoint, failed.status, failed.evaluation) == (
+        Checkpoint.DOWNLOADED, "failed", None,
+    )
+    archived = output["resume_root"] / failed.resume_path
+    assert archived.read_bytes() == corrupt
+
+    _pdf(original)
+    report = collect_and_report(load_bundle(manifest), **output, provider=provider)
+    recovered, = output["store"].records()
+    assert recovered.application.key == failed.application.key
+    assert recovered.checkpoint == Checkpoint.EXPORTED
+    active = output["resume_root"] / recovered.resume_path
+    assert active != archived
+    assert archived.read_bytes() == corrupt
+    assert active.read_bytes() == original.read_bytes()
+    assert recovered.evaluation.score == 75
+    assert recovered.evaluation.missing_criterion_ids == ("automation",)
+
+    collect_and_report(load_bundle(manifest), **output, provider=provider)
+    assert output["store"].records() == (recovered,)
+    assert len(provider.rubrics) == 1
+    workbook = load_workbook(report)
+    try:
+        assert workbook.active.max_row == 2
+        assert workbook.active["E2"].value == 75
+        assert workbook.active["G2"].value == "automation"
+        assert workbook.active["C2"].hyperlink.target.endswith(active.name)
+    finally:
+        workbook.close()
+
+
+def test_completed_application_keeps_its_original_if_source_changes(tmp_path, output):
+    original = tmp_path / "original.pdf"
+    _pdf(original)
+    manifest = _manifest(tmp_path, jobs=("data",))
+    provider = FixtureProvider()
+    report = collect_and_report(load_bundle(manifest), **output, provider=provider)
+    completed, = output["store"].records()
+    old_bytes = original.read_bytes()
+
+    original.write_bytes(b"different synthetic bytes")
+    for _ in range(2):
+        collect_and_report(load_bundle(manifest), **output, provider=provider)
+        flagged, = output["store"].records()
+        assert flagged.checkpoint == Checkpoint.EXPORTED
+        assert flagged.status == "needs_review"
+        assert flagged.evaluation == completed.evaluation
+        assert flagged.resume_path == completed.resume_path
+        assert flagged.review_issue.reason.startswith("The incoming resume differs")
+
+    workbook = load_workbook(report)
+    try:
+        assert workbook.active.max_row == 2
+        assert workbook.active["I2"].value == "نیازمند بازبینی"
+    finally:
+        workbook.close()
+    assert len(provider.rubrics) == 1
+    assert {file.read_bytes() for file in output["resume_root"].iterdir()} == {old_bytes}
+
+    original.write_bytes(old_bytes)
+    collect_and_report(load_bundle(manifest), **output, provider=provider)
+    assert output["store"].records() == (completed,)
+
+
+def test_second_unreadable_version_still_fails_without_score(tmp_path, output):
+    original = tmp_path / "original.pdf"
+    manifest = _manifest(tmp_path, jobs=("data",))
+    provider = FixtureProvider()
+    filenames = set()
+    for data in (b"first unreadable version", b"second unreadable version"):
+        original.write_bytes(data)
+        collect_and_report(load_bundle(manifest), **output, provider=provider)
+        failed, = output["store"].records()
+        assert (failed.checkpoint, failed.status, failed.evaluation) == (
+            Checkpoint.DOWNLOADED, "failed", None,
+        )
+        archived = output["resume_root"] / failed.resume_path
+        filenames.add(archived)
+        assert archived.read_bytes() == data
+
+    assert len(filenames) == 2
+    assert {file.read_bytes() for file in filenames} == {
+        b"first unreadable version", b"second unreadable version",
+    }
+    assert provider.rubrics == []
+
+
+def test_recovery_keeps_checkpoint_when_source_changes_during_copy(tmp_path, output):
+    original = tmp_path / "original.pdf"
+    original.write_bytes(b"corrupt synthetic PDF")
+    manifest = _manifest(tmp_path, jobs=("data",))
+    collect_and_report(load_bundle(manifest), **output)
+    failed, = output["store"].records()
+
+    _pdf(original)
+    item, = load_bundle(manifest)
+
+    def inconsistent_copy(destination):
+        destination.write_bytes(b"different bytes than those hashed")
+
+    collect_and_report([replace(item, copy_resume=inconsistent_copy)], **output)
+    retained, = output["store"].records()
+    assert retained.resume_path == failed.resume_path
+    assert retained.checkpoint == Checkpoint.DOWNLOADED
+    assert retained.evaluation is None and retained.status == "failed"
+    assert len(list(output["resume_root"].iterdir())) == 1
+
+    collect_and_report(load_bundle(manifest), **output, provider=FixtureProvider())
+    recovered, = output["store"].records()
+    assert recovered.checkpoint == Checkpoint.EXPORTED
+
+
+def test_interruption_after_publishing_corrected_file_is_retryable(tmp_path, output, monkeypatch):
+    from os import replace as replace_file
+
+    original = tmp_path / "original.pdf"
+    original.write_bytes(b"corrupt synthetic PDF")
+    manifest = _manifest(tmp_path, jobs=("data",))
+    report = collect_and_report(load_bundle(manifest), **output)
+    before_report = report.read_bytes()
+    failed, = output["store"].records()
+    _pdf(original)
+
+    def interrupt_snapshot(source, destination):
+        if destination == output["store"].path:
+            raise OSError("simulated checkpoint interruption")
+        return replace_file(source, destination)
+
+    with monkeypatch.context() as patch:
+        patch.setattr("jobinja.storage.os.replace", interrupt_snapshot)
+        with pytest.raises(OSError, match="checkpoint interruption"):
+            collect_and_report(load_bundle(manifest), **output)
+
+    assert output["store"].records() == (failed,)
+    assert report.read_bytes() == before_report
+    versions = set(output["resume_root"].iterdir())
+    assert len(versions) == 2
+    item, = load_bundle(manifest)
+    duplicate_copy = Mock(side_effect=AssertionError("Already published bytes should be reused"))
+    collect_and_report(
+        [replace(item, copy_resume=duplicate_copy)], **output, provider=FixtureProvider()
+    )
+    duplicate_copy.assert_not_called()
+    recovered, = output["store"].records()
+    assert recovered.checkpoint == Checkpoint.EXPORTED
+    assert recovered.resume_path != failed.resume_path
+    assert set(output["resume_root"].iterdir()) == versions
+
+
+@pytest.mark.parametrize("target_kind", ["symlink", "unexpected-bytes"])
+def test_collection_refuses_to_replace_untrusted_archive_target(tmp_path, output, target_kind):
+    original = tmp_path / "original.pdf"
+    _pdf(original)
+    items = load_bundle(_manifest(tmp_path, jobs=("data",)))
+    store = output["store"]
+    resume_root = output["resume_root"]
+    report = collect_and_report(items, **output)
+    record, = store.records()
+
+    # Start a new store with an existing archive target, as after a write interruption.
+    fresh = output | {"store": JsonApplicationStore(tmp_path / "fresh.json")}
+    path = resume_root / record.resume_path
+    path.unlink()
+    replacement = tmp_path / "retained.bin"
+    replacement.write_bytes(b"unexpected retained bytes")
+    if target_kind == "symlink":
+        path.symlink_to(replacement)
+    else:
+        path.write_bytes(replacement.read_bytes())
+
+    assert collect_and_report(items, **fresh) == report
+    blocked, = fresh["store"].records()
+    assert blocked.checkpoint == Checkpoint.DISCOVERED and blocked.status == "failed"
+    assert path.read_bytes() == replacement.read_bytes() == b"unexpected retained bytes"
+
+
+def test_recovery_refuses_to_replace_a_successfully_extracted_resume(tmp_path, output):
+    _pdf(tmp_path / "original.pdf")
+    collect_and_report(load_bundle(_manifest(tmp_path, jobs=("data",))), **output)
+    extracted, = output["store"].records()
+    with output["store"].run() as run:
+        with pytest.raises(ValueError, match="unresolved extraction issue"):
+            run.replace_failed_resume(extracted.application.key, "replacement.pdf")
+    assert output["store"].records() == (extracted,)
+
+
+def test_recovery_accepts_existing_legacy_archive_and_distinct_application_ids(tmp_path, output):
+    original = tmp_path / "original.pdf"
+    corrupt = b"corrupt synthetic PDF"
+    original.write_bytes(corrupt)
+    manifest = _manifest(tmp_path, jobs=("data",))
+    store = output["store"]
+    resume_root = output["resume_root"]
+    collect_and_report(load_bundle(manifest), **output)
+    failed, = store.records()
+
+    legacy_name = failed.resume_path.split("-", 1)[0] + ".pdf"
+    (resume_root / failed.resume_path).rename(resume_root / legacy_name)
+    old_snapshot = json.loads(store.path.read_text())
+    old_snapshot["records"][0]["resume_path"] = legacy_name
+    store.path.write_text(json.dumps(old_snapshot))
+
+    bundle = json.loads(manifest.read_text())
+    applicants = bundle["postings"][0]["applications"]
+    applicants.append(applicants[0] | {"application_id": "app-2"})
+    manifest.write_text(json.dumps(bundle))
+    _pdf(original)
+    collect_and_report(load_bundle(manifest), **output, provider=FixtureProvider())
+
+    records = store.records()
+    assert {record.application.application_id for record in records} == {"app-1", "app-2"}
+    assert all(record.checkpoint == Checkpoint.EXPORTED for record in records)
+    assert (resume_root / legacy_name).read_bytes() == corrupt
+    assert len({record.resume_path for record in records}) == 2

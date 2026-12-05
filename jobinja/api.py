@@ -15,6 +15,7 @@ from werkzeug.exceptions import HTTPException
 from jobinja.collection import collect_and_report
 from jobinja.jobinja_export import load_bundle
 from jobinja.openai_provider import OpenAIEvaluationProvider
+from jobinja.resume import resolve_archived_resume
 from jobinja.scans import ScanRuns
 from jobinja.storage import ApplicationRecord, InvalidStore, JsonApplicationStore
 
@@ -23,7 +24,7 @@ def _application_id(record: ApplicationRecord) -> str:
     return hashlib.sha256(json.dumps(record.application.key).encode()).hexdigest()
 
 
-def _summary(record: ApplicationRecord) -> dict:
+def _summary(record: ApplicationRecord, *, resume_available: bool) -> dict:
     application = record.application
     return {
         "id": _application_id(record),
@@ -33,7 +34,7 @@ def _summary(record: ApplicationRecord) -> dict:
         "applied_at": application.applied_at.isoformat() if application.applied_at else None,
         "status": record.status,
         "score": record.evaluation.score if record.evaluation else None,
-        "resume_available": record.resume_path is not None,
+        "resume_available": resume_available,
     }
 
 
@@ -73,7 +74,7 @@ def create_app(
             load_bundle(Path(manifest)), store=store, resume_root=resume_root,
             report_path=report_path, provider=provider,
         )
-        return sum(record.issue is not None for record in store.records())
+        return sum(record.review_issue is not None for record in store.records())
 
     def find_record(application_id: str) -> ApplicationRecord:
         for record in store.records():
@@ -125,7 +126,7 @@ def create_app(
             total_applications=len(records),
             analyzed_applications=len(scores),
             new_applications=statuses["discovered"] + statuses["downloaded"],
-            pending_applications=sum(item.evaluation is None and item.issue is None for item in records),
+            pending_applications=sum(item.evaluation is None and item.review_issue is None for item in records),
             average_score=round(mean(scores), 2) if scores else None,
             statuses=dict(statuses),
         )
@@ -140,7 +141,9 @@ def create_app(
         if order not in (None, "score_asc", "score_desc"):
             abort(400, "Use score_asc or score_desc to sort by score.")
         items = [
-            _summary(record)
+            _summary(
+                record, resume_available=resolve_archived_resume(resume_root, record.resume_path) is not None
+            )
             for record in store.records()
             if query in record.application.candidate_name.casefold()
             and (job_id is None or record.application.job_id == job_id)
@@ -156,13 +159,15 @@ def create_app(
     @app.get("/api/applications/<application_id>")
     def application_details(application_id):
         record = find_record(application_id)
+        available = resolve_archived_resume(resume_root, record.resume_path) is not None
+        issue = record.review_issue
         return jsonify(
-            **_summary(record),
+            **_summary(record, resume_available=available),
             job_description=record.application.job_description,
             evaluation=record.evaluation.model_dump(mode="json") if record.evaluation else None,
-            issue=record.issue.model_dump() if record.issue else None,
+            issue=issue.model_dump() if issue else None,
             resume_url=url_for("download_resume", application_id=application_id)
-            if record.resume_path else None,
+            if available else None,
         )
 
     @app.post("/api/scan")
@@ -193,11 +198,12 @@ def create_app(
     @app.get("/api/resumes/<application_id>")
     def download_resume(application_id):
         record = find_record(application_id)
-        if not record.resume_path:
+        path = resolve_archived_resume(resume_root, record.resume_path)
+        if path is None:
             abort(404, "Resume not available.")
-        path = (resume_root / record.resume_path).resolve()
-        if not path.is_relative_to(resume_root.resolve()) or not path.is_file():
+        try:
+            return send_file(path, as_attachment=True, conditional=False)
+        except FileNotFoundError:
             abort(404, "Resume not available.")
-        return send_file(path, as_attachment=True, conditional=False)
 
     return app

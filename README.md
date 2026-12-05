@@ -149,6 +149,8 @@ python -m jobinja.jobinja_export /path/to/manifest.json --output-dir data/jobinj
 
 The import copies originals, extracts text, and produces `data/jobinja/report.xlsx`. If Bontech has approved the provider and prepared the applicant data for that provider, pass `--openai-model gpt-4.1-mini` with `OPENAI_API_KEY` configured securely to evaluate extracted records. Rerun against the same output directory to resume. Keep the manifest entries for unfinished records. Unsupported or corrupt originals and evaluation errors are recorded for review. Saved originals and bundles belong in private storage.
 
+If extraction failed or required review, supply the corrected resume under the same posting and application IDs, then rerun the import. A changed file is archived under a new name and retried on the existing record. The previous bytes stay in the archive. Resubmitting the same corrected file is safe. If extraction already succeeded and the incoming bytes differ, the record requires manual review and keeps the existing resume and evaluation. Resubmitting the archived version clears that conflict.
+
 ## Run the Flask API
 
 Use `.env.example` as a reference for the environment variables. Set `JOBINJA_API_TOKEN` to a private, randomly generated token through your environment. Use the same `JOBINJA_DATA_DIR` as the bundle import output directory. Set `JOBINJA_MANIFEST` to the authorized local manifest to enable scans. For approved live model use, set `JOBINJA_OPENAI_MODEL` and `OPENAI_API_KEY`; otherwise the scan stops at extraction and still updates the workbook.
@@ -157,7 +159,7 @@ Use `.env.example` as a reference for the environment variables. Set `JOBINJA_AP
 python -m flask --app jobinja.api:create_app run --host 127.0.0.1 --port 3000
 ```
 
-Open `/` on the running Flask service and enter the configured token. The dashboard reads current stats and applicants, supports search and filters, and shows Persian evaluations and evidence in the detail view. Use the scan action to import the configured bundle and poll progress. The browser keeps the token in memory for the current page. Reloading requires sign-in again.
+Open `/` on the running Flask service and enter the configured token. The dashboard reads current stats and applicants, supports search and filters, and shows Persian evaluations and evidence in the detail view. Use the scan action to import the configured bundle and poll progress. The browser keeps the token in memory for the current page. Reloading requires sign-in again. The details view shows an unavailable state if a resume is missing. If the file disappears after opening the details, a download attempt updates the state. Reopen details after restoring the file.
 
 All API endpoints require the `Authorization: Bearer <token>` header.
 
@@ -205,4 +207,5 @@ Tests use synthetic documents and mock provider responses. They require no API k
 - [M8 n8n automation](docs/development/M8_N8N_AUTOMATION.md)
 - [M9 final integration](docs/development/M9_FINAL_INTEGRATION.md)
 - [M10 full verification report](docs/development/M10_FULL_VERIFICATION.md)
+- [M11 recovery and regression report](docs/development/M11_FINDINGS_RESOLUTION_AND_REGRESSION.md)
 - [Roadmap](docs/ROADMAP.md)

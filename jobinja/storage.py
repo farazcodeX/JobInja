@@ -68,10 +68,21 @@ class ApplicationRecord(_StorageModel):
     extracted_text: NonEmpty | None = None
     evaluation: EvaluationResult | None = None
     issue: ProcessingIssue | None = None
+    resume_conflict: bool = Field(default=False, exclude_if=lambda value: not value)
+
+    @property
+    def review_issue(self) -> ProcessingIssue | None:
+        if self.resume_conflict:
+            return ProcessingIssue(
+                status="needs_review",
+                reason="The incoming resume differs from the archived resume. Review the conflict.",
+            )
+        return self.issue
 
     @property
     def status(self) -> str:
-        return self.issue.status if self.issue else self.checkpoint.value
+        issue = self.review_issue
+        return issue.status if issue else self.checkpoint.value
 
     @model_validator(mode="after")
     def check_checkpoint(self) -> "ApplicationRecord":
@@ -201,6 +212,28 @@ class _ApplicationRun:
             self._records[key].model_dump() | {"issue": issue}
         )
         return self._save(updated)
+
+    def replace_failed_resume(
+        self, key: tuple[str, str, str], resume_path: str
+    ) -> ApplicationRecord:
+        """Switch the active archive after extraction failed or required review."""
+        self._require_active()
+        record = self._records[key]
+        if record.checkpoint != Checkpoint.DOWNLOADED or record.issue is None:
+            raise ValueError("Only a resume with an unresolved extraction issue can be replaced.")
+        updated = ApplicationRecord.model_validate(
+            record.model_dump() | {"resume_path": resume_path, "issue": None, "resume_conflict": False}
+        )
+        return self._save(updated)
+
+    def set_resume_conflict(
+        self, key: tuple[str, str, str], conflict: bool
+    ) -> ApplicationRecord:
+        self._require_active()
+        record = self._records[key]
+        if record.resume_conflict == conflict:
+            return record
+        return self._save(record.model_copy(update={"resume_conflict": conflict}))
 
     def _save(self, record: ApplicationRecord) -> ApplicationRecord:
         updated = self._records | {record.application.key: record}
