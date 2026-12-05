@@ -1,6 +1,6 @@
 # JobInja
 
-Bontech's resume review assistant will collect applications, prepare Persian evaluations, and generate an Excel workbook for HR. The current milestone, M1, provides local text extraction for PDF and DOCX resumes.
+Bontech's resume review assistant will collect applications, prepare Persian evaluations, and generate an Excel workbook for HR. The current milestone, M2, adds job-specific Persian assessment to local PDF and DOCX extraction.
 
 ## Install
 
@@ -28,6 +28,32 @@ PDF text is extracted page by page. DOCX extraction covers body paragraphs and t
 
 The result includes text, status, and a reason when review or recovery is needed. By default, fewer than 40 letters or digits triggers `needs_review` and preserves any partial text. Use `min_text_characters` to adjust the threshold. Unreadable and unsupported files return `failed`. Scanned PDFs require manual review if they lack a usable text layer. OCR is deferred.
 
+## Evaluate against a job rubric
+
+Use an approved OpenAI model that supports structured output. Set `OPENAI_API_KEY` securely in your environment. Use synthetic data until Bontech approves a provider for applicant data.
+
+```python
+from jobinja.evaluation import Criterion, JobRubric, evaluate_resume
+from jobinja.openai_provider import OpenAIEvaluationProvider
+
+rubric = JobRubric(
+    job_id="reporting",
+    version="1",
+    description="Build Python reports and query relational data.",
+    criteria=(
+        Criterion(id="python", requirement="Build Python reports", weight=70),
+        Criterion(id="sql", requirement="Query relational data with SQL", weight=30),
+    ),
+)
+provider = OpenAIEvaluationProvider(model="gpt-4.1-mini")
+result = evaluate_resume("Built weekly reporting scripts in Python.", rubric, provider)
+print(result.model_dump_json(indent=2))
+```
+
+Pass only usable extracted text to the evaluator. Remove unnecessary identifying information before use. The evaluator masks common email and Iranian mobile patterns, with other personal details left to the caller.
+
+Weights must total 100. Python awards full weight for supported criteria, half for partially supported criteria, and zero for explicit shortfalls or insufficient evidence. The result lists criteria with insufficient evidence and reports evidence coverage independently of the score. Quotes are checked against the supplied text. Recruiters should verify the interpretation and make the hiring decision. Invalid or incomplete provider responses raise an `EvaluationError` for retry or manual review.
+
 ## Run tests
 
 ```sh
@@ -35,10 +61,11 @@ python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-Tests generate synthetic documents in temporary directories.
+Tests use synthetic documents and mock provider responses. They require no API key.
 
 ## Milestones
 
 - [M0 discovery](docs/development/M0_PROJECT_DISCOVERY.md)
 - [M1 resume processing](docs/development/M1_RESUME_PROCESSING.md)
+- [M2 AI evaluation](docs/development/M2_AI_EVALUATION.md)
 - [Roadmap](docs/ROADMAP.md)
