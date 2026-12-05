@@ -1,11 +1,11 @@
 # Development roadmap
 
-Each milestone starts from the approved base, runs its acceptance checks, and gets a focused branch and a report under `docs/development/`. Push the branch for review and verify the remote SHA. Continue to the next dependent milestone after the merge or an explicit decision on its base.
+Each milestone starts from the approved base, runs its acceptance checks, and gets a focused branch, a README update, and a report under `docs/development/`. Push the branch for review and verify the remote SHA. Continue to the next dependent milestone after the merge or an explicit decision on its base.
 
 | Milestone | Branch | Acceptance |
 | --- | --- | --- |
 | M0 Discovery | `feat/m0-project-discovery` | Planning and toolchain checks complete on this branch. Live access remains an M5 dependency. |
-| M1 Resume processing | `feat/m1-resume-processing` | Extract usable PDF and DOCX text. Flag invalid and low-text files for review. |
+| M1 Resume processing (implemented) | `feat/m1-resume-processing` | Extract usable PDF and DOCX text. Flag invalid and low-text files for review. |
 | M2 AI evaluation | `feat/m2-ai-evaluation` | Two job rubrics, validated Persian output, evidence, and deterministic weighted scoring tests. |
 | M3 JSON storage | `feat/m3-json-storage` | Persist job-scoped application identity, rule out duplicate records, and verify recovery from a failed stage. |
 | M4 Excel reporting | `feat/m4-excel-reporting` | One-command fixture-to-workbook demo. A second run keeps the row count unchanged. Verify shared-folder resume links. |
