@@ -2,42 +2,39 @@
 
 import argparse
 from datetime import datetime
+from functools import partial
 import json
 from pathlib import Path
 
 from docx import Document
 import pymupdf
 
-from jobinja.evaluation import Criterion, JobRubric, evaluate_resume
-from jobinja.reporting import export_report
-from jobinja.resume import ExtractionStatus, extract_resume
-from jobinja.storage import Application, Checkpoint, JsonApplicationStore, ProcessingIssue
+from jobinja.collection import CollectedApplication, collect_and_report
+from jobinja.evaluation import Criterion, JobRubric
+from jobinja.storage import Application, JsonApplicationStore
 
 
 class _FixtureProvider:
     name = "fixture"
     model = "offline-demo"
 
-    def __init__(self, evidence: str, summary: str, reason: str) -> None:
-        self.evidence = evidence
-        self.summary = summary
-        self.reason = reason
+    def __init__(self, examples: dict[str, tuple[str, str, str]]) -> None:
+        self.examples = examples
 
     def assess(self, instructions: str, input_json: str) -> str:
-        criteria = json.loads(input_json)["job_rubric"]["criteria"]
+        rubric = json.loads(input_json)["job_rubric"]
+        evidence, summary, reason = self.examples[rubric["job_id"]]
         return json.dumps({
-            "summary_fa": self.summary,
-            "score_reason_fa": self.reason,
+            "summary_fa": summary,
+            "score_reason_fa": reason,
             "criteria": [
-                {"criterion_id": item["id"], "status": "met", "evidence": self.evidence}
-                for item in criteria
+                {"criterion_id": item["id"], "status": "met", "evidence": evidence}
+                for item in rubric["criteria"]
             ],
         }, ensure_ascii=False)
 
 
 def _write_resume(path: Path, text: str) -> None:
-    if path.exists():
-        return
     if path.suffix == ".pdf":
         with pymupdf.open() as document:
             document.new_page().insert_text((72, 72), text)
@@ -64,46 +61,28 @@ def run_demo(output_dir: Path) -> Path:
             "رزومه تجربه مرتبط در نگهداری خطوط داده با اس‌کیو‌ال را مستند می‌کند.",
         ),
     )
-    resume_root = output_dir / "resumes"
-    store = JsonApplicationStore(output_dir / "demo-applications.json")
-    with store.run() as run:
-        resume_root.mkdir(parents=True, exist_ok=True)
-        for job_id, title, name, filename, evidence, summary, reason in fixtures:
-            application = Application(
-                source="fixture", job_id=job_id, application_id="sample-42",
-                candidate_name=name, job_title=title, job_description=title,
-                applied_at=datetime.fromisoformat("2026-01-15T10:00:00+03:30"),
-            )
-            record, _ = run.register(application)
-            if record.checkpoint == Checkpoint.DISCOVERED:
-                _write_resume(resume_root / filename, evidence)
-                record = run.advance(application.key, Checkpoint.DOWNLOADED, resume_path=filename)
-            if record.checkpoint == Checkpoint.DOWNLOADED:
-                extracted = extract_resume(resume_root / filename)
-                if extracted.status != ExtractionStatus.EXTRACTED:
-                    run.flag(application.key, ProcessingIssue(
-                        status=extracted.status.value, reason=extracted.reason,
-                    ))
-                    continue
-                record = run.advance(
-                    application.key, Checkpoint.EXTRACTED, extracted_text=extracted.text,
-                )
-            if record.checkpoint == Checkpoint.EXTRACTED:
-                rubric = JobRubric(
-                    job_id=job_id, version="demo-1", description=title,
-                    criteria=(Criterion(id=f"{job_id}-experience", requirement=title, weight=100),),
-                )
-                evaluated = evaluate_resume(
-                    record.extracted_text, rubric, _FixtureProvider(evidence, summary, reason)
-                )
-                run.advance(application.key, Checkpoint.EVALUATED, evaluation=evaluated)
+    items = []
+    examples = {}
+    for job_id, title, name, filename, evidence, summary, reason in fixtures:
+        application = Application(
+            source="fixture", job_id=job_id, application_id="sample-42",
+            candidate_name=name, job_title=title, job_description=title,
+            applied_at=datetime.fromisoformat("2026-01-15T10:00:00+03:30"),
+        )
+        rubric = JobRubric(
+            job_id=job_id, version="demo-1", description=title,
+            criteria=(Criterion(id=f"{job_id}-experience", requirement=title, weight=100),),
+        )
+        items.append(CollectedApplication(
+            application, rubric, filename, partial(_write_resume, text=evidence)
+        ))
+        examples[job_id] = (evidence, summary, reason)
 
-        records = store.records()
-        report = export_report(records, output_dir / "report.xlsx", resume_root=resume_root)
-        for record in records:
-            if record.checkpoint == Checkpoint.EVALUATED and record.issue is None:
-                run.advance(record.application.key, Checkpoint.EXPORTED)
-    return report
+    return collect_and_report(
+        items, store=JsonApplicationStore(output_dir / "demo-applications.json"),
+        resume_root=output_dir / "resumes", report_path=output_dir / "report.xlsx",
+        provider=_FixtureProvider(examples),
+    )
 
 
 def main() -> None:

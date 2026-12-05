@@ -1,6 +1,6 @@
 # Architecture
 
-One Python application processes applications from a synthetic fixture source or an authorized Jobinja collector. Both sources supply a source application ID, job ID, job description, and original CV metadata. The pipeline preserves the original, extracts text, assesses it against the associated rubric, persists progress, and regenerates the Persian Excel workbook from stored records.
+One processing pipeline accepts synthetic fixtures and a local, normalized bundle prepared from an authorized export. A direct Jobinja adapter remains pending access and contract verification. Both sources supply a source application ID, job ID, job description, and original CV metadata. The pipeline preserves the original, extracts text, assesses it against the associated rubric, persists progress, and regenerates the Persian Excel workbook from stored records.
 
 ## Processing and storage
 
