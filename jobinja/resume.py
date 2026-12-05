@@ -94,3 +94,17 @@ def extract_resume(path: str | Path, *, min_text_characters: int = 40) -> Extrac
             reason="Too little extractable text. Review the original document.",
         )
     return ExtractionResult(ExtractionStatus.EXTRACTED, text=text)
+
+
+def resolve_archived_resume(root: Path, resume_path: str | None) -> Path | None:
+    """Return an existing regular file contained in the archive."""
+    if not resume_path:
+        return None
+    try:
+        root = root.resolve()
+        path = (root / resume_path).resolve()
+        if path.is_relative_to(root) and path.is_file():
+            return path
+    except (OSError, RuntimeError):
+        return None
+    return None

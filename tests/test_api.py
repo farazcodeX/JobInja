@@ -190,6 +190,9 @@ def test_resume_cannot_escape_storage_directory(settings):
     (settings["DATA_DIR"] / "outside.pdf").write_bytes(b"synthetic outside file")
     with create_app(settings).test_client() as client:
         items = client.get("/api/applications", headers=AUTH).json["applications"]
+        assert items[0]["resume_available"] is False
+        detail = client.get(f"/api/applications/{items[0]['id']}", headers=AUTH).json
+        assert detail["resume_available"] is False and detail["resume_url"] is None
         assert client.get(f"/api/resumes/{items[0]['id']}", headers=AUTH).status_code == 404
 
 
@@ -237,3 +240,71 @@ def test_demo_refuses_to_use_bundle_import_directory(tmp_path):
 
     assert imported.read_text() == "existing data"
     assert not (tmp_path / "report.xlsx").exists()
+
+
+def test_resume_availability_tracks_removal_and_restoration(settings):
+    output = settings["DATA_DIR"]
+    run_demo(output)
+    (output / "demo-applications.json").rename(output / "applications.json")
+
+    with create_app(settings).test_client() as client:
+        records = client.get("/api/applications", headers=AUTH).json["applications"]
+        selected = next(record for record in records if record["job_id"] == "reporting")
+        detail_url = f"/api/applications/{selected['id']}"
+        detail = client.get(detail_url, headers=AUTH).json
+        resume_url = detail["resume_url"]
+        assert selected["resume_available"] and detail["resume_available"]
+        with client.get(resume_url, headers=AUTH) as response:
+            original = response.data
+            assert response.status_code == 200 and original.startswith(b"%PDF")
+        path, = (output / "resumes").glob("*.pdf")
+        path.unlink()
+
+        unavailable = client.get(detail_url, headers=AUTH).json
+        assert unavailable["resume_available"] is False
+        assert unavailable["resume_url"] is None
+        listing = client.get("/api/applications?job_id=reporting", headers=AUTH).json
+        assert listing["applications"][0]["resume_available"] is False
+        missing = client.get(resume_url, headers=AUTH)
+        assert missing.status_code == 404
+        assert str(output) not in missing.get_data(as_text=True)
+
+        path.write_bytes(original)
+        restored = client.get(detail_url, headers=AUTH).json
+        assert restored["resume_available"] is True and restored["resume_url"] == resume_url
+        assert client.get("/api/resumes/not-an-application", headers=AUTH).status_code == 404
+
+
+def test_download_returns_404_if_file_disappears_during_response(settings, monkeypatch):
+    output = settings["DATA_DIR"]
+    run_demo(output)
+    (output / "demo-applications.json").rename(output / "applications.json")
+
+    def vanished(*args, **kwargs):
+        raise FileNotFoundError("synthetic private path")
+
+    with create_app(settings).test_client() as client:
+        records = client.get("/api/applications", headers=AUTH).json["applications"]
+        detail = client.get(f"/api/applications/{records[0]['id']}", headers=AUTH).json
+        monkeypatch.setattr("jobinja.api.send_file", vanished)
+        response = client.get(detail["resume_url"], headers=AUTH)
+        assert response.status_code == 404
+        assert response.json == {"error": "Resume not available."}
+
+
+def test_scan_surfaces_conflict_after_successful_extraction(settings, tmp_path):
+    manifest = _manifest(tmp_path)
+    with create_app(settings | {"MANIFEST": manifest}).test_client() as client:
+        started = client.post("/api/scan", headers=AUTH)
+        assert _wait(client, started.headers["Location"])["status"] == "completed"
+
+        (tmp_path / "resume.pdf").write_bytes(b"synthetic conflicting replacement")
+        started = client.post("/api/scan", headers=AUTH)
+        run = _wait(client, started.headers["Location"])
+        assert (run["status"], run["applications_with_issues"]) == ("completed_with_issues", 1)
+        item, = client.get("/api/applications", headers=AUTH).json["applications"]
+        detail = client.get(f"/api/applications/{item['id']}", headers=AUTH).json
+        assert item["status"] == "needs_review"
+        assert detail["issue"]["reason"].startswith("The incoming resume differs")
+        with client.get(detail["resume_url"], headers=AUTH) as response:
+            assert response.data.startswith(b"%PDF")
