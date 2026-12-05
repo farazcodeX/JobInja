@@ -1,0 +1,118 @@
+"""Generate the Persian Excel report from a saved application snapshot."""
+
+from collections.abc import Iterable
+import os
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from urllib.parse import quote
+
+from openpyxl import Workbook
+from openpyxl.formatting.rule import ColorScaleRule
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.worksheet import Worksheet
+
+from jobinja.storage import ApplicationRecord, Checkpoint
+
+
+_HEADERS = (
+    "نام متقاضی", "عنوان شغل", "فایل رزومه", "خلاصه", "امتیاز",
+    "دلیل امتیاز", "اطلاعات نامشخص", "تاریخ درخواست", "وضعیت پردازش",
+)
+_WIDTHS = (24, 28, 18, 54, 12, 48, 30, 26, 22)
+_STATUS_FA = {
+    "discovered": "ثبت‌شده",
+    "downloaded": "دانلودشده",
+    "extracted": "متن استخراج شد",
+    "evaluated": "ارزیابی‌شده",
+    "exported": "صادرشده",
+    "needs_review": "نیازمند بازبینی",
+    "failed": "پردازش ناموفق",
+}
+
+
+def _resume_link(record: ApplicationRecord, resume_root: Path, workbook_dir: Path) -> str:
+    target = (resume_root / record.resume_path).resolve()
+    if not target.is_relative_to(resume_root):
+        raise ValueError("The resume path must stay inside the configured resume folder.")
+    if not target.is_file():
+        raise FileNotFoundError(f"Original resume is unavailable for {record.application.key!r}.")
+    relative = Path(os.path.relpath(target, workbook_dir)).as_posix()
+    return quote(relative, safe="/")
+
+
+def _add_row(
+    sheet: Worksheet, record: ApplicationRecord, resume_root: Path, workbook_dir: Path
+) -> None:
+    application = record.application
+    evaluation = record.evaluation
+    missing_info = None
+    if evaluation and evaluation.missing_criterion_ids:
+        missing_info = "، ".join(evaluation.missing_criterion_ids)
+    status = record.status
+    if status == Checkpoint.EVALUATED.value:
+        status = Checkpoint.EXPORTED.value
+    sheet.append((
+        application.candidate_name,
+        application.job_title,
+        "باز کردن رزومه" if record.resume_path else None,
+        evaluation.summary_fa if evaluation else None,
+        evaluation.score if evaluation else None,
+        evaluation.score_reason_fa if evaluation else None,
+        missing_info,
+        application.applied_at.isoformat() if application.applied_at else None,
+        _STATUS_FA[status],
+    ))
+    for cell in sheet[sheet.max_row]:
+        if isinstance(cell.value, str):
+            # Applicant-supplied values must remain literal Excel text.
+            cell.data_type = "s"
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+
+    if record.resume_path:
+        cell = sheet.cell(sheet.max_row, 3)
+        cell.hyperlink = _resume_link(record, resume_root, workbook_dir)
+        cell.style = "Hyperlink"
+
+
+def export_report(
+    records: Iterable[ApplicationRecord], output_path: str | Path, *, resume_root: str | Path
+) -> Path:
+    """Replace an XLSX report after all rows and resume links are ready."""
+    output = Path(output_path).resolve()
+    if output.suffix.lower() != ".xlsx":
+        raise ValueError("The report path must use the .xlsx extension.")
+    root = Path(resume_root).resolve()
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "درخواست‌ها"
+    sheet.sheet_view.rightToLeft = True
+    sheet.append(_HEADERS)
+    sheet.freeze_panes = "A2"
+    for column, width in enumerate(_WIDTHS, start=1):
+        sheet.column_dimensions[get_column_letter(column)].width = width
+    for cell in sheet[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill(fill_type="solid", fgColor="25445F")
+        cell.alignment = Alignment(horizontal="center")
+
+    for record in records:
+        _add_row(sheet, record, root, output.parent)
+    sheet.auto_filter.ref = sheet.dimensions
+    if sheet.max_row > 1:
+        sheet.conditional_formatting.add(
+            f"E2:E{sheet.max_row}",
+            ColorScaleRule(start_type="num", start_value=0, start_color="F8D7DA",
+                           end_type="num", end_value=100, end_color="CDEBD6"),
+        )
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=output.parent, suffix=".xlsx", delete=False) as temp:
+        temp_path = Path(temp.name)
+    try:
+        workbook.save(temp_path)
+        os.replace(temp_path, output)
+    finally:
+        workbook.close()
+        temp_path.unlink(missing_ok=True)
+    return output

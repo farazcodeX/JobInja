@@ -1,6 +1,6 @@
 # JobInja
 
-Bontech's resume review assistant will collect applications, prepare Persian evaluations, and generate an Excel workbook for HR. The current milestone, M3, adds persistent application records and retry checkpoints to resume extraction and Persian evaluation.
+Bontech's resume review assistant will collect applications, prepare Persian evaluations, and generate an Excel workbook for HR. The current milestone, M4, adds a Persian Excel workbook and a repeatable offline demo.
 
 ## Install
 
@@ -82,6 +82,28 @@ print(store.records()[0].status)
 
 The combination of source, posting ID, and application ID identifies a record. Re-registering it returns the saved record. Each successful stage saves a checkpoint. Call `run.flag(...)` with a `ProcessingIssue` to record a failure or a review outcome while retaining that checkpoint. On retry, resume at the next stage. Treat `RunInProgress` as a busy result when another job owns the lock.
 
+## Run the offline demo
+
+From the repository root, with the dependencies installed, run:
+
+```sh
+python -m jobinja.demo
+```
+
+Open `data/demo/report.xlsx`. The demo generates a synthetic PDF and DOCX, extracts their text, evaluates it using deterministic fixture responses, saves the records in JSON, and exports the workbook. Running the command again keeps one row per application. The demo requires no credentials or network requests. Use `--output-dir` to choose a dedicated demo folder.
+
+The right-to-left workbook includes Persian headings, filters, score formatting, and resume links. Keep the report and its `resumes/` folder together when moving or sharing the demo. Verify the links using the HR workbook client and its shared-folder permissions before a live rollout.
+
+Regenerate just the workbook from a saved snapshot without rerunning extraction or evaluation:
+
+```python
+from jobinja.reporting import export_report
+from jobinja.storage import JsonApplicationStore
+
+records = JsonApplicationStore("data/demo/demo-applications.json").records()
+export_report(records, "data/demo/report.xlsx", resume_root="data/demo/resumes")
+```
+
 ## Run tests
 
 ```sh
@@ -97,4 +119,5 @@ Tests use synthetic documents and mock provider responses. They require no API k
 - [M1 resume processing](docs/development/M1_RESUME_PROCESSING.md)
 - [M2 AI evaluation](docs/development/M2_AI_EVALUATION.md)
 - [M3 JSON storage](docs/development/M3_JSON_STORAGE.md)
+- [M4 Excel reporting](docs/development/M4_EXCEL_REPORTING.md)
 - [Roadmap](docs/ROADMAP.md)
