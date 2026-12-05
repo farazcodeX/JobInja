@@ -8,7 +8,7 @@ Each milestone starts from the approved base, runs its acceptance checks, and ge
 | M1 Resume processing (implemented) | `feat/m1-resume-processing` | Extract usable PDF and DOCX text. Flag invalid and low-text files for review. |
 | M2 AI evaluation (implemented) | `feat/m2-ai-evaluation` | Two job rubrics, validated Persian output, evidence, and deterministic weighted scoring tests. |
 | M3 JSON storage (implemented) | `feat/m3-json-storage` | Persist job-scoped application identity, rule out duplicate records, and verify recovery from a failed stage. |
-| M4 Excel reporting | `feat/m4-excel-reporting` | One-command fixture-to-workbook demo. A second run keeps the row count unchanged. Verify shared-folder resume links. |
+| M4 Excel reporting (implemented) | `feat/m4-excel-reporting` | One-command fixture-to-workbook demo. A second run keeps the row count unchanged. Verify shared-folder resume links. |
 | M5 Jobinja integration | `feat/m5-jobinja-integration` | Verify authorized collection, posting association, original download, and duplicate handling. Track access blockers separately from fixture results. |
 | M6 Flask API | `feat/m6-flask-backend` | Protected application data and scan endpoints, status by run ID, overlapping scans rejected. |
 | M7 Dashboard | `feat/m7-frontend-dashboard` | Data-backed review views, filters, resume access, and manual scan status. |
