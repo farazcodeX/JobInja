@@ -1,6 +1,6 @@
 # JobInja
 
-Bontech's resume review assistant will collect applications, prepare Persian evaluations, and generate an Excel workbook for HR. M5 adds local collection from a normalized Jobinja bundle. Live employer-panel collection is pending access verification.
+Bontech's resume review assistant will collect applications, prepare Persian evaluations, and generate an Excel workbook for HR. M6 adds a protected Flask API for applicant review, workbook and resume downloads, and scans of normalized Jobinja bundles. Live employer-panel collection is pending access verification.
 
 ## Install
 
@@ -137,6 +137,28 @@ python -m jobinja.jobinja_export /path/to/manifest.json --output-dir data/jobinj
 
 The import copies originals, extracts text, and produces `data/jobinja/report.xlsx`. If Bontech has approved the provider and prepared the applicant data for that provider, pass `--openai-model gpt-4.1-mini` with `OPENAI_API_KEY` configured securely to evaluate extracted records. Rerun against the same output directory to resume. Keep the manifest entries for unfinished records. Unsupported or corrupt originals and evaluation errors are recorded for review. Saved originals and bundles belong in private storage.
 
+## Run the Flask API
+
+Set `JOBINJA_API_TOKEN` to a private, randomly generated token through your environment. Use the same `JOBINJA_DATA_DIR` as the bundle import output directory. Set `JOBINJA_MANIFEST` to the authorized local manifest to enable scans. For approved live model use, set `JOBINJA_OPENAI_MODEL` and `OPENAI_API_KEY`; otherwise the scan stops at extraction and still updates the workbook.
+
+```sh
+python -m flask --app jobinja.api:create_app run --host 127.0.0.1 --port 3000
+```
+
+All endpoints require the `Authorization: Bearer <token>` header.
+
+| Route | Behavior |
+| --- | --- |
+| `GET /api/dashboard` | Counts and mean score. New counts cover discovered and downloaded records. Pending counts cover unscored records without an issue. |
+| `GET /api/applications` | List applications. Optional filters are `q` for name, `job_id`, `job_title`, `status`, and `sort=score_asc` or `sort=score_desc`. |
+| `GET /api/applications/<id>` | Job description, evaluation, processing issue, and protected resume URL. |
+| `POST /api/scan` | Starts a background scan. HTTP 202 includes the run ID and a `Location` to poll. An overlapping request receives HTTP 409 with the active run ID. |
+| `GET /api/scan/status?run_id=<id>` | Returns `running`, `completed`, `completed_with_issues`, `failed`, or `busy` for the specified run. Omit the ID to get the latest run or `idle`. |
+| `GET /api/export` | Downloads the workbook as an attachment. |
+| `GET /api/resumes/<id>` | Downloads the original resume as an attachment. |
+
+Run Flask as a single process for this milestone. Recent scan IDs are held in memory and expire on restart, while application checkpoints persist. The JSON file lock also prevents another process from writing during a scan. The server command above is for local development. Use private HTTPS access and a production WSGI server for real applicant data.
+
 ## Run tests
 
 ```sh
@@ -154,4 +176,5 @@ Tests use synthetic documents and mock provider responses. They require no API k
 - [M3 JSON storage](docs/development/M3_JSON_STORAGE.md)
 - [M4 Excel reporting](docs/development/M4_EXCEL_REPORTING.md)
 - [M5 collection and full verification](docs/development/M5_JOBINJA_INTEGRATION_REPORT.md)
+- [M6 Flask API](docs/development/M6_FLASK_BACKEND.md)
 - [Roadmap](docs/ROADMAP.md)
