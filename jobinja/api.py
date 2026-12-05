@@ -1,0 +1,187 @@
+"""Protected Flask API for applications, reports, and collection runs."""
+
+from collections import Counter
+import hashlib
+from hmac import compare_digest
+import json
+import os
+from pathlib import Path
+from statistics import mean
+
+from flask import Flask, abort, jsonify, request, send_file, url_for
+from werkzeug.exceptions import HTTPException
+
+from jobinja.collection import collect_and_report
+from jobinja.jobinja_export import load_bundle
+from jobinja.openai_provider import OpenAIEvaluationProvider
+from jobinja.scans import ScanRuns
+from jobinja.storage import ApplicationRecord, InvalidStore, JsonApplicationStore
+
+
+def _application_id(record: ApplicationRecord) -> str:
+    return hashlib.sha256(json.dumps(record.application.key).encode()).hexdigest()
+
+
+def _summary(record: ApplicationRecord) -> dict:
+    application = record.application
+    return {
+        "id": _application_id(record),
+        "candidate_name": application.candidate_name,
+        "job_id": application.job_id,
+        "job_title": application.job_title,
+        "applied_at": application.applied_at.isoformat() if application.applied_at else None,
+        "status": record.status,
+        "score": record.evaluation.score if record.evaluation else None,
+        "resume_available": record.resume_path is not None,
+    }
+
+
+def create_app(config: dict | None = None) -> Flask:
+    app = Flask(__name__, static_folder=None)
+    app.config.from_mapping(
+        API_TOKEN=os.getenv("JOBINJA_API_TOKEN"),
+        DATA_DIR=os.getenv("JOBINJA_DATA_DIR", "data/jobinja"),
+        MANIFEST=os.getenv("JOBINJA_MANIFEST"),
+        OPENAI_MODEL=os.getenv("JOBINJA_OPENAI_MODEL"),
+    )
+    if config:
+        app.config.update(config)
+
+    token = app.config["API_TOKEN"]
+    if not isinstance(token, str) or not token.strip():
+        raise RuntimeError("Set JOBINJA_API_TOKEN before starting the API.")
+    expected = f"Bearer {token}".encode()
+
+    data_dir = Path(app.config["DATA_DIR"]).resolve()
+    store = JsonApplicationStore(data_dir / "applications.json")
+    resume_root = data_dir / "resumes"
+    report_path = data_dir / "report.xlsx"
+    manifest = app.config["MANIFEST"]
+    model = app.config["OPENAI_MODEL"]
+    runs = ScanRuns()
+
+    def process_scan() -> int:
+        provider = OpenAIEvaluationProvider(model) if model else None
+        collect_and_report(
+            load_bundle(Path(manifest)), store=store, resume_root=resume_root,
+            report_path=report_path, provider=provider,
+        )
+        return sum(record.issue is not None for record in store.records())
+
+    def find_record(application_id: str) -> ApplicationRecord:
+        for record in store.records():
+            if _application_id(record) == application_id:
+                return record
+        abort(404, "Application not found.")
+
+    @app.before_request
+    def authorize():
+        if not compare_digest(request.headers.get("Authorization", "").encode(), expected):
+            response = jsonify(error="Bearer authentication required.")
+            response.headers["WWW-Authenticate"] = "Bearer"
+            return response, 401
+        return None
+
+    @app.after_request
+    def protect_response(response):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @app.errorhandler(HTTPException)
+    def http_error(error):
+        response = error.get_response()
+        response.set_data(app.json.dumps({"error": error.description}))
+        response.mimetype = "application/json"
+        return response
+
+    @app.errorhandler(InvalidStore)
+    @app.errorhandler(OSError)
+    def storage_error(error):
+        return jsonify(error="Application data is temporarily unavailable."), 503
+
+    @app.get("/api/dashboard")
+    def dashboard():
+        records = store.records()
+        scores = [item.evaluation.score for item in records if item.evaluation]
+        statuses = Counter(item.status for item in records)
+        return jsonify(
+            total_applications=len(records),
+            analyzed_applications=len(scores),
+            new_applications=statuses["discovered"] + statuses["downloaded"],
+            pending_applications=sum(item.evaluation is None and item.issue is None for item in records),
+            average_score=round(mean(scores), 2) if scores else None,
+            statuses=dict(statuses),
+        )
+
+    @app.get("/api/applications")
+    def applications():
+        query = request.args.get("q", "").strip().casefold()
+        job_id = request.args.get("job_id")
+        job_title = request.args.get("job_title", "").strip().casefold()
+        status = request.args.get("status")
+        order = request.args.get("sort")
+        if order not in (None, "score_asc", "score_desc"):
+            abort(400, "Use score_asc or score_desc to sort by score.")
+        items = [
+            _summary(record)
+            for record in store.records()
+            if query in record.application.candidate_name.casefold()
+            and (job_id is None or record.application.job_id == job_id)
+            and job_title in record.application.job_title.casefold()
+            and (status is None or record.status == status)
+        ]
+        if order:
+            scored = [item for item in items if item["score"] is not None]
+            scored.sort(key=lambda item: item["score"], reverse=order == "score_desc")
+            items = scored + [item for item in items if item["score"] is None]
+        return jsonify(applications=items, total=len(items))
+
+    @app.get("/api/applications/<application_id>")
+    def application_details(application_id):
+        record = find_record(application_id)
+        return jsonify(
+            **_summary(record),
+            job_description=record.application.job_description,
+            evaluation=record.evaluation.model_dump(mode="json") if record.evaluation else None,
+            issue=record.issue.model_dump() if record.issue else None,
+            resume_url=url_for("download_resume", application_id=application_id)
+            if record.resume_path else None,
+        )
+
+    @app.post("/api/scan")
+    def start_scan():
+        if not manifest:
+            abort(503, "Configure JOBINJA_MANIFEST before starting a scan.")
+        run, started = runs.start(process_scan)
+        response = jsonify(run)
+        response.headers["Location"] = url_for("scan_status", run_id=run["run_id"])
+        return response, 202 if started else (503 if run["status"] == "failed" else 409)
+
+    @app.get("/api/scan/status")
+    def scan_status():
+        run_id = request.args.get("run_id")
+        run = runs.get(run_id)
+        if run is None:
+            if run_id is not None:
+                abort(404, "Scan run not found.")
+            return jsonify(status="idle")
+        return jsonify(run)
+
+    @app.get("/api/export")
+    def download_export():
+        if report_path.is_symlink() or not report_path.is_file():
+            abort(404, "Report not available.")
+        return send_file(report_path, as_attachment=True, conditional=False)
+
+    @app.get("/api/resumes/<application_id>")
+    def download_resume(application_id):
+        record = find_record(application_id)
+        if not record.resume_path:
+            abort(404, "Resume not available.")
+        path = (resume_root / record.resume_path).resolve()
+        if not path.is_relative_to(resume_root.resolve()) or not path.is_file():
+            abort(404, "Resume not available.")
+        return send_file(path, as_attachment=True, conditional=False)
+
+    return app

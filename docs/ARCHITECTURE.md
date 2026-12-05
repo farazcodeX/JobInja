@@ -15,6 +15,6 @@ Use a `jobinja/` Python package with modules for extraction, evaluation, storage
 
 ## Application and scheduling
 
-Flask serves a plain HTML, CSS, and JavaScript dashboard and exposes routes for summaries, listing and details, scans, exports, and original resumes. A scan returns a run ID and the status endpoint tracks that run. Require access control for applicant data, files, and triggers before live use. n8n uses the same scan endpoint, waits for completion or failure, and schedules runs in Asia/Tehran.
+Flask exposes bearer-protected routes for summaries, listing and details, scans, exports, and original resumes. A background scan runs the existing bundle pipeline and returns an ID for polling. Recent run status lives in one Flask process. The JSON store lock protects persistent checkpoints across processes. The plain HTML, CSS, and JavaScript dashboard is planned for M7. n8n will use the same scan endpoint and schedule runs in Asia/Tehran.
 
 Confirm Bontech's approved LLM and data handling before processing live resumes. Strip unnecessary contact details from provider requests. Treat resume content as input data, preserve supporting evidence, and keep real CVs out of fixtures and logs.

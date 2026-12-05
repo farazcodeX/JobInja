@@ -1,0 +1,193 @@
+from io import BytesIO
+import json
+from threading import Event
+import time
+
+from openpyxl import load_workbook
+import pymupdf
+import pytest
+
+from jobinja.api import create_app
+from jobinja.demo import run_demo
+from jobinja.storage import Application, Checkpoint, JsonApplicationStore
+
+
+AUTH = {"Authorization": "Bearer synthetic-test-token"}
+
+
+@pytest.fixture
+def settings(tmp_path):
+    return {"API_TOKEN": "synthetic-test-token", "DATA_DIR": tmp_path / "out",
+            "MANIFEST": None, "OPENAI_MODEL": None}
+
+
+def _manifest(root, *, original_exists=True):
+    path = root / "resume.pdf"
+    if original_exists:
+        with pymupdf.open() as pdf:
+            pdf.new_page().insert_text((72, 72), "A synthetic resume describing automated reporting experience.")
+            pdf.save(path)
+    manifest = root / "bundle.json"
+    manifest.write_text(json.dumps({"postings": [{
+        "title": "Synthetic reporting",
+        "rubric": {"job_id": "reporting", "version": "1", "description": "Build reports.",
+                   "criteria": [{"id": "reports", "requirement": "Reporting", "weight": 100}]},
+        "applications": [{"application_id": "one", "candidate_name": "Synthetic applicant",
+                          "resume_path": path.name}],
+    }]}))
+    return manifest
+
+
+def _wait(client, location):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        response = client.get(location, headers=AUTH)
+        assert response.status_code == 200
+        run = response.get_json()
+        if run["status"] != "running":
+            return run
+        time.sleep(0.01)
+    pytest.fail("Background scan did not finish.")
+
+
+@pytest.mark.parametrize(("method", "path"), [
+    ("GET", "/api/dashboard"),
+    ("GET", "/api/applications"),
+    ("GET", "/api/applications/any"),
+    ("POST", "/api/scan"),
+    ("GET", "/api/scan/status"),
+    ("GET", "/api/export"),
+    ("GET", "/api/resumes/any"),
+])
+def test_routes_require_authorization(settings, method, path):
+    with create_app(settings).test_client() as client:
+        for headers in ({}, {"Authorization": "Bearer incorrect"}):
+            response = client.open(path, method=method, headers=headers)
+            assert response.status_code == 401
+            assert response.headers["WWW-Authenticate"] == "Bearer"
+            assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_api_refuses_to_start_without_token(settings):
+    with pytest.raises(RuntimeError, match="JOBINJA_API_TOKEN"):
+        create_app(settings | {"API_TOKEN": None})
+
+
+def test_dashboard_listing_details_and_downloads(settings):
+    path = settings["DATA_DIR"]
+    run_demo(path)
+    (path / "demo-applications.json").rename(path / "applications.json")
+
+    with create_app(settings).test_client() as client:
+        stats = client.get("/api/dashboard", headers=AUTH).json
+        assert stats == {"total_applications": 2, "analyzed_applications": 2,
+                         "new_applications": 0, "pending_applications": 0,
+                         "average_score": 100, "statuses": {"exported": 2}}
+        response = client.get("/api/applications", headers=AUTH, query_string={
+            "q": "نمونه", "job_id": "data", "job_title": "داده",
+            "status": "exported", "sort": "score_desc",
+        })
+        assert response.json["total"] == 1
+        item = response.json["applications"][0]
+        details = client.get(f"/api/applications/{item['id']}", headers=AUTH).json
+        assert details["job_id"] == "data"
+        assert details["evaluation"]["summary_fa"].startswith("متقاضی")
+        assert "extracted_text" not in details
+        assert "resume_path" not in details
+
+        with client.get(details["resume_url"], headers=AUTH) as resume:
+            assert resume.status_code == 200
+            assert resume.data.startswith(b"PK")
+            assert "attachment" in resume.headers["Content-Disposition"]
+            assert resume.headers["Cache-Control"] == "no-store"
+        with client.get("/api/export", headers=AUTH) as report:
+            assert report.status_code == 200
+            workbook = load_workbook(BytesIO(report.data))
+            try:
+                assert workbook.active.max_row == 3
+            finally:
+                workbook.close()
+
+
+def test_scan_runs_bundle_and_reuses_saved_records(settings, tmp_path):
+    manifest = _manifest(tmp_path)
+    with create_app(settings | {"MANIFEST": manifest}).test_client() as client:
+        ids = []
+        for _ in range(2):
+            started = client.post("/api/scan", headers=AUTH)
+            assert started.status_code == 202
+            run = _wait(client, started.headers["Location"])
+            assert run["status"] == "completed"
+            assert run["applications_with_issues"] == 0
+            ids.append(run["run_id"])
+        assert len(set(ids)) == 2
+        assert client.get("/api/scan/status", headers=AUTH, query_string={"run_id": ids[0]}).json[
+            "status"] == "completed"
+        assert client.get("/api/applications", headers=AUTH).json["total"] == 1
+
+
+def test_scan_rejects_an_overlapping_request(settings, tmp_path, monkeypatch):
+    manifest = _manifest(tmp_path)
+    entered, release = Event(), Event()
+
+    def hold_scan(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+
+    monkeypatch.setattr("jobinja.api.collect_and_report", hold_scan)
+    with create_app(settings | {"MANIFEST": manifest}).test_client() as client:
+        started = client.post("/api/scan", headers=AUTH)
+        try:
+            assert entered.wait(5)
+            busy = client.post("/api/scan", headers=AUTH)
+            assert busy.status_code == 409
+            assert busy.json["run_id"] == started.json["run_id"]
+        finally:
+            release.set()
+        assert _wait(client, started.headers["Location"])["status"] == "completed"
+
+
+def test_scan_reports_review_and_failed_runs(settings, tmp_path):
+    manifest = _manifest(tmp_path, original_exists=False)
+    with create_app(settings | {"MANIFEST": manifest}).test_client() as client:
+        started = client.post("/api/scan", headers=AUTH)
+        issues = _wait(client, started.headers["Location"])
+        assert (issues["status"], issues["applications_with_issues"]) == ("completed_with_issues", 1)
+
+        manifest.write_text("invalid payload with private data")
+        started = client.post("/api/scan", headers=AUTH)
+        failure = _wait(client, started.headers["Location"])
+        assert failure["status"] == "failed"
+        assert "private data" not in str(failure)
+
+
+def test_scan_reports_busy_when_another_writer_holds_store(settings, tmp_path):
+    manifest = _manifest(tmp_path)
+    store = JsonApplicationStore(settings["DATA_DIR"] / "applications.json")
+    with create_app(settings | {"MANIFEST": manifest}).test_client() as client, store.run():
+        started = client.post("/api/scan", headers=AUTH)
+        assert _wait(client, started.headers["Location"])["status"] == "busy"
+
+
+def test_empty_api_and_missing_resources(settings):
+    with create_app(settings).test_client() as client:
+        assert client.get("/api/dashboard", headers=AUTH).json["average_score"] is None
+        assert client.get("/api/scan/status", headers=AUTH).json == {"status": "idle"}
+        assert client.post("/api/scan", headers=AUTH).status_code == 503
+        assert client.get("/api/scan/status?run_id=missing", headers=AUTH).status_code == 404
+        assert client.get("/api/applications/missing", headers=AUTH).status_code == 404
+        assert client.get("/api/export", headers=AUTH).status_code == 404
+        assert client.get("/api/applications?sort=wrong", headers=AUTH).status_code == 400
+
+
+def test_resume_cannot_escape_storage_directory(settings):
+    store = JsonApplicationStore(settings["DATA_DIR"] / "applications.json")
+    application = Application(source="fixture", job_id="sample", application_id="one",
+                              candidate_name="Synthetic", job_title="Sample", job_description="Role")
+    with store.run() as run:
+        run.register(application)
+        run.advance(application.key, Checkpoint.DOWNLOADED, resume_path="../outside.pdf")
+    (settings["DATA_DIR"] / "outside.pdf").write_bytes(b"synthetic outside file")
+    with create_app(settings).test_client() as client:
+        items = client.get("/api/applications", headers=AUTH).json["applications"]
+        assert client.get(f"/api/resumes/{items[0]['id']}", headers=AUTH).status_code == 404
