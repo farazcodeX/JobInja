@@ -1,6 +1,6 @@
 # JobInja
 
-Bontech's resume review assistant will collect applications, prepare Persian evaluations, and generate an Excel workbook for HR. The current milestone, M4, adds a Persian Excel workbook and a repeatable offline demo.
+Bontech's resume review assistant will collect applications, prepare Persian evaluations, and generate an Excel workbook for HR. M5 adds local collection from a normalized Jobinja bundle. Live employer-panel collection is pending access verification.
 
 ## Install
 
@@ -104,6 +104,39 @@ records = JsonApplicationStore("data/demo/demo-applications.json").records()
 export_report(records, "data/demo/report.xlsx", resume_root="data/demo/resumes")
 ```
 
+## Import an authorized Jobinja bundle
+
+Jobinja's supported export format remains unverified. If Bontech supplies an authorized export and original files, prepare the following **project-defined JSON manifest** alongside those files. Use the actual posting ID, application ID, job description, and approved versioned rubric. Each resume path is relative to the manifest.
+
+```json
+{
+  "postings": [
+    {
+      "title": "Synthetic reporting role",
+      "rubric": {
+        "job_id": "posting-1",
+        "version": "1",
+        "description": "Build weekly reports.",
+        "criteria": [{"id": "reports", "requirement": "Build reports", "weight": 100}]
+      },
+      "applications": [
+        {
+          "application_id": "application-1",
+          "candidate_name": "Synthetic applicant",
+          "resume_path": "originals/sample.pdf"
+        }
+      ]
+    }
+  ]
+}
+```
+
+```sh
+python -m jobinja.jobinja_export /path/to/manifest.json --output-dir data/jobinja
+```
+
+The import copies originals, extracts text, and produces `data/jobinja/report.xlsx`. If Bontech has approved the provider and prepared the applicant data for that provider, pass `--openai-model gpt-4.1-mini` with `OPENAI_API_KEY` configured securely to evaluate extracted records. Rerun against the same output directory to resume. Keep the manifest entries for unfinished records. Unsupported or corrupt originals and evaluation errors are recorded for review. Saved originals and bundles belong in private storage.
+
 ## Run tests
 
 ```sh
@@ -120,4 +153,5 @@ Tests use synthetic documents and mock provider responses. They require no API k
 - [M2 AI evaluation](docs/development/M2_AI_EVALUATION.md)
 - [M3 JSON storage](docs/development/M3_JSON_STORAGE.md)
 - [M4 Excel reporting](docs/development/M4_EXCEL_REPORTING.md)
+- [M5 collection and full verification](docs/development/M5_JOBINJA_INTEGRATION_REPORT.md)
 - [Roadmap](docs/ROADMAP.md)
