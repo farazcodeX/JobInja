@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 from statistics import mean
 
-from flask import Flask, abort, jsonify, request, send_file, url_for
+from flask import Flask, abort, jsonify, render_template, request, send_file, url_for
 from werkzeug.exceptions import HTTPException
 
 from jobinja.collection import collect_and_report
@@ -37,7 +37,7 @@ def _summary(record: ApplicationRecord) -> dict:
 
 
 def create_app(config: dict | None = None) -> Flask:
-    app = Flask(__name__, static_folder=None)
+    app = Flask(__name__)
     app.config.from_mapping(
         API_TOKEN=os.getenv("JOBINJA_API_TOKEN"),
         DATA_DIR=os.getenv("JOBINJA_DATA_DIR", "data/jobinja"),
@@ -76,6 +76,8 @@ def create_app(config: dict | None = None) -> Flask:
 
     @app.before_request
     def authorize():
+        if not request.path.startswith("/api/"):
+            return None
         if not compare_digest(request.headers.get("Authorization", "").encode(), expected):
             response = jsonify(error="Bearer authentication required.")
             response.headers["WWW-Authenticate"] = "Bearer"
@@ -86,6 +88,9 @@ def create_app(config: dict | None = None) -> Flask:
     def protect_response(response):
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+        )
         return response
 
     @app.errorhandler(HTTPException)
@@ -99,6 +104,10 @@ def create_app(config: dict | None = None) -> Flask:
     @app.errorhandler(OSError)
     def storage_error(error):
         return jsonify(error="Application data is temporarily unavailable."), 503
+
+    @app.get("/")
+    def dashboard_page():
+        return render_template("dashboard.html")
 
     @app.get("/api/dashboard")
     def dashboard():

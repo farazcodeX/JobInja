@@ -1,6 +1,6 @@
 # JobInja
 
-Bontech's resume review assistant will collect applications, prepare Persian evaluations, and generate an Excel workbook for HR. M6 adds a protected Flask API for applicant review, workbook and resume downloads, and scans of normalized Jobinja bundles. Live employer-panel collection is pending access verification.
+Bontech's resume review assistant will collect applications, prepare Persian evaluations, and generate an Excel workbook for HR. M7 adds a Persian dashboard for applicant review, workbook and resume downloads, and scans of normalized Jobinja bundles. Live employer-panel collection is pending access verification.
 
 ## Install
 
@@ -145,7 +145,9 @@ Set `JOBINJA_API_TOKEN` to a private, randomly generated token through your envi
 python -m flask --app jobinja.api:create_app run --host 127.0.0.1 --port 3000
 ```
 
-All endpoints require the `Authorization: Bearer <token>` header.
+Open `/` on the running Flask service and enter the configured token. The dashboard reads current stats and applicants, supports search and filters, and shows Persian evaluations and evidence in the detail view. Use the scan action to import the configured bundle and poll progress. The browser keeps the token in memory for the current page. Reloading requires sign-in again.
+
+All API endpoints require the `Authorization: Bearer <token>` header.
 
 | Route | Behavior |
 | --- | --- |
@@ -177,4 +179,5 @@ Tests use synthetic documents and mock provider responses. They require no API k
 - [M4 Excel reporting](docs/development/M4_EXCEL_REPORTING.md)
 - [M5 collection and full verification](docs/development/M5_JOBINJA_INTEGRATION_REPORT.md)
 - [M6 Flask API](docs/development/M6_FLASK_BACKEND.md)
+- [M7 dashboard](docs/development/M7_FRONTEND_DASHBOARD.md)
 - [Roadmap](docs/ROADMAP.md)

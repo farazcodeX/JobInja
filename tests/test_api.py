@@ -191,3 +191,15 @@ def test_resume_cannot_escape_storage_directory(settings):
     with create_app(settings).test_client() as client:
         items = client.get("/api/applications", headers=AUTH).json["applications"]
         assert client.get(f"/api/resumes/{items[0]['id']}", headers=AUTH).status_code == 404
+
+
+def test_dashboard_shell_is_public_without_exposing_credentials_or_records(settings):
+    with create_app(settings).test_client() as client:
+        page = client.get("/")
+        assert page.status_code == 200
+        assert 'lang="fa" dir="rtl"' in page.get_data(as_text=True)
+        assert settings["API_TOKEN"] not in page.get_data(as_text=True)
+        assert "frame-ancestors 'none'" in page.headers["Content-Security-Policy"]
+        assert client.get("/static/dashboard.js").status_code == 200
+        assert client.get("/static/dashboard.css").status_code == 200
+        assert client.get("/api/applications").status_code == 401
