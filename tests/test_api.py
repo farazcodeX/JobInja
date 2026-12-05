@@ -203,3 +203,37 @@ def test_dashboard_shell_is_public_without_exposing_credentials_or_records(setti
         assert client.get("/static/dashboard.js").status_code == 200
         assert client.get("/static/dashboard.css").status_code == 200
         assert client.get("/api/applications").status_code == 401
+
+
+def test_demo_app_runs_the_scored_pipeline_twice(tmp_path, monkeypatch):
+    from jobinja.demo import create_demo_app
+
+    monkeypatch.setenv("JOBINJA_API_TOKEN", "synthetic-test-token")
+    output = tmp_path / "demo"
+    store = JsonApplicationStore(output / "demo-applications.json")
+
+    with create_demo_app(output).test_client() as client:
+        assert client.get("/api/dashboard", headers=AUTH).json["total_applications"] == 0
+        for _ in range(2):
+            started = client.post("/api/scan", headers=AUTH)
+            assert started.status_code == 202
+            assert _wait(client, started.headers["Location"])["status"] == "completed"
+
+        stats = client.get("/api/dashboard", headers=AUTH).json
+        assert stats["total_applications"] == stats["analyzed_applications"] == 2
+        records = store.records()
+        assert {record.application.job_id for record in records} == {"reporting", "data"}
+        assert all(record.checkpoint == Checkpoint.EXPORTED for record in records)
+        assert all(record.evaluation.provider == "fixture" for record in records)
+        assert {str(record.resume_path).rsplit(".", 1)[-1] for record in records} == {"pdf", "docx"}
+
+
+def test_demo_refuses_to_use_bundle_import_directory(tmp_path):
+    imported = tmp_path / "applications.json"
+    imported.write_text("existing data")
+
+    with pytest.raises(ValueError, match="dedicated demo directory"):
+        run_demo(tmp_path)
+
+    assert imported.read_text() == "existing data"
+    assert not (tmp_path / "report.xlsx").exists()
