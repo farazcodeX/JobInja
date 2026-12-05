@@ -1,6 +1,6 @@
 # JobInja
 
-Bontech's resume review assistant will collect applications, prepare Persian evaluations, and generate an Excel workbook for HR. M7 adds a Persian dashboard for applicant review, workbook and resume downloads, and scans of normalized Jobinja bundles. Live employer-panel collection is pending access verification.
+Bontech's resume review assistant will collect applications, prepare Persian evaluations, and generate an Excel workbook for HR. The Persian dashboard supports applicant review and bundle scans. M8 adds an importable n8n workflow for daily scans. Live employer-panel collection is pending access verification.
 
 ## Install
 
@@ -161,6 +161,16 @@ All API endpoints require the `Authorization: Bearer <token>` header.
 
 Run Flask as a single process for this milestone. Recent scan IDs are held in memory and expire on restart, while application checkpoints persist. The JSON file lock also prevents another process from writing during a scan. The server command above is for local development. Use private HTTPS access and a production WSGI server for real applicant data.
 
+## Schedule daily scans in n8n
+
+1. Start Flask with an authorized local bundle and a private API token. Import `workflows/jobinja-daily-scan.json` into n8n.
+2. Set **Settings → apiBaseUrl** to the Flask URL reachable from n8n. The default loopback URL works when both processes share the host network. In separate containers, use the Flask service address on their private network.
+3. Create an n8n **Header Auth** credential. Set the header name to `Authorization` and the value to `Bearer <JOBINJA_API_TOKEN>`. Apply that credential to **Start Scan** and **Read Scan Status**.
+4. To email HR, configure **Notify HR via SMTP** with an approved SMTP credential, sender, and recipient, then enable that node. The message includes run status, ID, and issue count.
+5. Execute **Manual Test** with a synthetic bundle and inspect **Outcome**. When the run and delivery settings are verified, publish the workflow to schedule it daily at 09:00 in `Asia/Tehran`.
+
+The workflow polls the exact Flask run ID, including an active ID returned with HTTP 409. It checks every five seconds for up to 60 polls and flags failures, timeouts, and runs with issues in n8n. Flask owns application processing and deduplication. Keep the token and SMTP credentials in n8n's credential store.
+
 ## Run tests
 
 ```sh
@@ -180,4 +190,5 @@ Tests use synthetic documents and mock provider responses. They require no API k
 - [M5 collection and full verification](docs/development/M5_JOBINJA_INTEGRATION_REPORT.md)
 - [M6 Flask API](docs/development/M6_FLASK_BACKEND.md)
 - [M7 dashboard](docs/development/M7_FRONTEND_DASHBOARD.md)
+- [M8 n8n automation](docs/development/M8_N8N_AUTOMATION.md)
 - [Roadmap](docs/ROADMAP.md)
