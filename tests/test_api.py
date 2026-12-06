@@ -347,3 +347,32 @@ def test_scan_refreshes_mixed_resume_links_and_keeps_saved_applications(tmp_path
                     workbook.close()
             assert store.path.read_bytes() == snapshot
             assert client.get("/api/applications", headers=AUTH).json["total"] == 2
+
+
+def test_dashboard_icon_probe_is_handled(settings):
+    with create_app(settings).test_client() as client:
+        assert client.get("/favicon.ico").status_code == 204
+
+
+def test_workbook_disappearing_during_download_returns_404(settings, monkeypatch):
+    output = settings["DATA_DIR"]
+    run_demo(output)
+
+    def removed(*args, **kwargs):
+        raise FileNotFoundError("synthetic private path")
+
+    monkeypatch.setattr("jobinja.api.send_file", removed)
+    with create_app(settings).test_client() as client:
+        response = client.get("/api/export", headers=AUTH)
+        assert response.status_code == 404
+        assert response.json == {"error": "Report not available."}
+
+
+def test_malformed_snapshot_returns_generic_storage_error(settings):
+    output = settings["DATA_DIR"]
+    output.mkdir()
+    (output / "applications.json").write_text("synthetic private input")
+    with create_app(settings).test_client() as client:
+        response = client.get("/api/applications", headers=AUTH)
+        assert response.status_code == 503
+        assert response.json == {"error": "Application data is temporarily unavailable."}

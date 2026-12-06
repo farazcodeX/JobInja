@@ -108,3 +108,20 @@ def test_low_text_pdf_needs_review_and_preserves_partial_text(tmp_path, text):
     assert result.status == ExtractionStatus.NEEDS_REVIEW
     assert result.text == text
     assert result.reason
+
+
+def test_unreadable_file_has_generic_error(monkeypatch, tmp_path):
+    path = tmp_path / "synthetic.pdf"
+    path.touch()
+
+    original_stat = type(path).stat
+
+    def denied(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError("synthetic private path")
+        return original_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(path), "stat", denied)
+    result = extract_resume(path)
+    assert result.status == ExtractionStatus.FAILED
+    assert result.reason == "Could not read the document."

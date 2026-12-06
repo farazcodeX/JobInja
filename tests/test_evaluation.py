@@ -172,3 +172,37 @@ def test_malformed_json_is_reported_for_review():
 
     with pytest.raises(EvaluationError, match="Invalid assessment"):
         evaluate_resume(RESUME, PYTHON_JOB, provider)
+
+
+@pytest.mark.parametrize("score", [-1, 101, float("nan")])
+def test_saved_result_rejects_invalid_scores(score):
+    from jobinja.evaluation import EvaluationResult
+
+    with pytest.raises(ValidationError):
+        EvaluationResult(
+            job_id="sample", rubric_version="1", provider="fixture", model="fixture",
+            summary_fa="خلاصه", score_reason_fa="دلیل", score=score,
+            evidence_coverage=100, missing_criterion_ids=(), criteria=(),
+        )
+
+
+def test_provider_timeout_becomes_retryable_evaluation_error():
+    from openai import APITimeoutError
+
+    client = Mock()
+    client.responses.create.side_effect = APITimeoutError(request=Mock(headers={}))
+    adapter = OpenAIEvaluationProvider("synthetic", client=client)
+    with pytest.raises(EvaluationError, match="OpenAI assessment request failed"):
+        adapter.assess("synthetic instructions", "{}")
+
+
+def test_evaluation_preserves_explicit_rubric_versions():
+    provider = StubProvider(assessment(
+        criterion("python", "met", "Built Python reporting tools."),
+        criterion("sql", "insufficient_evidence"),
+    ))
+    baseline = evaluate_resume(RESUME, PYTHON_JOB, provider)
+    updated_rubric = PYTHON_JOB.model_copy(update={"version": "2"})
+    updated = evaluate_resume(RESUME, updated_rubric, provider)
+    assert (baseline.rubric_version, updated.rubric_version) == ("1", "2")
+    assert baseline.score == updated.score == 75

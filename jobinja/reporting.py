@@ -3,6 +3,7 @@
 from collections.abc import Iterable
 import os
 from pathlib import Path
+import re
 from tempfile import NamedTemporaryFile
 from urllib.parse import quote
 
@@ -15,6 +16,8 @@ from openpyxl.worksheet.worksheet import Worksheet
 from jobinja.resume import resolve_archived_resume
 from jobinja.storage import ApplicationRecord, Checkpoint
 
+
+_INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
 _HEADERS = (
     "نام متقاضی", "عنوان شغل", "فایل رزومه", "خلاصه", "امتیاز",
@@ -52,7 +55,7 @@ def _add_row(
     if status == Checkpoint.EVALUATED.value:
         status = Checkpoint.EXPORTED.value
     link = _resume_link(record.resume_path, resume_root, workbook_dir)
-    sheet.append((
+    values = (
         application.candidate_name,
         application.job_title,
         "باز کردن رزومه" if link else "فایل رزومه در دسترس نیست",
@@ -62,7 +65,8 @@ def _add_row(
         missing_info,
         application.applied_at.isoformat() if application.applied_at else None,
         _STATUS_FA[status],
-    ))
+    )
+    sheet.append(_INVALID_XML.sub("", value) if isinstance(value, str) else value for value in values)
     for cell in sheet[sheet.max_row]:
         if isinstance(cell.value, str):
             # Applicant-supplied values must remain literal Excel text.

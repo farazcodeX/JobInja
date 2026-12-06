@@ -451,3 +451,31 @@ def test_missing_downloaded_archive_does_not_change_checkpoint_or_issue(tmp_path
         assert workbook.active["I2"].value == "دانلودشده"
     finally:
         workbook.close()
+
+
+def test_bundle_rejects_symlink_loop_with_a_sanitized_validation_error(tmp_path):
+    (tmp_path / "loop.pdf").symlink_to("loop.pdf")
+    path = _manifest(tmp_path, resume="loop.pdf", jobs=("data",))
+    with pytest.raises(ValueError, match="Invalid resume path") as error:
+        load_bundle(path)
+    assert str(tmp_path) not in str(error.value)
+
+
+@pytest.mark.parametrize(("invalid_field", "expected"), [
+    ("application_id", "Field required"),
+    ("description", "String should have at least 1 character"),
+    ("weight", "Rubric weights must total 100"),
+])
+def test_bundle_rejects_invalid_identity_or_rubric(tmp_path, invalid_field, expected):
+    path = _manifest(tmp_path, jobs=("data",))
+    bundle = json.loads(path.read_text())
+    posting, = bundle["postings"]
+    if invalid_field == "application_id":
+        del posting["applications"][0]["application_id"]
+    elif invalid_field == "description":
+        posting["rubric"]["description"] = " "
+    else:
+        posting["rubric"]["criteria"][0]["weight"] = 10
+    path.write_text(json.dumps(bundle))
+    with pytest.raises(ValueError, match=expected):
+        load_bundle(path)
