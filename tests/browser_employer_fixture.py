@@ -1,0 +1,267 @@
+"""Optional Chromium browser checks. All pages, cookies and CVs are synthetic."""
+
+from contextlib import contextmanager
+from io import BytesIO
+import logging
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+import unittest
+
+from docx import Document
+from flask import Flask, redirect, request, send_file
+from openpyxl import load_workbook
+from playwright.sync_api import Error as PlaywrightError
+import pymupdf
+from werkzeug.serving import make_server
+
+from jobinja.browser_agent import (
+    BrowserAccessError, BrowserContract, EmployerBrowser, _browser_error, chromium, open_page,
+)
+from jobinja.browser_pilot import PilotInput, collect_clicked_resume
+from jobinja.employer_collection import EmployerAuthenticationRequired, collect_employer
+from jobinja.private_directory import PrivateDirectoryError, private_directory
+from jobinja.storage import Checkpoint, JsonApplicationStore
+
+
+def contract() -> BrowserContract:
+    def role(kind, name=None):
+        return {"role": kind, "name": name}
+
+    def listing(name, next_name):
+        return {
+            "ready": role("region", name), "links": role("link"),
+            "id_attribute": "data-id", "next": role("link", next_name),
+        }
+
+    return BrowserContract.model_validate({
+        "protected_url": "/private", "authenticated": role("navigation", "Fixture authenticated"),
+        "login_required": role("heading", "Fixture sign in"),
+        "challenge": role("heading", "Fixture challenge"),
+        "navigation": {
+            "postings_link": role("link", "Fixture posting directory"),
+            "postings": listing("Fixture postings", "Fixture more postings"),
+            "applicants": listing("Fixture applicants", "Fixture more applicants"),
+            "download": role("link", "Fixture resume download"),
+            "filename_attribute": "data-filename",
+            "rubrics": {
+                identity: {"job_id": identity, "version": "fixture",
+                           "description": "Evaluate fixture reporting work.",
+                           "criteria": [{"id": "test", "requirement": "Reporting", "weight": 100}]}
+                for identity in ("p1", "p2")
+            },
+        },
+    })
+
+
+def fixture_app():
+    app = Flask(__name__)
+    state = {"details": [], "downloads": [], "expire": False, "challenge": False, "links": True}
+    nav = '<nav aria-label="Fixture authenticated"><a href="/postings">Fixture posting directory</a></nav>'
+    with pymupdf.open() as pdf:
+        pdf.new_page().insert_text((72, 72), "This synthetic resume describes weekly reporting and data checks.")
+        content = pdf.tobytes()
+    document = Document()
+    document.add_paragraph("This synthetic DOCX describes weekly reporting and data checks.")
+    buffer = BytesIO()
+    document.save(buffer)
+    docx = buffer.getvalue()
+
+    @app.before_request
+    def guard():
+        if request.path == "/":
+            return None
+        if state["challenge"]:
+            return "<h1>Fixture challenge</h1>"
+        if state["expire"] or request.cookies.get("fixture-auth") != "fixture-session":
+            return redirect("/")
+        return None
+
+    @app.route("/", methods=["GET", "POST"])
+    def sign_in():
+        if request.method == "POST":
+            response = redirect("/private")
+            response.set_cookie("fixture-auth", "fixture-session", max_age=3600, httponly=True)
+            return response
+        return "<h1>Fixture sign in</h1><form method=post><button>Fixture sign in</button></form>"
+
+    @app.get("/private")
+    def protected():
+        return nav
+
+    @app.get("/postings")
+    def postings():
+        if request.args.get("page") == "2":
+            return nav + '<section aria-label="Fixture postings"><a data-id=p2 href="/posting/p2">Fixture two</a></section>'
+        return (
+            nav + '<section aria-label="Fixture postings"><a data-id=p1 href="/posting/p1">Fixture one</a></section>'
+            '<a href="/postings?page=2">Fixture more postings</a>'
+        )
+
+    @app.get("/posting/<posting>")
+    def applicants(posting):
+        applicant = "a2" if request.args.get("page") == "2" else "a1"
+        html = (nav + '<section aria-label="Fixture applicants">'
+                f'<a data-id={applicant} href="/detail/{posting}/{applicant}">Synthetic name</a></section>')
+        if applicant == "a1":
+            html += f'<a href="/posting/{posting}?page=2">Fixture more applicants</a>'
+        return html
+
+    @app.get("/detail/<posting>/<applicant>")
+    def detail(posting, applicant):
+        state["details"].append((posting, applicant))
+        if not state["links"]:
+            return nav
+        suffix = "docx" if applicant == "a2" else "pdf"
+        return nav + (
+            f'<a data-filename="fixture.{suffix}" href="/cv/{posting}/{applicant}">Fixture resume download</a>'
+        )
+
+    @app.get("/cv/<posting>/<applicant>")
+    def download(posting, applicant):
+        state["downloads"].append((posting, applicant))
+        if applicant == "a2":
+            return send_file(BytesIO(docx), as_attachment=True, download_name="fixture.docx")
+        return send_file(BytesIO(content), as_attachment=True, download_name="fixture.pdf")
+
+    return app, state
+
+
+@contextmanager
+def serve(app):
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/"
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
+class BrowserFixtureTests(unittest.TestCase):
+    def setUp(self):
+        logging.getLogger("werkzeug").setLevel(logging.ERROR)
+        scratch = self.enterContext(TemporaryDirectory(prefix="jobinja-browser-fixture-"))
+        self.state = private_directory(Path(scratch) / "state")
+        app, self.remote = fixture_app()
+        self.panel = self.enterContext(serve(app))
+        self.config = contract()
+
+    def browser(self):
+        return chromium(self.state, executable_path=os.getenv("JOBINJA_TEST_CHROMIUM"), headless=True)
+
+    def signed_in_profile(self):
+        with self.browser() as (context, page):
+            open_page(page, self.panel)
+            page.get_by_role("button", name="Fixture sign in").click()
+            EmployerBrowser(context, page, self.config, panel=self.panel).verify_session()
+
+    def collect(self, limit=None):
+        with self.browser() as (context, page):
+            agent = EmployerBrowser(context, page, self.config, panel=self.panel, limit=limit)
+            agent.verify_session()
+            data_dir = self.state / "data"
+            workbook = collect_employer(lambda: agent, data_dir=data_dir, rubrics=self.config.navigation.rubrics)
+        records = JsonApplicationStore(data_dir / "applications.json").records()
+        return workbook, records
+
+    def test_authentication_requires_protected_marker_and_detects_expiry(self):
+        with self.browser() as (context, page):
+            agent = EmployerBrowser(context, page, self.config, panel=self.panel)
+            with self.assertRaises(EmployerAuthenticationRequired):
+                agent.verify_session()
+        self.signed_in_profile()
+        with self.browser() as (context, page):
+            agent = EmployerBrowser(context, page, self.config, panel=self.panel)
+            agent.verify_session()  # A fresh Chromium context reused the fixture's persisted cookie.
+            self.remote["expire"] = True
+            with self.assertRaises(EmployerAuthenticationRequired):
+                agent.verify_session()
+            self.remote["challenge"] = True
+            with self.assertRaises(EmployerAuthenticationRequired):
+                agent.verify_session()
+
+    def test_collector_downloads_only_one_and_deduplicates(self):
+        self.signed_in_profile()
+        workbook, records = self.collect(limit=1)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].checkpoint, Checkpoint.EXTRACTED)
+        self.assertEqual(set(self.remote["details"]), {("p1", "a1")})
+        self.assertEqual(self.remote["downloads"], [("p1", "a1")])
+        self.assertEqual(len(self.collect(limit=1)[1]), 1)
+        book = load_workbook(workbook)
+        try:
+            self.assertEqual(book.active.max_row, 2)
+            self.assertIsNotNone(book.active["C2"].hyperlink)
+        finally:
+            book.close()
+        self.assertFalse(list(self.state.glob("browser-downloads-*")))
+
+    def test_paginates_postings_and_applicants(self):
+        self.signed_in_profile()
+        _, records = self.collect()
+        self.assertEqual({(r.application.job_id, r.application.application_id) for r in records}, {
+            ("p1", "a1"), ("p1", "a2"), ("p2", "a1"), ("p2", "a2"),
+        })
+        self.assertEqual({Path(r.resume_path).suffix for r in records}, {".pdf", ".docx"})
+        self.assertTrue(all(r.checkpoint == Checkpoint.EXTRACTED for r in records))
+
+    def test_missing_action_keeps_retryable_applicant(self):
+        self.signed_in_profile()
+        self.remote["links"] = False
+        _, records = self.collect(limit=1)
+        record, = records
+        self.assertEqual(record.checkpoint, Checkpoint.DISCOVERED)
+        self.assertIsNone(record.resume_path)
+        self.assertFalse(self.remote["downloads"])
+
+    def test_rejects_external_protected_url_and_symlink_profile(self):
+        with self.browser() as (context, page):
+            bad = self.config.model_copy(update={"protected_url": "https://example.invalid/private"})
+            with self.assertRaises(BrowserAccessError):
+                EmployerBrowser(context, page, bad, panel=self.panel)
+        link = self.state / "symlink"
+        link.symlink_to(self.state / "browser-profile", target_is_directory=True)
+        with self.assertRaises(PrivateDirectoryError):
+            private_directory(link)
+
+
+
+    def test_operator_click_extracts_and_deduplicates_without_ui_contract(self):
+        self.signed_in_profile()
+        data_dir = self.state / "pilot-data"
+        selection = PilotInput(
+            rubric=self.config.navigation.rubrics["p1"],
+            job_title="Fixture one",
+            application_id="a1",
+        )
+        for _ in range(2):
+            with self.browser() as (_, page):
+                open_page(page, self.panel + "detail/p1/a1")
+                workbook = collect_clicked_resume(
+                    page, selection=selection, data_dir=data_dir, panel=self.panel,
+                    arm=page.get_by_role("link", name="Fixture resume download").click,
+                )
+        record, = JsonApplicationStore(data_dir / "applications.json").records()
+        self.assertEqual(record.checkpoint, Checkpoint.EXTRACTED)
+        self.assertIsNone(record.evaluation)
+        self.assertEqual(record.application.key, ("jobinja-employer", "p1", "a1"))
+        self.assertEqual(self.remote["downloads"], [("p1", "a1")] * 2)
+        book = load_workbook(workbook)
+        try:
+            self.assertEqual(book.active.max_row, 2)
+            self.assertIsNotNone(book.active["C2"].hyperlink)
+        finally:
+            book.close()
+
+    def test_browser_errors_redact_private_context(self):
+        error = _browser_error(PlaywrightError("net::ERR_TUNNEL_CONNECTION_FAILED fixture-private-value"))
+        self.assertIn("proxy failure", str(error))
+        self.assertNotIn("fixture-private-value", str(error))
+
+
+if __name__ == "__main__":
+    unittest.main()

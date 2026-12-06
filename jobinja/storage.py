@@ -4,16 +4,21 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from enum import StrEnum
-import fcntl
+import errno
 import json
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TextIO
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from jobinja.evaluation import EvaluationResult
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 
 class _StorageModel(BaseModel):
@@ -36,6 +41,19 @@ _NEXT = dict(zip(Checkpoint, list(Checkpoint)[1:]))
 
 class RunInProgress(RuntimeError):
     """Another writer holds the application store's run lock."""
+
+
+def _lock_file(lock: TextIO) -> None:
+    try:
+        if os.name == "nt":
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as error:
+        if error.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
+            raise RunInProgress("An application processing run is already active.") from None
+        raise
 
 
 class InvalidStore(RuntimeError):
@@ -136,10 +154,7 @@ class JsonApplicationStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         lock_path = self.path.with_name(f"{self.path.name}.lock")
         with lock_path.open("a") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise RunInProgress("An application processing run is already active.") from None
+            _lock_file(lock)
 
             run = _ApplicationRun(self.path, self.records())
             try:

@@ -2,6 +2,8 @@
 
 **Verdict as of December 6, 2026 in Tehran: the offline Python and Flask internship demonstration passed. The full release is not ready with the audited n8n dependency set.** n8n passed functional tests in isolation, but its dependency audit reported critical and high-severity findings. Live Bontech integrations remain externally blocked.
 
+The [native employer collection follow-up](development/NATIVE_EMPLOYER_COLLECTION.md) records the browser runner and the remaining live checks. Results below describe the audited baseline.
+
 ## Baseline and clean setup
 
 - Repository: `farazcodeX/JobInja`. Fetched and confirmed `origin/main` at `1c11e3544b98e7e9367a82160b6416a8af604d8f`. M10, M11, and M12 had merged. The checkout was clean and the audit branch did not exist.
