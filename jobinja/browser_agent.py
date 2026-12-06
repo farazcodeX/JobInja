@@ -1,0 +1,307 @@
+"""Visible browser support for a verified, operator-supplied employer UI contract."""
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path, PureWindowsPath
+from tempfile import TemporaryDirectory
+from urllib.parse import urljoin, urlsplit
+
+from playwright.sync_api import (
+    BrowserContext, Error as PlaywrightError, Locator, Page as BrowserPage,
+    TimeoutError as PlaywrightTimeout, sync_playwright,
+)
+from pydantic import BaseModel, ConfigDict, Field
+
+from jobinja.employer_collection import (
+    EmployerApplicant, EmployerAuthenticationRequired, EmployerPosting, EmployerResume,
+    Page, ResumeTransfer,
+)
+from jobinja.evaluation import JobRubric
+from jobinja.private_directory import private_directory
+
+
+PANEL = "https://panel.jobinja.ir/"
+MEDIA_TYPES = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+}
+TIMEOUT_MS = 15_000
+
+
+class BrowserAccessError(RuntimeError):
+    """A redacted, user-facing browser error."""
+
+
+class _ContractModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class Control(_ContractModel):
+    role: str = Field(min_length=1)
+    name: str | None = None
+
+    def find(self, root: BrowserPage | Locator) -> Locator:
+        if self.name is None:
+            return root.get_by_role(self.role)
+        return root.get_by_role(self.role, name=self.name, exact=True)
+
+
+class Listing(_ContractModel):
+    ready: Control
+    links: Control
+    id_attribute: str = Field(min_length=1)
+    next: Control | None = None
+
+
+class Navigation(_ContractModel):
+    postings_link: Control
+    postings: Listing
+    applicants: Listing
+    download: Control
+    filename_attribute: str = Field(min_length=1)
+    rubrics: dict[str, JobRubric]
+
+
+class BrowserContract(_ContractModel):
+    protected_url: str = Field(min_length=1)
+    authenticated: Control
+    login_required: Control | None = None
+    challenge: Control | None = None
+    navigation: Navigation | None = None
+
+
+def _origin(url: str) -> tuple[str, str | None, int | None]:
+    parsed = urlsplit(url)
+    return parsed.scheme, parsed.hostname, parsed.port
+
+
+def _browser_error(error: PlaywrightError) -> BrowserAccessError:
+    message = str(error)
+    if any(code in message for code in (
+        "ERR_TUNNEL_CONNECTION_FAILED", "ERR_PROXY_CONNECTION_FAILED",
+        "ERR_NAME_NOT_RESOLVED", "ERR_CONNECTION", "ERR_CERT_", "ERR_TIMED_OUT",
+    )):
+        return BrowserAccessError("Network, DNS, TLS or proxy failure. Check the approved connection.")
+    if isinstance(error, PlaywrightTimeout):
+        return BrowserAccessError("A required browser action timed out.")
+    return BrowserAccessError("Chromium could not complete the browser action.")
+
+
+def open_page(page: BrowserPage, url: str) -> None:
+    try:
+        response = page.goto(url, wait_until="domcontentloaded")
+    except PlaywrightError as error:
+        raise _browser_error(error) from None
+    if response and response.status >= 400:
+        if response.status == 401:
+            raise EmployerAuthenticationRequired("An authorized operator must sign in.")
+        if response.status == 403:
+            raise BrowserAccessError("Access denied. Confirm the network or employer permissions.")
+        raise BrowserAccessError("The employer page returned an HTTP error.")
+
+
+def _visible_control(control: Control | None, page: BrowserPage | Locator) -> bool:
+    if control is None:
+        return False
+    locator = control.find(page)
+    return locator.count() == 1 and locator.is_visible()
+
+
+class EmployerBrowser:
+    """Role-based navigation mapped to observed controls, with no default selectors."""
+
+    def __init__(
+        self, context: BrowserContext, page: BrowserPage, contract: BrowserContract,
+        *, panel: str = PANEL, limit: int | None = None, max_download_bytes: int = 20 * 1024 * 1024,
+    ) -> None:
+        self.context = context
+        self.page = page
+        self.contract = contract
+        self.panel = panel
+        self.protected_url = self._approved_url(panel, contract.protected_url)
+        if urlsplit(self.protected_url).path in ("", "/"):
+            raise BrowserAccessError("Configure a verified protected page beyond the panel homepage.")
+        self.navigation = contract.navigation
+        self.remaining = limit
+        self.max_download_bytes = max_download_bytes
+        self.missing_resume_actions = 0
+        self.downloads_completed = 0
+        self._posting_links: dict[str, str] = {}
+        self._download_references: set[str] = set()
+
+    def _approved_url(self, base: str, href: str) -> str:
+        try:
+            url = urljoin(base, href)
+            parsed = urlsplit(url)
+            if parsed.username is not None or parsed.password is not None or _origin(url) != _origin(self.panel):
+                raise ValueError
+        except ValueError:
+            raise BrowserAccessError("The UI link is outside the configured employer origin.") from None
+        return url
+
+    def _require_session(self, *, wait: bool = True) -> None:
+        self._approved_url(self.panel, self.page.url)
+        if _visible_control(self.contract.challenge, self.page) or _visible_control(
+            self.contract.login_required, self.page,
+        ):
+            raise EmployerAuthenticationRequired("Sign in again or complete the challenge manually.")
+        marker = self.contract.authenticated.find(self.page)
+        if wait:
+            try:
+                marker.wait_for(state="visible")
+            except PlaywrightTimeout:
+                if _visible_control(self.contract.challenge, self.page) or _visible_control(
+                    self.contract.login_required, self.page,
+                ):
+                    raise EmployerAuthenticationRequired("Sign in again or complete the challenge manually.") from None
+                raise BrowserAccessError("Authenticated UI state could not be verified.") from None
+        elif marker.count() != 1 or not marker.is_visible():
+            raise BrowserAccessError("Authenticated UI state could not be verified.")
+
+    def _goto(self, destination: str) -> None:
+        approved = self._approved_url(self.panel, destination)
+        open_page(self.page, approved)
+        # Match the observed route so a redirect cannot stand in for the protected page.
+        self._require_session()
+        if urlsplit(self.page.url).path != urlsplit(approved).path:
+            raise BrowserAccessError("The browser did not reach the verified employer page.")
+
+    def verify_session(self) -> None:
+        self._goto(self.protected_url)
+
+    def has_postings_link(self) -> bool:
+        return self.navigation is not None and _visible_control(self.navigation.postings_link, self.page)
+
+    def _link(self, locator: Locator) -> str:
+        href = locator.get_attribute("href")
+        if not href:
+            raise BrowserAccessError("The observed control did not expose a navigable link.")
+        return self._approved_url(self.page.url, href)
+
+    def _listing(self, listing: Listing) -> tuple[list[tuple[str, str, str]], str | None]:
+        container = listing.ready.find(self.page)
+        container.wait_for(state="visible")
+        rows = []
+        for locator in listing.links.find(container).all():
+            if not locator.is_visible():
+                continue
+            identity = locator.get_attribute(listing.id_attribute)
+            title = locator.inner_text().strip()
+            if not identity or not title:
+                raise BrowserAccessError("The rendered listing lacks a verified identifier or label.")
+            rows.append((identity, title, self._link(locator)))
+        next_url = None
+        if listing.next is not None and _visible_control(listing.next, self.page):
+            control = listing.next.find(self.page)
+            if control.is_enabled():
+                next_url = self._link(control)
+        return rows, next_url
+
+    def postings(self, cursor: str | None) -> Page[EmployerPosting]:
+        spec = self.navigation
+        if spec is None:
+            raise BrowserAccessError("Collection requires a verified navigation contract and approved rubrics.")
+        if self.remaining == 0:
+            return Page(())
+        if cursor is None:
+            self.verify_session()
+            cursor = self._link(spec.postings_link.find(self.page))
+        self._goto(cursor)
+        rows, next_url = self._listing(spec.postings)
+        result = []
+        for identity, title, href in rows:
+            if identity in spec.rubrics:
+                self._posting_links[identity] = href
+                result.append(EmployerPosting(identity, title, spec.rubrics[identity].description))
+        return Page(tuple(result), next_url)
+
+    def applicants(self, posting_id: str, cursor: str | None) -> Page[EmployerApplicant]:
+        if self.remaining == 0:
+            return Page(())
+        spec = self.navigation
+        self._goto(cursor or self._posting_links[posting_id])
+        rows, next_url = self._listing(spec.applicants)
+        result = []
+        # Read only the number of details the operator explicitly authorized.
+        for identity, name, href in rows:
+            if self.remaining == 0:
+                break
+            self._goto(href)
+            resume = None
+            if _visible_control(spec.download, self.page):
+                filename = spec.download.find(self.page).get_attribute(spec.filename_attribute)
+                suffix = PureWindowsPath(filename or "").suffix.lower()
+                if (
+                    suffix in MEDIA_TYPES and PureWindowsPath(filename).name == filename
+                    and "/" not in filename and "\\" not in filename
+                    and not any(ord(char) < 32 for char in filename)
+                ):
+                    # The proven filename supplies the expected format. The collector verifies bytes.
+                    self._download_references.add(href)
+                    resume = EmployerResume("resume" + suffix, href)
+            if resume is None:
+                self.missing_resume_actions += 1
+            result.append(EmployerApplicant(identity, name, resume))
+            if self.remaining is not None:
+                self.remaining -= 1
+        return Page(tuple(result), next_url if self.remaining != 0 else None)
+
+    @contextmanager
+    def open_resume(self, reference: str) -> Iterator[ResumeTransfer]:
+        if reference not in self._download_references:
+            raise OSError("No permitted resume download action was observed.")
+        self._goto(reference)
+        self._require_session(wait=False)
+        control = self.navigation.download.find(self.page)
+        download = None
+        try:
+            href = control.get_attribute("href")
+            if href is not None:
+                self._approved_url(self.page.url, href)
+            with self.page.expect_download() as pending:
+                control.click()
+            download = pending.value
+            self._approved_url(self.panel, download.url)
+            suffix = PureWindowsPath(download.suggested_filename).suffix.lower()
+            if suffix not in MEDIA_TYPES:
+                raise OSError("The browser did not provide a supported resume format.")
+            path = download.path()
+            if path.stat().st_size > self.max_download_bytes:
+                raise OSError("The browser download exceeded the intake size limit.")
+            with path.open("rb") as source:
+                yield ResumeTransfer(MEDIA_TYPES[suffix], iter(lambda: source.read(64 * 1024), b""))
+            self.downloads_completed += 1
+        except (PlaywrightError, BrowserAccessError):
+            if _visible_control(self.contract.login_required, self.page) or _visible_control(
+                self.contract.challenge, self.page,
+            ):
+                raise EmployerAuthenticationRequired("Sign in again or complete the challenge manually.") from None
+            raise OSError("The permitted browser download failed.") from None
+        finally:
+            if download is not None:
+                download.delete()
+
+    def close(self) -> None:
+        self.context.close()
+
+
+@contextmanager
+def chromium(
+    state: Path, *, executable_path: str | None = None, headless: bool = False,
+) -> Iterator[tuple[BrowserContext, BrowserPage]]:
+    profile = private_directory(state / "browser-profile")
+    # Keep Chromium's temporary download files inside the private local state.
+    with TemporaryDirectory(prefix="browser-downloads-", dir=state) as directory, sync_playwright() as pw:
+        try:
+            context = pw.chromium.launch_persistent_context(
+                profile, executable_path=executable_path, headless=headless,
+                accept_downloads=True, downloads_path=directory,
+            )
+        except PlaywrightError as error:
+            raise _browser_error(error) from None
+        try:
+            context.set_default_timeout(TIMEOUT_MS)
+            pages = context.pages
+            yield context, pages[0] if pages else context.new_page()
+        finally:
+            context.close()

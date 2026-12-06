@@ -117,6 +117,10 @@ def create_app(
     def dashboard_page():
         return render_template("dashboard.html")
 
+    @app.get("/favicon.ico")
+    def icon_probe():
+        return "", 204
+
     @app.get("/api/dashboard")
     def dashboard():
         records = store.records()
@@ -193,7 +197,10 @@ def create_app(
     def download_export():
         if report_path.is_symlink() or not report_path.is_file():
             abort(404, "Report not available.")
-        return send_file(report_path, as_attachment=True, conditional=False)
+        try:
+            return send_file(report_path, as_attachment=True, conditional=False)
+        except FileNotFoundError:
+            abort(404, "Report not available.")
 
     @app.get("/api/resumes/<application_id>")
     def download_resume(application_id):

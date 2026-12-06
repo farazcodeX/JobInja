@@ -1,5 +1,7 @@
 # M5 Jobinja collection and M0–M5 verification
 
+This report records the local bundle milestone. The [native employer collection follow-up](NATIVE_EMPLOYER_COLLECTION.md) tracks the later Playwright implementation and live acceptance checks.
+
 ## Implementation
 
 - `jobinja/jobinja_export.py` validates a local, project-defined bundle manifest. It binds authorized originals to their posting metadata and approved rubric. It is an import format for data Bontech supplies, and support for a Jobinja-native format remains unverified.

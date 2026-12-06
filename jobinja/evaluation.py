@@ -88,8 +88,8 @@ class EvaluationResult(_Model):
     model: str
     summary_fa: str
     score_reason_fa: str
-    score: float
-    evidence_coverage: int
+    score: float = Field(ge=0, le=100, allow_inf_nan=False)
+    evidence_coverage: int = Field(ge=0, le=100)
     missing_criterion_ids: tuple[str, ...]
     criteria: tuple[CriterionResult, ...]
 

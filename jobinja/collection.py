@@ -53,7 +53,7 @@ def _save_original(item: CollectedApplication, root: Path, digest: str | None) -
         path = Path(temporary.name)
     try:
         item.copy_resume(path)
-        with path.open("rb") as downloaded:
+        with path.open("r+b") as downloaded:
             if not os.fstat(downloaded.fileno()).st_size:
                 raise OSError("The downloaded file was empty.")
             if digest is not None and hashlib.file_digest(downloaded, "sha256").hexdigest() != digest:

@@ -52,7 +52,10 @@ def load_bundle(manifest: Path) -> tuple[CollectedApplication, ...]:
     for posting in bundle.postings:
         for entry in posting.applications:
             relative = Path(entry.resume_path)
-            original = (root / relative).resolve()
+            try:
+                original = (root / relative).resolve()
+            except (OSError, RuntimeError, ValueError):
+                raise ValueError("Invalid resume path in export bundle.") from None
             if relative.is_absolute() or not original.is_relative_to(root):
                 raise ValueError("Resume paths must stay inside the export bundle directory.")
 

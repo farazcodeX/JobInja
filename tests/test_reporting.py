@@ -251,3 +251,19 @@ def test_collection_report_preserves_evaluations_with_unavailable_archives(tmp_p
                     assert report.parent / unquote(cell.hyperlink.target) == original
         finally:
             workbook.close()
+
+
+def test_report_keeps_candidate_row_with_xml_control_characters(tmp_path):
+    record = _record("missing.pdf")
+    record = record.model_copy(update={
+        "application": record.application.model_copy(update={"candidate_name": "=نام\x0b نمونه"}),
+    })
+    path = export_report([record], tmp_path / "report.xlsx", resume_root=tmp_path)
+    workbook = load_workbook(path)
+    try:
+        assert workbook.active.max_row == 2
+        cell = workbook.active["A2"]
+        assert cell.value == "=نام نمونه"
+        assert cell.data_type == "s"
+    finally:
+        workbook.close()

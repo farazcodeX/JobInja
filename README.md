@@ -1,16 +1,22 @@
 # JobInja
 
-Bontech's resume review assistant will collect applications, prepare Persian evaluations, and generate an Excel workbook for HR. The Persian dashboard supports applicant review and bundle scans. M8 adds an importable n8n workflow for daily scans. Live employer-panel collection is pending access verification.
+Bontech's resume review assistant processes applications, prepares Persian evaluations, and generates an Excel workbook for HR. The Persian dashboard and scheduled n8n workflow use the local bundle importer. An optional Playwright runner supports operator-assisted employer sign-in and CV collection. The runner has passed synthetic browser tests. Real Jobinja sign-in and CV downloads remain unverified.
 
 ## Install
 
-Use Python 3.12 and run these commands from the repository root.
+Use Python 3.12 on Linux with Bash for the verified application setup. Run these commands from the repository root.
 
 ```sh
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
+
+## Jobinja employer-panel collection
+
+Follow the [browser runner guide](docs/development/JOBINJA_BROWSER_RUNNER.md) from an approved workstation and network. For the one-CV pilot, an authorized operator signs in directly in Chromium, completes any MFA or CAPTCHA, and clicks the download control for an approved test applicant. The runner validates and archives the original PDF or DOCX, extracts text, and writes private JSON and Excel files. The pilot makes no model calls.
+
+Automated collection reuses that browser session and requires the verified employer page contract described in the guide. Flask and n8n use the bundle import path. In the latest Cloud check, the outbound proxy returned HTTP 403 while opening the HTTPS tunnel to the employer panel. Live sign-in, a real CV download, and repeat-run verification remain release gates. [Employer collection status](docs/development/NATIVE_EMPLOYER_COLLECTION.md)
 
 ## Extract a resume
 
@@ -196,6 +202,37 @@ python -m pytest -q
 
 Tests use synthetic documents and mock provider responses. They require no API key.
 
+### Optional release verification
+
+Install the verification tools in the project virtual environment. Node.js is needed for the JavaScript check. For browser tests, use system Chromium or install the Playwright-managed browser.
+
+```sh
+python -m pip install -r requirements-verification.txt
+python -m pip check
+python -m coverage run --source=jobinja -m pytest -q
+python -m coverage report -m
+node --check jobinja/static/dashboard.js
+python -m playwright install chromium
+PYTHONPATH=. python tests/browser_resume_availability.py
+PYTHONPATH=. python tests/run_release_acceptance.py
+PYTHONPATH=. python tests/browser_employer_fixture.py -v
+```
+
+With a system Chromium already installed, omit the Playwright browser download. Pass `--chromium /usr/bin/chromium` to the dashboard and release harnesses. Set `JOBINJA_TEST_CHROMIUM=/usr/bin/chromium` for the employer fixture. The release harness runs the real Flask backend on loopback with synthetic bundles and a deterministic provider. It checks recovery, JSON and Excel, and the dashboard at desktop, tablet, and mobile widths. It removes its temporary data and shuts down its test services.
+
+The audit tested n8n 2.50.7 on loopback with synthetic data. npm reported critical and high-severity dependency findings for that installation. For regular use or deployment, select an approved n8n build and verify its dependencies before publication.
+
+For the isolated n8n replay, use Node.js 24 and a temporary directory, or pass the absolute path to an existing n8n 2.50.7 executable:
+
+```sh
+n8n_verify=$(mktemp -d)
+npm install --prefix "$n8n_verify" --no-audit --no-fund n8n@2.50.7
+PYTHONPATH=. python tests/run_release_acceptance.py --chromium /usr/bin/chromium \
+  --n8n "$n8n_verify/node_modules/.bin/n8n"
+```
+
+With the Playwright-managed browser, omit the `--chromium` option in that command. The harness imports the workflow with synthetic credentials, tests real local execution, and uses a loopback SMTP sink. Workflow execution and email stay on loopback during this check.
+
 ## Milestones
 
 - [M0 discovery](docs/development/M0_PROJECT_DISCOVERY.md)
@@ -211,4 +248,6 @@ Tests use synthetic documents and mock provider responses. They require no API k
 - [M10 full verification report](docs/development/M10_FULL_VERIFICATION.md)
 - [M11 recovery and regression report](docs/development/M11_FINDINGS_RESOLUTION_AND_REGRESSION.md)
 - [M12 Excel availability and regression report](docs/development/M12_EXCEL_RESUME_AVAILABILITY_AND_REGRESSION.md)
+- [Final release readiness audit](docs/FINAL_RELEASE_READINESS_AUDIT.md)
+- [Native employer collection and live acceptance status](docs/development/NATIVE_EMPLOYER_COLLECTION.md)
 - [Roadmap](docs/ROADMAP.md)
