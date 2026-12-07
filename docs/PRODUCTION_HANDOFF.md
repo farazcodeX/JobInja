@@ -34,13 +34,15 @@ For either intake mode, mount an existing authorized HR directory on the Flask h
 
 Follow the [README](../README.md) for API setup, workflow import and credential assignment. Use one Flask process behind private HTTPS. Configure JOBINJA_API_TOKEN via the service secret manager. In n8n set apiBaseUrl to a reachable service DNS address. A container's loopback points inside that container. Prefer a private shared network or approved host gateway. Use Header Auth on both HTTP nodes. Verify unauthenticated requests fail and authenticated status reads succeed from the actual runtime.
 
-POST /api/scan starts work. Track the exact run ID on 202 or 409. GET /api/scan/status?run_id=... polls a process-local run. Restart loses that history. Only completed is clean. Inspect failed, busy, completed_with_issues, missing IDs and timeouts. Read requests retry transport failures. Avoid blind POST replay. The 60-poll limit and workflow timeout can expire during a large scan. Check Flask before starting another run. Optional SMTP is disabled. Configure operational alerts separately.
+`POST /api/scan` starts a background job and returns its ID on HTTP 202. HTTP 409 returns the ID of an existing active job. `GET /api/scan/status?run_id=...` reads the persisted outcome from the service's private data directory. `completed` means the scan finished required work. `partial` means applicants or configured postings need attention. `verification_required` means an authorized operator should complete verification in the normal browser and start a fresh attempt. `failed` records a system, source, or publication failure. A new attempt links to an interrupted run and uses the saved application checkpoints.
+
+The n8n workflow waits between short status requests, follows the exact ID, and retries transient reads. It has a 60-poll limit and no custom workflow timeout. `start_unconfirmed`, `status_unconfirmed`, and `poll_timeout` describe what n8n could observe. Inspect the dashboard or the saved run ID before retrying. Optional SMTP is disabled. The workflow retains its inactive 09:00 Asia/Tehran trigger for acceptance on the target deployment.
 
 Keep JobInja Daily Applicant Scan inactive until the owner confirms the target instance, credentials, 09:00 Asia/Tehran and the destination if a share is configured. Run twice against approved test applications. Compare posting/application keys, row counts, original hashes, evaluation evidence and file access. Change one test CV, interrupt a download, recover and verify the existing record. Verify a real scheduled occurrence and retain redacted execution IDs. No production activation was performed.
 
 ## Bontech deployment prerequisites
 
-The repository contains no Bontech n8n URL or deployment manifest. The workflow's loopback address belongs to the development fixture. The infrastructure owner must provide the following:
+The repository contains no Bontech n8n URL or deployment manifest. The checked-in workflow leaves its API origin blank. The controlled local harness injects its own loopback origin. The infrastructure owner must provide the following:
 
 | Owner | Required configuration or access |
 | --- | --- |

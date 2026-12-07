@@ -33,7 +33,7 @@ python -m flask --app jobinja.api:create_app run --host 127.0.0.1 --port 3000
 
 ## n8n
 
-Import [the workflow](workflows/jobinja-daily-scan.json), set its API base URL to the Flask origin reachable by n8n, and assign the same Header Auth credential to both HTTP nodes. Use the header `Authorization` with the value `Bearer <JOBINJA_API_TOKEN>`. Run the manual trigger against a controlled sample before publishing the 09:00 Asia/Tehran schedule.
+Import [the workflow](workflows/jobinja-daily-scan.json), set its blank API base URL to the authorized Flask origin reachable by n8n, and assign the same Header Auth credential to both HTTP nodes. Use the header `Authorization` with the value `Bearer <JOBINJA_API_TOKEN>`. The workflow polls the persisted run ID through completion, partial processing, verification, or failure. If a request times out, check the execution's run ID or the dashboard for the latest status. Run the manual trigger against a controlled sample before publishing the 09:00 Asia/Tehran schedule.
 
 ## Verified pilot
 

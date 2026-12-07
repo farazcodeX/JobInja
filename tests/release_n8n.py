@@ -29,6 +29,7 @@ class LocalN8n:
         }]
         self.nodes = {node["name"]: node for node in self.workflow["nodes"]}
         self.set_url(url)
+        self.nodes["Wait Before Poll"]["parameters"]["amount"] = 1
         for name in ("Start Scan", "Read Scan Status"):
             self.nodes[name]["credentials"] = {"httpHeaderAuth": self.header}
         with socket.socket() as sock:
@@ -62,13 +63,14 @@ class LocalN8n:
             credentials.unlink(missing_ok=True)
             workflow.unlink(missing_ok=True)
 
-    def execute(self, expected: str) -> None:
+    def execute(self, expected: str) -> subprocess.CompletedProcess:
         result = self._invoke("execute", f"--id={self.workflow['id']}", "--rawOutput")
         if expected == "completed":
             result.check_returncode()
         else:
             assert result.returncode != 0
-            assert f"JobInja scan: {expected}" in result.stdout + result.stderr
+            assert f"JobInja scan: {expected}" in result.stdout + result.stderr, result.stdout + result.stderr
+        return result
 
 
     def verify_schedule(self) -> None:
