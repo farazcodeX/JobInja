@@ -270,14 +270,15 @@ async function download(path, filename, button, detailBody) {
 const scanMessages = {
   running: "بررسی درخواست‌ها در حال انجام است…",
   completed: "بررسی درخواست‌ها پایان یافت.",
-  completed_with_issues: "بررسی پایان یافت. برخی درخواست‌ها نیاز به پیگیری دارند.",
+  partial: "بررسی کامل نشده است. موارد در انتظار یا نیازمند پیگیری را بررسی کنید.",
+  verification_required: "ورود یا تأیید کارفرما لازم است. پس از تأیید در مرورگر مجاز، بررسی را دوباره شروع کنید.",
   failed: "بررسی ناموفق بود. بسته ورودی و تنظیمات را بررسی کنید.",
   busy: "یک فرایند دیگر در حال بررسی درخواست‌هاست.",
 };
 
 const runLabels = {
   idle: "اجرا نشده", running: "در حال اجرا", completed: "موفق",
-  completed_with_issues: "نیازمند پیگیری", failed: "ناموفق", busy: "در انتظار",
+  partial: "ناتمام", verification_required: "نیازمند تأیید کارفرما", failed: "ناموفق", busy: "در انتظار",
 };
 
 function showRun(run) {
@@ -306,7 +307,7 @@ async function watchScan(run, current, version) {
     notice("");
     return;
   }
-  notice(scanMessages[run.status], ["failed", "busy"].includes(run.status));
+  notice(scanMessages[run.status], ["failed", "busy", "partial", "verification_required"].includes(run.status));
   if (run.status !== "running") {
     await refresh(current);
     return;
@@ -333,7 +334,7 @@ async function refreshScan(current, refreshRecords = true) {
   if (run.status !== "running") {
     showRun(run);
     byId("scan").disabled = false;
-    notice(scanMessages[run.status] || "", ["failed", "busy"].includes(run.status));
+    notice(scanMessages[run.status] || "", ["failed", "busy", "partial", "verification_required"].includes(run.status));
   } else {
     await watchScan(run, current, version);
   }

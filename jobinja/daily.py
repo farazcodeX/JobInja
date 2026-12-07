@@ -57,7 +57,7 @@ def publish(data, destination, records):
 
 
 def run_daily(data_dir, contract_path, state_dir, provider=None, shared=None, *,
-              employer_id=None, legacy_employer_id=None):
+              employer_id=None, legacy_employer_id=None, resume=False):
     if os.getenv("DEBUG") or os.getenv("PWDEBUG"):
         raise ValueError("Disable browser debugging.")
     contract = BrowserContract.model_validate_json(Path(contract_path).read_text(encoding="utf-8"))
@@ -82,7 +82,8 @@ def run_daily(data_dir, contract_path, state_dir, provider=None, shared=None, *,
         agent = EmployerBrowser(context, page, contract)
         agent.sign_in(employer_credentials)
         collect_employer(lambda: agent, data_dir=data, rubrics=contract.navigation.rubrics,
-                         provider=provider, employer_id=employer_id, legacy_employer_id=legacy_employer_id)
+                         provider=provider, employer_id=employer_id, legacy_employer_id=legacy_employer_id,
+                         skip_completed_downloads=resume)
     if expected is not None and {jobinja_key(employer_id, *pair) for pair in agent.observed_applicants} != expected:
         raise ValueError("Some approved test applications were absent.")
     configured_postings = set(contract.navigation.rubrics)

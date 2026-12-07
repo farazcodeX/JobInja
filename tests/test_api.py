@@ -152,7 +152,7 @@ def test_scan_reports_review_and_failed_runs(settings, tmp_path):
     with create_app(settings | {"MANIFEST": manifest}).test_client() as client:
         started = client.post("/api/scan", headers=AUTH)
         issues = _wait(client, started.headers["Location"])
-        assert (issues["status"], issues["applications_with_issues"]) == ("completed_with_issues", 1)
+        assert (issues["status"], issues["applications_with_issues"]) == ("partial", 1)
 
         manifest.write_text("invalid payload with private data")
         started = client.post("/api/scan", headers=AUTH)
@@ -301,7 +301,7 @@ def test_scan_surfaces_conflict_after_successful_extraction(settings, tmp_path):
         (tmp_path / "resume.pdf").write_bytes(b"synthetic conflicting replacement")
         started = client.post("/api/scan", headers=AUTH)
         run = _wait(client, started.headers["Location"])
-        assert (run["status"], run["applications_with_issues"]) == ("completed_with_issues", 1)
+        assert (run["status"], run["applications_with_issues"]) == ("partial", 1)
         item, = client.get("/api/applications", headers=AUTH).json["applications"]
         detail = client.get(f"/api/applications/{item['id']}", headers=AUTH).json
         assert item["status"] == "needs_review"

@@ -193,9 +193,20 @@ class EmployerBrowser:
         elif marker.count() != 1 or not marker.is_visible():
             raise BrowserAccessError("Authenticated UI state could not be verified.")
 
+    def _open_employer_page(self, url: str) -> None:
+        try:
+            open_page(self.page, url)
+        except BrowserAccessError:
+            self._approved_url(self.panel, self.page.url)
+            if _visible_control(self.contract.challenge, self.page) or _visible_control(
+                self.contract.login_required, self.page,
+            ):
+                raise EmployerAuthenticationRequired("Complete employer verification manually.") from None
+            raise
+
     def _goto(self, destination: str) -> None:
         approved = self._approved_url(self.panel, destination)
-        open_page(self.page, approved)
+        self._open_employer_page(approved)
         # Match the observed route so a redirect cannot stand in for the protected page.
         self._require_session()
         if urlsplit(self.page.url).path != urlsplit(approved).path:
@@ -205,7 +216,7 @@ class EmployerBrowser:
         """Reuse a verified session or submit one same-origin password form."""
         page = self.page
         progress("Browser started. Checking protected session.")
-        open_page(page, self.protected_url)
+        self._open_employer_page(self.protected_url)
         marker = self.contract.authenticated.find(page)
         password = page.locator(self.contract.password_css)
         try:
@@ -213,7 +224,11 @@ class EmployerBrowser:
         except PlaywrightTimeout:
             progress("Interactive verification pending or login controls unavailable.")
             if not interactive:
-                raise EmployerAuthenticationRequired("Check login controls or verification.") from None
+                if _visible_control(self.contract.challenge, page) or _visible_control(
+                    self.contract.login_required, page,
+                ):
+                    raise EmployerAuthenticationRequired("Complete employer verification manually.") from None
+                raise BrowserAccessError("Could not verify the protected page or login controls.") from None
             input("Complete verification or open the sign-in form, then press Enter: ")
         if _visible_control(self.contract.challenge, page):
             if not interactive:

@@ -19,7 +19,7 @@ from zipfile import BadZipFile, ZipFile
 from jobinja.collection import CollectedApplication, collect_and_report
 from jobinja.evaluation import EvaluationProvider, JobRubric
 from jobinja.private_directory import private_directory
-from jobinja.storage import Application, JsonApplicationStore
+from jobinja.storage import Application, JsonApplicationStore, RunInProgress
 
 
 _MIB = 1024 * 1024
@@ -257,6 +257,7 @@ def collect_employer(
     provider: EvaluationProvider | None = None,
     employer_id: str | None = None,
     legacy_employer_id: str | None = None,
+    skip_completed_downloads: bool = False,
     max_resume_bytes: int = 20 * _MIB,
     max_expanded_docx_bytes: int = 100 * _MIB,
 ) -> Path:
@@ -280,6 +281,7 @@ def collect_employer(
                 with closing(items):
                     return collect_and_report(
                         items, provider=provider, write_csv=True, require_current_source=True,
+                        skip_completed_downloads=skip_completed_downloads,
                         store=JsonApplicationStore(data_dir / "applications.json",
                                                    legacy_employer_id=legacy_employer_id),
                         resume_root=data_dir / "resumes", report_path=data_dir / "report.xlsx",
@@ -288,6 +290,8 @@ def collect_employer(
             session.close()
     except EmployerAuthenticationRequired:
         raise EmployerAuthenticationRequired("Employer authorization is required. Ask the authorized operator.") from None
+    except RunInProgress:
+        raise
     except Exception:
         # Adapter exceptions may carry request/response data. Keep it out of scan errors.
         raise EmployerCollectionError("Employer collection stopped. Check authorization, source contract, or storage.") from None

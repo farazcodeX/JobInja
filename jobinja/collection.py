@@ -74,6 +74,7 @@ def collect_and_report(
     provider: EvaluationProvider | None = None,
     write_csv: bool = False,
     require_current_source: bool = False,
+    skip_completed_downloads: bool = False,
 ) -> Path:
     """Process a source under the run lock and export the saved snapshot."""
     resume_root = resume_root.resolve()
@@ -85,6 +86,13 @@ def collect_and_report(
             if record.application.job_description != item.rubric.description:
                 raise ValueError("The supplied rubric does not match the stored job description.")
 
+            if record.migration_conflict:
+                continue
+            if (skip_completed_downloads
+                    and record.checkpoint in {Checkpoint.EVALUATED, Checkpoint.EXPORTED}
+                    and record.review_issue is None
+                    and resolve_archived_resume(resume_root, record.resume_path) is not None):
+                continue
             if record.checkpoint == Checkpoint.DISCOVERED:
                 try:
                     digest = item.resume_digest() if item.resume_digest else None

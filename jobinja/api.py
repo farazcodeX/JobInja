@@ -18,7 +18,7 @@ from jobinja.jobinja_export import load_bundle
 from jobinja.openai_provider import OpenAIEvaluationProvider
 from jobinja.resume import resolve_archived_resume
 from jobinja.scans import ScanRuns
-from jobinja.storage import ApplicationRecord, InvalidStore, JsonApplicationStore
+from jobinja.storage import ApplicationRecord, InvalidStore, JsonApplicationStore, RunInProgress
 
 
 def _application_id(record: ApplicationRecord) -> str:
@@ -80,9 +80,9 @@ def create_app(
     contract = app.config["EMPLOYER_CONTRACT"]
     if contract and (manifest or not app.config["BROWSER_STATE"]):
         raise RuntimeError("Employer mode requires JOBINJA_BROWSER_STATE and no JOBINJA_MANIFEST.")
-    runs = ScanRuns()
+    runs = ScanRuns(data_dir / "scans.json")
 
-    def process_scan() -> int:
+    def process_scan(*, resume: bool = False) -> int:
         provider = OpenAIEvaluationProvider(model) if model else None
         if gemini:
             provider = GeminiProvider(gemini)
@@ -90,7 +90,7 @@ def create_app(
             from jobinja.daily import run_daily
             return run_daily(data_dir, contract, app.config["BROWSER_STATE"], provider, app.config["HR_SHARE"],
                              employer_id=app.config["EMPLOYER_ID"],
-                             legacy_employer_id=app.config["LEGACY_EMPLOYER_ID"])
+                             legacy_employer_id=app.config["LEGACY_EMPLOYER_ID"], resume=resume)
         collect_and_report(
             load_bundle(Path(manifest), employer_id=app.config["EMPLOYER_ID"]),
             store=store, resume_root=resume_root,
@@ -200,7 +200,13 @@ def create_app(
     def start_scan():
         if scan is None and not manifest and not contract:
             abort(503, "Configure JOBINJA_MANIFEST before starting a scan.")
-        run, started = runs.start(scan if scan is not None else process_scan)
+        try:
+            run, started = runs.start(
+                scan if scan is not None else process_scan,
+                resume=None if scan is not None else lambda: process_scan(resume=True),
+            )
+        except RunInProgress:
+            abort(503, "A scan is starting. Check scan status before retrying.")
         response = jsonify(run)
         response.headers["Location"] = url_for("scan_status", run_id=run["run_id"])
         return response, 202 if started else (503 if run["status"] == "failed" else 409)
