@@ -234,6 +234,24 @@
               "type": "number"
             },
             {
+              "id": "3e54379a-6c8c-4950-986e-b3b797c08d47",
+              "name": "executionId",
+              "value": "={{ $execution.id || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "a52df316-e67a-40d2-9721-2141674b8587",
+              "name": "startedAt",
+              "value": "={{ $json.body?.started_at || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "52a2815b-b198-48ca-9aea-32c90c417a75",
+              "name": "finishedAt",
+              "value": "={{ $json.body?.finished_at || '' }}",
+              "type": "string"
+            },
+            {
               "id": "e0857a10-784d-42bb-8f3d-5ec5b71cbdbd",
               "name": "applicationsWithIssues",
               "value": "={{ $json.body?.applications_with_issues || 0 }}",

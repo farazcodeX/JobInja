@@ -288,6 +288,39 @@ class BrowserFixtureTests(unittest.TestCase):
         finally:
             book.close()
 
+    def test_acceptance_scope_only_opens_approved_applicant(self):
+        from unittest.mock import patch
+        from functools import partial
+        from jobinja.daily import run_daily
+
+        config = self.config.model_dump(mode="json")
+        config["navigation"]["rubrics"].pop("p2")
+        config["approved_applicants"] = {"p1": ["a2"]}
+        config = BrowserContract.model_validate(config)
+        path = self.state / "scoped-contract.json"
+        path.write_text(config.model_dump_json(), encoding="utf-8")
+        self.signed_in_profile()
+        data = self.state / "scoped-data"
+        shared = self.state.parent / "scoped-shared"
+        shared.mkdir()
+        with patch.dict(os.environ, {"JOBINJA_CHROMIUM": os.getenv("JOBINJA_TEST_CHROMIUM", "")}), patch(
+            "jobinja.daily.EmployerBrowser", partial(EmployerBrowser, panel=self.panel)
+        ):
+            for _ in range(2):
+                self.assertEqual(run_daily(data, path, self.state, shared=shared), 1)
+            records = JsonApplicationStore(data / "applications.json").records()
+            self.assertEqual([(r.application.job_id, r.application.application_id) for r in records],
+                             [("p1", "a2")])
+            self.assertEqual(set(self.remote["downloads"]), {("p1", "a2")})
+            self.assertEqual(set(self.remote["details"]), {("p1", "a2")})
+            initial_report = (shared / "report.xlsx").read_bytes()
+            # A fresh store excludes prior data when testing a missing selection.
+            config.approved_applicants = {"p1": {"missing-id"}}
+            path.write_text(config.model_dump_json(), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "approved test applications"):
+                run_daily(self.state / "empty", path, self.state, shared=shared)
+            self.assertEqual((shared / "report.xlsx").read_bytes(), initial_report)
+
     def test_paginates_postings_and_applicants(self):
         self.signed_in_profile()
         _, records = self.collect()

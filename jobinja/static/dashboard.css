@@ -100,3 +100,61 @@ dialog::backdrop { background: rgb(25 33 29 / 45%); }
   .compact-job { display: block; color: var(--muted); font-size: .79rem; font-weight: 400; }
   th, td .quiet, td .badge { white-space: nowrap; }
 }
+
+:root {
+  color: #17323c;
+  background: #edf2f4;
+  --line: #dce5e9;
+  --muted: #50636d;
+  --accent: #0b6257;
+}
+.frame { width: min(1200px, calc(100% - 48px)); }
+.masthead { color: #edf5f5; background: #132d39; border-bottom: 0; }
+.masthead-content { min-height: 60px; }
+.masthead .mark { color: #133f3d; background: #ade4d7; }
+.masthead .divider { background: #537079; }
+.masthead .product { color: #c1d4d7; }
+.masthead button.quiet { color: #e9f4f4; }
+.masthead button.quiet:hover { background: #244550; }
+main { padding-block-start: 28px; }
+.page-heading { gap: 20px; }
+.page-heading p { color: var(--muted); margin-block-start: 4px; }
+button.primary { background: #096b5e; border-color: #096b5e; }
+button.primary:hover:not(:disabled) { background: #085247; }
+.metrics { margin: 14px 0 20px; }
+.metrics > div { background: #fff; padding: 14px 17px; }
+.metrics > div:first-child { border-inline-start: 3px solid #228778; }
+.metrics dd { color: #204652; }
+.run-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-block-start: 18px;
+  border: 1px solid var(--line);
+  background: #f9fcfc;
+  padding: 12px 16px;
+  border-radius: 8px;
+}
+.run-heading, .section-actions { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+.run-heading h2 { font-size: .95rem; }
+.run-meta, .resume-flag { font-size: .79rem; }
+.run-meta:empty { display: none; }
+.badge[data-status="completed"] { color: #146448; background: #dcf4e8; }
+.badge[data-status="running"] { color: #255975; background: #e4f2fa; }
+.badge[data-status="completed_with_issues"], .badge[data-status="busy"] { color: #73560f; background: #fbf3db; }
+.score-cell { color: #1b5955; font-weight: 720; font-variant-numeric: tabular-nums; }
+.resume-flag { display: block; color: var(--muted); }
+tbody tr:hover, tbody tr:focus-within { background: #f4faf9; }
+.applicants .section-heading { align-items: baseline; }
+.section-actions button { min-height: 32px; padding-block: 4px; }
+.gate { border-block-start: 3px solid #228778; }
+@media (max-width: 780px) {
+  .frame { width: calc(100% - 32px); }
+  .metrics > div { padding: 11px 12px; }
+}
+@media (max-width: 530px) {
+  .run-strip { align-items: flex-start; }
+  .run-strip button { width: 100%; }
+}

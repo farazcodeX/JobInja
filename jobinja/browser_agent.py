@@ -11,7 +11,7 @@ from playwright.sync_api import (
     BrowserContext, Error as PlaywrightError, Locator, Page as BrowserPage,
     TimeoutError as PlaywrightTimeout, sync_playwright,
 )
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from jobinja.employer_collection import (
     EmployerApplicant, EmployerAuthenticationRequired, EmployerPosting, EmployerResume,
@@ -38,10 +38,24 @@ class _ContractModel(BaseModel):
 
 
 class Control(_ContractModel):
-    role: str = Field(min_length=1)
+    role: str | None = Field(default=None, min_length=1)
     name: str | None = None
+    label: str | None = Field(default=None, min_length=1)
+    test_id: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def check_strategy(self):
+        if sum(value is not None for value in (self.role, self.label, self.test_id)) != 1:
+            raise ValueError("Provide one selector strategy.")
+        if self.name is not None and self.role is None:
+            raise ValueError("Accessible name requires a role.")
+        return self
 
     def find(self, root: BrowserPage | Locator) -> Locator:
+        if self.test_id is not None:
+            return root.get_by_test_id(self.test_id)
+        if self.label is not None:
+            return root.get_by_label(self.label, exact=True)
         if self.name is None:
             return root.get_by_role(self.role)
         return root.get_by_role(self.role, name=self.name, exact=True)
@@ -52,6 +66,7 @@ class Listing(_ContractModel):
     links: Control
     id_attribute: str = Field(min_length=1)
     next: Control | None = None
+    empty: Control | None = None
 
 
 class Navigation(_ContractModel):
@@ -73,6 +88,17 @@ class BrowserContract(_ContractModel):
     login_required: Control | None = None
     challenge: Control | None = None
     navigation: Navigation | None = None
+    approved_applicants: dict[str, set[str]] | None = None
+
+    @model_validator(mode="after")
+    def check_scope(self):
+        scope = self.approved_applicants
+        if scope is not None and (
+            self.navigation is None or not scope or set(scope) != set(self.navigation.rubrics)
+            or any(not ids or any(not identity.strip() for identity in ids) for ids in scope.values())
+        ):
+            raise ValueError("Acceptance scope requires applicant IDs for every configured posting.")
+        return self
 
 
 def _origin(url: str) -> tuple[str, str | None, int | None]:
@@ -82,9 +108,11 @@ def _origin(url: str) -> tuple[str, str | None, int | None]:
 
 def _browser_error(error: PlaywrightError) -> BrowserAccessError:
     message = str(error)
+    if "ERR_CERT_" in message:
+        return BrowserAccessError("Chromium rejected the TLS certificate. Check the browser trust chain on the service host.")
     if any(code in message for code in (
         "ERR_TUNNEL_CONNECTION_FAILED", "ERR_PROXY_CONNECTION_FAILED",
-        "ERR_NAME_NOT_RESOLVED", "ERR_CONNECTION", "ERR_CERT_", "ERR_TIMED_OUT",
+        "ERR_NAME_NOT_RESOLVED", "ERR_CONNECTION", "ERR_TIMED_OUT", "ERR_EMPTY_RESPONSE",
     )):
         return BrowserAccessError("Network, DNS, TLS or proxy failure. Check the approved connection.")
     if isinstance(error, PlaywrightTimeout):
@@ -131,6 +159,7 @@ class EmployerBrowser:
         self.max_download_bytes = max_download_bytes
         self.missing_resume_actions = 0
         self.observed_postings = set()
+        self.observed_applicants = set()
         self.downloads_completed = 0
         self._posting_links: dict[str, str] = {}
         self._download_references: set[str] = set()
@@ -186,6 +215,10 @@ class EmployerBrowser:
             if not interactive:
                 raise EmployerAuthenticationRequired("Check login controls or verification.") from None
             input("Complete verification or open the sign-in form, then press Enter: ")
+        if _visible_control(self.contract.challenge, page):
+            if not interactive:
+                raise EmployerAuthenticationRequired("Complete employer verification in a visible browser.")
+            input("Complete employer verification, then press Enter: ")
         if not marker.is_visible():
             self._approved_url(self.panel, page.url)
             username = page.locator(self.contract.username_css)
@@ -242,10 +275,15 @@ class EmployerBrowser:
             if not identity or not title:
                 raise BrowserAccessError("The rendered listing lacks a verified identifier or label.")
             rows.append((identity, title, self._link(locator)))
+        if not rows and listing.empty is not None:
+            listing.empty.find(container).wait_for(state="visible")
         next_url = None
-        if listing.next is not None and _visible_control(listing.next, self.page):
-            control = listing.next.find(self.page)
-            if control.is_enabled():
+        if listing.next is not None:
+            control = listing.next.find(self.page).filter(visible=True)
+            count = control.count()
+            if count > 1:
+                raise BrowserAccessError("Pagination control matched multiple visible elements.")
+            if count == 1 and control.is_enabled():
                 next_url = self._link(control)
         return rows, next_url
 
@@ -283,6 +321,10 @@ class EmployerBrowser:
         for identity, name, href in rows:
             if self.remaining == 0:
                 break
+            scope = self.contract.approved_applicants
+            if scope is not None and identity not in scope[posting_id]:
+                continue
+            self.observed_applicants.add((posting_id, identity))
             self._goto(href)
             resume = None
             if _visible_control(spec.download, self.page):
@@ -346,12 +388,15 @@ class EmployerBrowser:
 def chromium(
     state: Path, *, executable_path: str | None = None, headless: bool = False,
 ) -> Iterator[tuple[BrowserContext, BrowserPage]]:
+    channel = os.getenv("JOBINJA_BROWSER_CHANNEL") or None
+    if channel not in (None, "msedge", "chrome") or (channel and executable_path):
+        raise BrowserAccessError("Choose one installed browser channel or Chromium executable.")
     profile = private_directory(state / "browser-profile")
     # Keep Chromium's temporary download files inside the private local state.
     with TemporaryDirectory(prefix="browser-downloads-", dir=state) as directory, sync_playwright() as pw:
         try:
             context = pw.chromium.launch_persistent_context(
-                profile, executable_path=executable_path, headless=headless,
+                profile, executable_path=executable_path, channel=channel, headless=headless,
                 accept_downloads=True, downloads_path=directory,
                 env={k: v for k, v in os.environ.items()
                      if not k.startswith(("JOBINJA_", "OPENAI_", "GEMINI_"))},

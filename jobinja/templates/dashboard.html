@@ -27,13 +27,26 @@
     </section>
     <section id="workspace" hidden aria-labelledby="page-title">
       <div class="page-heading">
-        <div><h1 id="page-title" tabindex="-1">بررسی رزومه‌ها</h1></div>
+        <div>
+          <h1 id="page-title" tabindex="-1">بررسی رزومه‌ها</h1>
+          <p>درخواست‌ها، شواهد ارزیابی و فایل‌های اصلی</p>
+        </div>
         <div class="actions">
           <button type="button" id="export" disabled>دریافت اکسل</button>
           <button type="button" id="scan" class="primary">بررسی درخواست‌های جدید</button>
         </div>
       </div>
       <p id="notice" class="notice" role="status" hidden></p>
+      <section class="run-strip" aria-label="آخرین اجرای پردازش">
+        <div>
+          <div class="run-heading">
+            <h2>آخرین اجرای پردازش</h2>
+            <span id="run-state" class="badge" aria-live="polite">—</span>
+          </div>
+          <p id="run-meta" class="muted run-meta"></p>
+        </div>
+        <button id="refresh-run" type="button">به‌روزرسانی</button>
+      </section>
       <dl class="metrics" aria-label="آمار درخواست‌ها">
         <div><dt>کل درخواست‌ها</dt><dd id="total">—</dd></div>
         <div><dt>درخواست‌های جدید</dt><dd id="new">—</dd></div>
@@ -44,7 +57,10 @@
       <section class="applicants" aria-labelledby="applicants-title">
         <div class="section-heading">
           <h2 id="applicants-title">درخواست‌ها</h2>
-          <span id="result-count" class="muted" aria-live="polite"></span>
+          <div class="section-actions">
+            <span id="result-count" class="muted" aria-live="polite"></span>
+            <button type="button" class="quiet" id="clear-filters" hidden>پاک کردن فیلترها</button>
+          </div>
         </div>
         <form id="filters" class="filters">
           <div class="filter-field">

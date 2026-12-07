@@ -199,9 +199,16 @@ def browser_check(browser, url, width, height):
     with page.expect_download() as downloaded:
         page.get_by_role("button", name="دریافت اکسل").click()
     assert downloaded.value.suggested_filename == "report.xlsx"
-    page.get_by_label("عنوان شغل", exact=True).select_option("")
+    page.get_by_role("button", name="پاک کردن فیلترها").click()
+    expect(rows).to_have_count(2)
+    expect(page.get_by_role("button", name="پاک کردن فیلترها")).to_be_hidden()
     page.get_by_role("button", name="بررسی درخواست‌های جدید").click()
     expect(page.locator("#notice")).to_contain_text("پایان یافت")
+    expect(page.locator("#run-state")).to_have_text("موفق")
+    expect(page.locator("#run-meta")).to_contain_text("۰ مورد نیازمند پیگیری")
+    page.get_by_role("button", name="به‌روزرسانی").click()
+    expect(page.get_by_role("button", name="به‌روزرسانی")).to_be_enabled()
+    expect(page.locator("#run-state")).to_have_text("موفق")
     expect(rows).to_have_count(2)
     page.get_by_role("button", name="خروج").click()
     expect(rows).to_have_count(0)
