@@ -1,5 +1,6 @@
 # JobInja
 
+See the [production handoff](docs/PRODUCTION_HANDOFF.md) for Gemini, connectivity diagnostics, live acceptance gates and n8n verification.
 Bontech's recruitment assistant archives CVs, prepares Persian evaluations and generates an HR workbook. The dashboard and n8n can trigger either local manifest imports or native Playwright collection. Live Jobinja access still needs site verification.
 
 ## Daily employer mode
