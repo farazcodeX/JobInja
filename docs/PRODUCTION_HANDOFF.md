@@ -34,7 +34,41 @@ Follow the [README](../README.md) for API setup, workflow import and credential 
 
 POST /api/scan starts work. Track the exact run ID on 202 or 409. GET /api/scan/status?run_id=... polls a process-local run. Restart loses that history. Only completed is clean. Inspect failed, busy, completed_with_issues, missing IDs and timeouts. Read requests retry transport failures. Avoid blind POST replay. The 60-poll limit and workflow timeout can expire during a large scan. Check Flask before starting another run. Optional SMTP is disabled. Configure operational alerts separately.
 
-Keep JobInja Daily Applicant Scan inactive until the owner confirms the target instance, credentials, 09:00 Asia/Tehran and HR destination. Run twice against approved test applications. Compare posting/application keys, row counts, original hashes, evaluation evidence and file access. Change one test CV, interrupt a download, recover and verify the existing record. Verify a real scheduled occurrence and retain redacted execution IDs. No production activation was performed.
+Keep JobInja Daily Applicant Scan inactive until the owner confirms the target instance, credentials, 09:00 Asia/Tehran and the destination if a share is configured. Run twice against approved test applications. Compare posting/application keys, row counts, original hashes, evaluation evidence and file access. Change one test CV, interrupt a download, recover and verify the existing record. Verify a real scheduled occurrence and retain redacted execution IDs. No production activation was performed.
+
+## Bontech deployment prerequisites
+
+The repository contains no Bontech n8n URL or deployment manifest. The workflow's loopback address belongs to the development fixture. The infrastructure owner must provide the following:
+
+| Owner | Required configuration or access |
+| --- | --- |
+| Employer administrator | Approve exact posting and applicant IDs. Use a visible browser for CAPTCHA or MFA. Confirm the results of opening CV details and downloading. |
+| Windows or Flask host owner | Service account, private profile and data paths, installed browser, trusted certificate chain and route to the employer panel. Access to deploy the reviewed commit and restart the API service. |
+| Gemini project owner | Confirm access to gemini-3.1-flash-lite and supply GEMINI_API_KEY directly through the Flask service secret environment. Confirm authorization for applicant data before enabling live evaluation. |
+| n8n owner | Actual instance URL and version, workflow/project access to import, edit, publish, and inspect executions, plus permission to create or use the HTTP Header Auth credential. Confirm private Flask URL reachable from each n8n worker. |
+| n8n infrastructure administrator | For self-hosted n8n, retain the existing N8N_ENCRYPTION_KEY in the managed secret store, with the same value on all workers and restarts. On a new deployment, provision it before creating credentials. Configure persistent credential database storage and preserve the key for restoration. |
+| Operations owner | Configure failure notifications using the existing Error Workflow or the workflow's optional SMTP node. Supply the approved recipient and credentials separately. |
+
+Bontech confirmed there is no HR share. Leave JOBINJA_HR_SHARE unset. Excel, CSV and originals stay in the private data directory. Export endpoints require the API token. Local publication is still covered by regression tests for installations that configure a share.
+
+### Controlled live acceptance
+
+Run the browser probe under the account that will run Flask. On Windows set JOBINJA_BROWSER_CHANNEL to msedge or chrome to use the installed browser, or set JOBINJA_CHROMIUM to the approved executable. Browser trust and proxy policies must apply to the service account. If Chromium rejects the certificate, have IT verify the origin and intermediary chain and apply the approved trust configuration through host policy. Do not ignore certificate errors.
+
+```powershell
+$env:JOBINJA_BROWSER_CHANNEL = "msedge"
+python scripts/jobinja_browser.py probe --headless
+python scripts/jobinja_browser.py login
+python scripts/jobinja_browser.py status --contract $env:JOBINJA_EMPLOYER_CONTRACT
+```
+
+The first visible sign-in can save a profile before the protected route and marker are known. With no contract this command reports that authentication is unverified. In the visible browser inspect the protected page, postings and applicants controls on the approved account. Save the verified private contract. Role with accessible name, exact label and test ID are supported. Add the observed empty-state marker if available. Current pagination requires a navigable link. Adapt the portal adapter if the observed controls use another mechanism.
+
+Automatic sign-in can read JOBINJA_USERNAME and JOBINJA_PASSWORD from the runtime. To use the authorized brief, point JOBINJA_CREDENTIAL_DOCX to a private copy outside Git. Environment credentials take precedence as a pair. The browser only requests them when it finds the expected same-origin login form. The visible login path remains available after session expiration or a verification prompt. Never share the profile or brief.
+
+For the first scheduled trial, use an isolated JOBINJA_DATA_DIR. Configure approved_applicants in the private contract as a map from each configured posting ID to its exact allowed applicant IDs. Include matching posting rubrics. This scope is enforced on every scan, including the schedule. A scan fails when an approved record is missing and leaves any optional shared workbook untouched. Use an approved test CV for the Gemini probe before authorizing a real CV evaluation. An opt-in probe uses synthetic Persian text and checks the actual structured response.
+
+In the production instance import the inactive workflow, set Settings → apiBaseUrl to the deployed private Flask origin, and assign an encrypted Header Auth credential to Start Scan and Read Scan Status. Set Authorization to Bearer followed by JOBINJA_API_TOKEN through n8n Credentials. Never place the token in the workflow JSON. From that runtime verify the API status read, then execute one controlled run and review Outcome. Keep the approved applicant scope in place while publishing for 09:00 Asia/Tehran. Confirm the next run in the instance and inspect the first real Schedule Trigger execution. Record its n8n execution ID, Flask run ID, start and finish UTC timestamps, Tehran schedule time, outcome and item count. Exact model and employer account evidence require the live services.
 
 ## Reproduction
 
