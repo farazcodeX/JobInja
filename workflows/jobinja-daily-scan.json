@@ -39,7 +39,7 @@
             {
               "id": "80905b7d-14d9-422a-adca-658fab1c7549",
               "name": "apiBaseUrl",
-              "value": "http://127.0.0.1:3000",
+              "value": "",
               "type": "string"
             }
           ]
@@ -52,7 +52,8 @@
         90
       ],
       "id": "20fbce3e-06d5-45ba-a437-94361055a7e9",
-      "name": "Settings"
+      "name": "Settings",
+      "notes": "Set the authorized Flask base URL reachable from your n8n runtime. Use HTTPS for production. The local fixture injects its own loopback URL."
     },
     {
       "parameters": {
@@ -122,7 +123,7 @@
     {
       "parameters": {
         "resume": "timeInterval",
-        "amount": 5,
+        "amount": 65,
         "unit": "seconds"
       },
       "type": "n8n-nodes-base.wait",
@@ -190,7 +191,7 @@
           "conditions": [
             {
               "id": "98a5441e-7678-42c6-bc57-7dc84b39ad52",
-              "leftValue": "={{ $json.statusCode === 200 && $json.body?.status === 'running' && $runIndex < 59 }}",
+              "leftValue": "={{ $runIndex < 59 && ((!$json.statusCode || [408, 429, 500, 502, 503, 504].includes($json.statusCode)) || ($json.statusCode === 200 && $json.body?.run_id === $('Start Scan').first().json.body.run_id && $json.body?.status === 'running')) }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -224,7 +225,7 @@
             {
               "id": "e98a9a6a-3c2b-4b47-8ec9-14eba45c9e2d",
               "name": "status",
-              "value": "={{ $json.statusCode === 200 ? ({ running: 'poll_timeout', completed: 'completed', completed_with_issues: 'completed_with_issues', failed: 'failed', busy: 'busy' }[$json.body?.status] || 'invalid_status') : 'request_failed' }}",
+              "value": "={{ (() => { const start = $('Start Scan').first().json; if (![202,409].includes(start.statusCode) || !/^[a-f0-9]{32}$/.test(start.body?.run_id || '')) return 'start_unconfirmed'; if ($json.statusCode !== 200 || $json.body?.run_id !== start.body.run_id) return 'status_unconfirmed'; const state = $json.body.status; if (state === 'running') return 'poll_timeout'; return ['completed','partial','verification_required','failed','busy'].includes(state) ? state : 'status_unconfirmed'; })() }}",
               "type": "string"
             },
             {
@@ -256,6 +257,18 @@
               "name": "applicationsWithIssues",
               "value": "={{ $json.body?.applications_with_issues || 0 }}",
               "type": "number"
+            },
+            {
+              "id": "076778d6-e8da-46df-8f71-93405aabfb53",
+              "name": "reasonCode",
+              "value": "={{ $json.statusCode === 200 ? ($json.body?.reason_code || '') : '' }}",
+              "type": "string"
+            },
+            {
+              "id": "c64c9f76-ca82-4516-8f77-4e161ee1af58",
+              "name": "action",
+              "value": "={{ (() => { const start = $('Start Scan').first().json; if (![202,409].includes(start.statusCode) || !/^[a-f0-9]{32}$/.test(start.body?.run_id || '')) return 'Start was not confirmed. Check the API URL, credentials and dashboard before retrying.'; if ($json.statusCode !== 200 || $json.body?.run_id !== start.body.run_id) return 'Status was not confirmed. Look up this run ID before starting another scan.'; if ($json.body?.status === 'verification_required') return 'Complete Jobinja sign-in or verification in the authorized browser, then start a new scan.'; if ($json.body?.status === 'running') return 'The job was still running. Check this run ID again.'; return $json.body?.error || ''; })() }}",
+              "type": "string"
             }
           ]
         }
@@ -275,7 +288,7 @@
         "toEmail": "",
         "emailFormat": "text",
         "subject": "=JobInja scan: {{ $json.status }}",
-        "text": "=Status: {{ $json.status }}\nRun ID: {{ $json.runId || 'unavailable' }}\nApplications with issues: {{ $json.applicationsWithIssues }}\nHTTP status: {{ $json.httpStatus }}",
+        "text": "=Status: {{ $json.status }}\nRun ID: {{ $json.runId || 'unavailable' }}\nApplications with issues: {{ $json.applicationsWithIssues }}\nHTTP status: {{ $json.httpStatus }}\nAction: {{ $json.action || 'None' }}",
         "options": {
           "appendAttribution": false
         }
@@ -325,7 +338,7 @@
     },
     {
       "parameters": {
-        "errorMessage": "=JobInja scan: {{ $('Outcome').first().json.status }} (run {{ $('Outcome').first().json.runId || 'unavailable' }}, HTTP {{ $('Outcome').first().json.httpStatus }})"
+        "errorMessage": "=JobInja scan: {{ $('Outcome').first().json.status }} (run {{ $('Outcome').first().json.runId || 'unavailable' }}, HTTP {{ $('Outcome').first().json.httpStatus }}) {{ $('Outcome').first().json.action }}"
       },
       "type": "n8n-nodes-base.stopAndError",
       "typeVersion": 1,
@@ -478,7 +491,6 @@
   "active": false,
   "settings": {
     "executionOrder": "v1",
-    "timezone": "Asia/Tehran",
-    "executionTimeout": 420
+    "timezone": "Asia/Tehran"
   }
 }

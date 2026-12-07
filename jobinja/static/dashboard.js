@@ -11,6 +11,10 @@ const statuses = {
   evaluated: "ارزیابی‌شده", exported: "صادرشده", needs_review: "نیازمند بازبینی",
   failed: "ناموفق",
 };
+const evaluationLabels = {
+  completed: "ارزیابی کامل", pending: "در انتظار ارزیابی",
+  failed: "ارزیابی ناموفق", blocked: "نیازمند تنظیمات",
+};
 const outcomes = {
   met: "دارای شواهد", partial: "شواهد محدود", not_met: "معیار برآورده نشده",
   insufficient_evidence: "شواهد کافی نیست",
@@ -113,6 +117,9 @@ function renderRows(items) {
     row.cells[2].classList.add("score-cell");
     const status = element("td");
     status.append(badge(item.status));
+    if (item.evaluation_status !== "completed") {
+      status.append(element("span", evaluationLabels[item.evaluation_status], "resume-flag"));
+    }
     const action = element("td");
     const button = element("button", "جزئیات", "quiet");
     button.type = "button";
@@ -186,7 +193,7 @@ async function openDetails(id) {
     if (item.score != null) meta.append(element("span", `امتیاز ${displayNumber(item.score)} از ۱۰۰`));
     if (item.applied_at) meta.append(element("span", displayDate(item.applied_at)));
     body.replaceChildren(meta);
-    addDetail(body, "شرح شغل", item.job_description);
+    addDetail(body, "شرح شغل", item.job_description || "شرح شغل هنوز ثبت نشده است.");
     const evaluation = item.evaluation;
     if (evaluation) {
       addDetail(body, "خلاصه", evaluation.summary_fa);
@@ -208,7 +215,10 @@ async function openDetails(id) {
         ).join("، "));
       }
     } else {
-      addDetail(body, "ارزیابی", "هنوز ارزیابی ثبت نشده است.");
+      const explanation = element("div");
+      explanation.append(element("p", evaluationLabels[item.evaluation_status]));
+      if (item.evaluation_reason) explanation.append(element("p", item.evaluation_reason));
+      addDetail(body, "ارزیابی", explanation);
     }
     if (item.issue) addDetail(body, "نیاز به پیگیری", item.issue.reason);
     if (item.resume_available && item.resume_url) {
@@ -270,14 +280,15 @@ async function download(path, filename, button, detailBody) {
 const scanMessages = {
   running: "بررسی درخواست‌ها در حال انجام است…",
   completed: "بررسی درخواست‌ها پایان یافت.",
-  completed_with_issues: "بررسی پایان یافت. برخی درخواست‌ها نیاز به پیگیری دارند.",
+  partial: "بررسی کامل نشده است. موارد در انتظار یا نیازمند پیگیری را بررسی کنید.",
+  verification_required: "ورود یا تأیید کارفرما لازم است. پس از تأیید در مرورگر مجاز، بررسی را دوباره شروع کنید.",
   failed: "بررسی ناموفق بود. بسته ورودی و تنظیمات را بررسی کنید.",
   busy: "یک فرایند دیگر در حال بررسی درخواست‌هاست.",
 };
 
 const runLabels = {
   idle: "اجرا نشده", running: "در حال اجرا", completed: "موفق",
-  completed_with_issues: "نیازمند پیگیری", failed: "ناموفق", busy: "در انتظار",
+  partial: "ناتمام", verification_required: "نیازمند تأیید کارفرما", failed: "ناموفق", busy: "در انتظار",
 };
 
 function showRun(run) {
@@ -292,6 +303,7 @@ function showRun(run) {
   if (run.applications_with_issues != null) {
     meta.push(`${displayNumber(run.applications_with_issues)} مورد نیازمند پیگیری`);
   }
+  if (run.error && run.status !== "verification_required") meta.push(run.error);
   byId("run-meta").textContent = meta.join(" · ") || (
     run.status === "idle" ? "هنوز اجرایی در این نشست سرور ثبت نشده است." : ""
   );
@@ -306,7 +318,7 @@ async function watchScan(run, current, version) {
     notice("");
     return;
   }
-  notice(scanMessages[run.status], ["failed", "busy"].includes(run.status));
+  notice(scanMessages[run.status], ["failed", "busy", "partial", "verification_required"].includes(run.status));
   if (run.status !== "running") {
     await refresh(current);
     return;
@@ -333,7 +345,7 @@ async function refreshScan(current, refreshRecords = true) {
   if (run.status !== "running") {
     showRun(run);
     byId("scan").disabled = false;
-    notice(scanMessages[run.status] || "", ["failed", "busy"].includes(run.status));
+    notice(scanMessages[run.status] || "", ["failed", "busy", "partial", "verification_required"].includes(run.status));
   } else {
     await watchScan(run, current, version);
   }

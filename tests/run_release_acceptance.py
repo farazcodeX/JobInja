@@ -129,7 +129,7 @@ def verify_workbook(url, root, records, *, missing=()):
     try:
         sheet = book.active
         assert sheet.sheet_view.rightToLeft and sheet.freeze_panes == "A2"
-        assert sheet.auto_filter.ref == "A1:I3" and len(sheet.conditional_formatting) == 1
+        assert sheet.auto_filter.ref == "A1:K3" and len(sheet.conditional_formatting) == 1
         rows = list(sheet.values)
         assert len(rows) == 3 and rows[0][2] == "فایل رزومه"
         for index, record in enumerate(records, start=2):
@@ -140,7 +140,7 @@ def verify_workbook(url, root, records, *, missing=()):
             row = rows[index - 1]
             assert row[:2] == (app.candidate_name, title)
             assert row[3:] == (SUMMARY, score, REASON, "Provide a certificate.",
-                               "2026-01-15T10:00:00+03:30", "صادرشده")
+                               "2026-01-15T10:00:00+03:30", "صادرشده", "ارزیابی کامل", None)
             cell = sheet[f"C{index}"]
             target = root / "resumes" / record.resume_path
             if app.job_id in missing:
@@ -222,7 +222,9 @@ def n8n_outcomes(n8n):
     stub = Flask(__name__)
     run_id = "a" * 32
     polls = []
-    always_running = False
+    end_state = "completed"
+    transient = False
+    start_timeout = False
 
     @stub.before_request
     def authorize():
@@ -231,13 +233,18 @@ def n8n_outcomes(n8n):
 
     @stub.post("/api/scan")
     def start_active():
+        if start_timeout:
+            time.sleep(.35)
         return jsonify(run_id=run_id, status="running"), 409
 
     @stub.get("/api/scan/status")
     def active_status():
         assert request.args.get("run_id") == run_id
         polls.append(run_id)
-        state = "running" if always_running or len(polls) == 1 else "completed"
+        if transient and len(polls) == 1:
+            time.sleep(.35)
+            return jsonify(error="Synthetic first read timed out."), 503
+        state = "running" if len(polls) == 1 else end_state
         return jsonify(run_id=run_id, status=state, applications_with_issues=0)
 
     with serve(stub) as url, smtp_sink() as (port, messages):
@@ -251,11 +258,34 @@ def n8n_outcomes(n8n):
         assert message["Subject"] == "JobInja scan: completed"
         assert f"Run ID: {run_id}" in message.get_body().get_content()
         polls.clear()
-        always_running = True
+        end_state = "running"
         n8n.execute("poll_timeout")
         assert polls == [run_id] * 60
         assert messages[1]["Subject"] == "JobInja scan: poll_timeout"
-    print("n8n loopback contract: tracked 409, stopped on completion, capped polls at 60, and delivered two SMTP outcomes.")
+
+        for end_state in ("partial", "verification_required", "failed"):
+            polls.clear()
+            n8n.execute(end_state)
+            assert polls == [run_id] * 2
+            assert messages[-1]["Subject"] == f"JobInja scan: {end_state}"
+            if end_state == "verification_required":
+                assert "authorized browser" in messages[-1].get_body().get_content()
+
+        trans_read = n8n.nodes["Read Scan Status"]
+        trans_read["parameters"]["options"]["timeout"] = 150
+        trans_read["retryOnFail"] = False  # Exercise the workflow loop after a real read timeout.
+        n8n.nodes["Start Scan"]["parameters"]["options"]["timeout"] = 150
+        n8n.install()
+        polls.clear()
+        transient = True
+        end_state = "completed"
+        n8n.execute("completed")
+        assert polls == [run_id] * 2
+        polls.clear()
+        start_timeout = True
+        n8n.execute("start_unconfirmed")
+        assert not polls
+    print("n8n loopback: 409 tracking, all four outcomes, 60-poll cap, SMTP, read-timeout recovery and unconfirmed start passed.")
 
 
 def main():
@@ -285,7 +315,7 @@ def main():
         manifest_text = manifest.read_text(encoding="utf-8")
 
         with patch("jobinja.api.OpenAIEvaluationProvider", FixtureProvider), serve(app) as url:
-            assert scan(url) == "completed_with_issues"
+            assert scan(url) == "partial"
             first, second = store.records()
             assert first.application.job_id == "reporting" and first.status == "failed"
             assert first.evaluation is None and second.evaluation.score == 35
@@ -307,12 +337,16 @@ def main():
             active = output / "resumes" / records[0].resume_path
             assert active.read_bytes() == correct
             active.unlink()
-            assert scan(url) == "completed"
+            assert scan(url) == "partial"
             verify_workbook(url, output, records, missing=("reporting",))
             active.write_bytes(correct)
             assert scan(url) == "completed"
             verify_workbook(url, output, records)
 
+            pending = create_app({
+                "DATA_DIR": root / "pending", "MANIFEST": manifest, "OPENAI_MODEL": None,
+                "GEMINI_MODEL": None, "API_TOKEN": TOKEN,
+            })
             with sync_playwright() as playwright:
                 with playwright.chromium.launch(executable_path=args.chromium) as browser:
                     for width, height in ((1440, 900), (768, 1024), (375, 812)):
@@ -331,6 +365,23 @@ def main():
                         manifest.write_text(manifest_text, encoding="utf-8")
                         page.close()
                     print("Chromium: a failed scan displayed the failure and retained the two saved rows.")
+                    with serve(pending) as pending_url:
+                        assert scan(pending_url) == "partial"
+                        for width, height in ((1440, 900), (768, 1024), (375, 812)):
+                            page = browser.new_page(viewport={"width": width, "height": height})
+                            page.goto(pending_url)
+                            page.get_by_label("توکن دسترسی").fill(TOKEN)
+                            page.get_by_role("button", name="ورود").click()
+                            rows = page.locator("#applicant-rows tr")
+                            expect(rows).to_have_count(2)
+                            expect(page.locator("#run-state")).to_have_text("ناتمام")
+                            expect(rows.first).to_contain_text("نیازمند تنظیمات")
+                            expect(rows.first.locator(".score-cell")).to_have_text("—")
+                            rows.first.get_by_role("button").click()
+                            expect(page.get_by_role("dialog")).to_contain_text("HR-approved evaluation provider")
+                            assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+                            page.close()
+                        print("Chromium: partial outcome, blocked evaluation and blank score passed at all three widths.")
 
             if args.n8n:
                 n8n = LocalN8n(args.n8n, root / "n8n", url, TOKEN)

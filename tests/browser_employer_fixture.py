@@ -21,6 +21,7 @@ from jobinja.browser_agent import (
 )
 from jobinja.browser_pilot import PilotInput, collect_clicked_resume
 from jobinja.employer_collection import EmployerAuthenticationRequired, collect_employer
+from jobinja.intake_errors import IncompleteIntake
 from jobinja.private_directory import PrivateDirectoryError, private_directory
 from jobinja.storage import Checkpoint, JsonApplicationStore
 
@@ -72,8 +73,8 @@ def fixture_app():
     def guard():
         if request.path == "/":
             return None
-        if state["challenge"]:
-            return "<h1>Fixture challenge</h1>"
+        if state["challenge"] or request.path == state.get("challenge_path"):
+            return "<h1>Fixture challenge</h1>", 403
         if state["expire"] or request.cookies.get("fixture-auth") != "fixture-session":
             return redirect("/")
         return None
@@ -307,7 +308,7 @@ class BrowserFixtureTests(unittest.TestCase):
             "jobinja.daily.EmployerBrowser", partial(EmployerBrowser, panel=self.panel)
         ):
             for _ in range(2):
-                self.assertEqual(run_daily(data, path, self.state, shared=shared), 1)
+                self.assertEqual(run_daily(data, path, self.state, shared=shared).applications_with_issues, 1)
             records = JsonApplicationStore(data / "applications.json").records()
             self.assertEqual([(r.application.job_id, r.application.application_id) for r in records],
                              [("p1", "a2")])
@@ -317,9 +318,103 @@ class BrowserFixtureTests(unittest.TestCase):
             # A fresh store excludes prior data when testing a missing selection.
             config.approved_applicants = {"p1": {"missing-id"}}
             path.write_text(config.model_dump_json(), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "approved test applications"):
+            with self.assertRaisesRegex(IncompleteIntake, "approved applications"):
                 run_daily(self.state / "empty", path, self.state, shared=shared)
             self.assertEqual((shared / "report.xlsx").read_bytes(), initial_report)
+
+            config.approved_applicants = {"p1": {"a2"}}
+            config.navigation.posting_descriptions = {"p1": config.navigation.rubrics.pop("p1").description}
+            path.write_text(config.model_dump_json(), encoding="utf-8")
+            outcome = run_daily(data, path, self.state, shared=shared)
+            self.assertEqual(outcome.reason_code, "evaluation_blocked")
+            blocked, = JsonApplicationStore(data / "applications.json").records()
+            self.assertEqual(blocked.evaluation_status, "blocked")
+            self.assertIsNone(blocked.current_evaluation)
+
+    def test_api_resumes_browser_after_verification_and_manifest_deduplicates(self):
+        import json
+        import time
+        from functools import partial
+        from unittest.mock import patch
+        from jobinja.api import create_app
+
+        class Provider:
+            name = model = "synthetic"
+            calls = 0
+
+            def assess(self, instructions, input_json):
+                self.calls += 1
+                return json.dumps({
+                    "summary_fa": "رزومه بررسی شد. تجربه مرتبط ذکر شده است.",
+                    "score_reason_fa": "شواهد مرتبط وجود دارد.",
+                    "criteria": [{"criterion_id": "test", "status": "met",
+                                  "evidence": json.loads(input_json)["resume_text"][:30].strip()}],
+                })
+
+        def scan(client):
+            headers = {"Authorization": "Bearer fixture"}
+            start = client.post("/api/scan", headers=headers)
+            self.assertEqual(start.status_code, 202)
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                result = client.get(start.headers["Location"], headers=headers).get_json()
+                if result["status"] != "running":
+                    return result
+                time.sleep(.05)
+            self.fail("Synthetic scan did not finish.")
+
+        self.signed_in_profile()
+        data = self.state / "resume-data"
+        shared = self.state.parent / "resume-hr"
+        shared.mkdir()
+        contract_path = self.state / "resume-contract.json"
+        contract_path.write_text(self.config.model_dump_json(), encoding="utf-8")
+        config = dict(API_TOKEN="fixture", DATA_DIR=data, EMPLOYER_ID="synthetic-employer",
+                      HR_SHARE=shared, GEMINI_MODEL=None, OPENAI_MODEL="fixture")
+        browser_config = config | {"EMPLOYER_CONTRACT": contract_path, "BROWSER_STATE": self.state}
+        provider = Provider()
+        self.remote["challenge_path"] = "/detail/p1/a2"
+        with patch.dict(os.environ, {"JOBINJA_CHROMIUM": os.getenv("JOBINJA_TEST_CHROMIUM", "")}), patch(
+            "jobinja.daily.EmployerBrowser", partial(EmployerBrowser, panel=self.panel)
+        ), patch("jobinja.api.OpenAIEvaluationProvider", return_value=provider):
+            interrupted = scan(create_app(browser_config).test_client())
+            self.assertEqual(interrupted["status"], "verification_required")
+            self.assertEqual(provider.calls, 1)
+            self.assertEqual(self.remote["downloads"], [("p1", "a1")])
+            self.assertTrue((data / "report.xlsx").is_file())
+            self.assertFalse((shared / "report.xlsx").exists())
+            self.remote.pop("challenge_path")
+            resumed = scan(create_app(browser_config).test_client())
+            self.assertEqual(resumed["resumed_from"], interrupted["run_id"])
+            self.assertEqual(resumed["status"], "completed")
+            self.assertEqual(provider.calls, 4)
+            self.assertEqual(self.remote["downloads"].count(("p1", "a1")), 1)
+
+            store = JsonApplicationStore(data / "applications.json")
+            before = {row.application.key: row for row in store.records()}
+            manifest = data / "synthetic-manifest.json"
+            manifest.write_text(json.dumps({
+                "employer_id": "synthetic-employer",
+                "postings": [{
+                    "title": f"Synthetic {job}", "rubric": rubric.model_dump(mode="json"),
+                    "applications": [{
+                        "application_id": app, "candidate_name": row.application.candidate_name,
+                        "resume_path": f"resumes/{row.resume_path}",
+                    } for (_, post, app), row in before.items() if post == job],
+                } for job, rubric in self.config.navigation.rubrics.items()],
+            }), encoding="utf-8")
+            manifest_client = create_app(config | {"MANIFEST": manifest}).test_client()
+            for _ in range(2):
+                self.assertEqual(scan(manifest_client)["status"], "completed")
+            self.assertEqual(provider.calls, 4)
+            after = {row.application.key: row for row in store.records()}
+            self.assertEqual(after.keys(), before.keys())
+            self.assertTrue(all(row.intake_methods == ("browser", "manifest") for row in after.values()))
+            report = load_workbook(shared / "report.xlsx")
+            try:
+                self.assertEqual(report.active.max_row, 5)
+            finally:
+                report.close()
 
     def test_paginates_postings_and_applicants(self):
         self.signed_in_profile()
@@ -369,7 +464,7 @@ class BrowserFixtureTests(unittest.TestCase):
         record, = JsonApplicationStore(data_dir / "applications.json").records()
         self.assertEqual(record.checkpoint, Checkpoint.EXTRACTED)
         self.assertIsNone(record.evaluation)
-        self.assertEqual(record.application.key, ("jobinja-employer", "p1", "a1"))
+        self.assertEqual(record.application.key, ("jobinja:legacy-single-employer", "p1", "a1"))
         self.assertEqual(self.remote["downloads"], [("p1", "a1")] * 2)
         book = load_workbook(workbook)
         try:

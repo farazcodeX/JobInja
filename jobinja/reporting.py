@@ -22,8 +22,9 @@ _INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff
 _HEADERS = (
     "نام متقاضی", "عنوان شغل", "فایل رزومه", "خلاصه", "امتیاز",
     "دلیل امتیاز", "اطلاعات نامشخص", "تاریخ درخواست", "وضعیت پردازش",
+    "وضعیت ارزیابی", "دلیل وضعیت ارزیابی",
 )
-_WIDTHS = (24, 28, 18, 54, 12, 48, 30, 26, 22)
+_WIDTHS = (24, 28, 18, 54, 12, 48, 30, 26, 22, 24, 56)
 _STATUS_FA = {
     "discovered": "ثبت‌شده",
     "downloaded": "دانلودشده",
@@ -32,6 +33,13 @@ _STATUS_FA = {
     "exported": "صادرشده",
     "needs_review": "نیازمند بازبینی",
     "failed": "پردازش ناموفق",
+}
+
+_EVALUATION_FA = {
+    "completed": "ارزیابی کامل",
+    "pending": "در انتظار ارزیابی",
+    "failed": "ارزیابی ناموفق",
+    "blocked": "نیازمند تنظیمات",
 }
 
 
@@ -47,7 +55,7 @@ def _add_row(
     sheet: Worksheet, record: ApplicationRecord, resume_root: Path, workbook_dir: Path
 ) -> None:
     application = record.application
-    evaluation = record.evaluation
+    evaluation = record.current_evaluation
     missing_info = None
     if evaluation and evaluation.missing_criterion_ids:
         labels = {c.criterion_id: c.requirement for c in evaluation.criteria}
@@ -66,6 +74,8 @@ def _add_row(
         missing_info,
         application.applied_at.isoformat() if application.applied_at else None,
         _STATUS_FA[status],
+        _EVALUATION_FA[record.evaluation_status],
+        record.evaluation_reason,
     )
     sheet.append(_INVALID_XML.sub("", value) if isinstance(value, str) else value for value in values)
     for cell in sheet[sheet.max_row]:

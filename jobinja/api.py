@@ -10,15 +10,17 @@ from pathlib import Path
 from statistics import mean
 
 from flask import Flask, abort, jsonify, render_template, request, send_file, url_for
+from openai import OpenAIError
 from werkzeug.exceptions import HTTPException
 
 from jobinja.collection import collect_and_report
+from jobinja.evaluation import EvaluationError
 from jobinja.gemini import GeminiProvider
 from jobinja.jobinja_export import load_bundle
 from jobinja.openai_provider import OpenAIEvaluationProvider
 from jobinja.resume import resolve_archived_resume
-from jobinja.scans import ScanRuns
-from jobinja.storage import ApplicationRecord, InvalidStore, JsonApplicationStore
+from jobinja.scans import ScanOutcome, ScanRuns, summarize_scan
+from jobinja.storage import ApplicationRecord, InvalidStore, JsonApplicationStore, RunInProgress
 
 
 def _application_id(record: ApplicationRecord) -> str:
@@ -34,7 +36,8 @@ def _summary(record: ApplicationRecord, *, resume_available: bool) -> dict:
         "job_title": application.job_title,
         "applied_at": application.applied_at.isoformat() if application.applied_at else None,
         "status": record.status,
-        "score": record.evaluation.score if record.evaluation else None,
+        "score": record.current_evaluation.score if record.current_evaluation else None,
+        "evaluation_status": record.evaluation_status,
         "resume_available": resume_available,
     }
 
@@ -53,6 +56,8 @@ def create_app(
         BROWSER_STATE=os.getenv("JOBINJA_BROWSER_STATE"),
         HR_SHARE=os.getenv("JOBINJA_HR_SHARE"),
         MANIFEST=os.getenv("JOBINJA_MANIFEST"),
+        EMPLOYER_ID=os.getenv("JOBINJA_EMPLOYER_ID"),
+        LEGACY_EMPLOYER_ID=os.getenv("JOBINJA_LEGACY_EMPLOYER_ID"),
         GEMINI_MODEL=os.getenv("JOBINJA_GEMINI_MODEL"),
         OPENAI_MODEL=os.getenv("JOBINJA_OPENAI_MODEL"),
     )
@@ -66,7 +71,8 @@ def create_app(
 
     data_dir = Path(app.config["DATA_DIR"]).resolve()
     if store is None:
-        store = JsonApplicationStore(data_dir / "applications.json")
+        store = JsonApplicationStore(data_dir / "applications.json",
+                                     legacy_employer_id=app.config["LEGACY_EMPLOYER_ID"])
     resume_root = data_dir / "resumes"
     report_path = data_dir / "report.xlsx"
     manifest = app.config["MANIFEST"]
@@ -77,20 +83,38 @@ def create_app(
     contract = app.config["EMPLOYER_CONTRACT"]
     if contract and (manifest or not app.config["BROWSER_STATE"]):
         raise RuntimeError("Employer mode requires JOBINJA_BROWSER_STATE and no JOBINJA_MANIFEST.")
-    runs = ScanRuns()
+    runs = ScanRuns(data_dir / "scans.json")
 
-    def process_scan() -> int:
-        provider = OpenAIEvaluationProvider(model) if model else None
+    def process_scan(*, resume: bool = False) -> ScanOutcome:
+        provider = None
+        block = None
         if gemini:
-            provider = GeminiProvider(gemini)
+            try:
+                provider = GeminiProvider(gemini)
+            except EvaluationError:
+                block = "Configure GEMINI_API_KEY and the approved Gemini model, then rerun the scan."
+        elif model:
+            try:
+                provider = OpenAIEvaluationProvider(model)
+            except OpenAIError:
+                block = "Configure OPENAI_API_KEY and the approved OpenAI model, then rerun the scan."
+        else:
+            block = "Configure an HR-approved evaluation provider and its credentials."
         if contract:
             from jobinja.daily import run_daily
-            return run_daily(data_dir, contract, app.config["BROWSER_STATE"], provider, app.config["HR_SHARE"])
+            return run_daily(
+                data_dir, contract, app.config["BROWSER_STATE"], provider, app.config["HR_SHARE"],
+                employer_id=app.config["EMPLOYER_ID"], legacy_employer_id=app.config["LEGACY_EMPLOYER_ID"],
+                resume=resume, evaluation_block=block,
+            )
+        seen = set()
+        share = app.config["HR_SHARE"]
         collect_and_report(
-            load_bundle(Path(manifest)), store=store, resume_root=resume_root,
-            report_path=report_path, provider=provider,
+            load_bundle(Path(manifest), employer_id=app.config["EMPLOYER_ID"]),
+            store=store, resume_root=resume_root, report_path=report_path,
+            provider=provider, evaluation_block=block, hr_share=Path(share) if share else None, seen=seen,
         )
-        return sum(record.review_issue is not None for record in store.records())
+        return summarize_scan(store.records(), resume_root, seen)
 
     def find_record(application_id: str) -> ApplicationRecord:
         for record in store.records():
@@ -140,13 +164,13 @@ def create_app(
     @app.get("/api/dashboard")
     def dashboard():
         records = store.records()
-        scores = [item.evaluation.score for item in records if item.evaluation]
+        scores = [item.current_evaluation.score for item in records if item.current_evaluation]
         statuses = Counter(item.status for item in records)
         return jsonify(
             total_applications=len(records),
             analyzed_applications=len(scores),
             new_applications=statuses["discovered"] + statuses["downloaded"],
-            pending_applications=sum(item.evaluation is None and item.review_issue is None for item in records),
+            pending_applications=sum(item.current_evaluation is None for item in records),
             average_score=round(mean(scores), 2) if scores else None,
             statuses=dict(statuses),
         )
@@ -181,10 +205,14 @@ def create_app(
         record = find_record(application_id)
         available = resolve_archived_resume(resume_root, record.resume_path) is not None
         issue = record.review_issue
+        evaluation = record.current_evaluation
         return jsonify(
             **_summary(record, resume_available=available),
             job_description=record.application.job_description,
-            evaluation=record.evaluation.model_dump(mode="json") if record.evaluation else None,
+            evaluation=evaluation.model_dump(mode="json", exclude={"application_key", "rubric_fingerprint"})
+            if evaluation else None,
+            evaluation_reason=record.evaluation_reason,
+            intake_methods=record.intake_methods,
             issue=issue.model_dump() if issue else None,
             resume_url=url_for("download_resume", application_id=application_id)
             if available else None,
@@ -194,7 +222,13 @@ def create_app(
     def start_scan():
         if scan is None and not manifest and not contract:
             abort(503, "Configure JOBINJA_MANIFEST before starting a scan.")
-        run, started = runs.start(scan if scan is not None else process_scan)
+        try:
+            run, started = runs.start(
+                scan if scan is not None else process_scan,
+                resume=None if scan is not None else lambda: process_scan(resume=True),
+            )
+        except RunInProgress:
+            abort(503, "A scan is starting. Check scan status before retrying.")
         response = jsonify(run)
         response.headers["Location"] = url_for("scan_status", run_id=run["run_id"])
         return response, 202 if started else (503 if run["status"] == "failed" else 409)

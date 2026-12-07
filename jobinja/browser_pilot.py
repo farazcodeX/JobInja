@@ -15,13 +15,14 @@ from jobinja.employer_collection import (
 )
 from jobinja.evaluation import JobRubric
 from jobinja.resume import resolve_archived_resume
-from jobinja.storage import JsonApplicationStore
+from jobinja.storage import JsonApplicationStore, jobinja_key
 
 
 _MAX_BYTES = 20 * 1024 * 1024
 
 
 class PilotInput(_ContractModel):
+    employer_id: str | None = Field(default=None, min_length=1)
     rubric: JobRubric
     job_title: str = Field(min_length=1)
     application_id: str = Field(min_length=1)
@@ -89,12 +90,13 @@ def collect_clicked_resume(
         session = _PilotSession(selection, path, suffix)
         report = collect_employer(
             lambda: session, data_dir=data_dir, rubrics={selection.rubric.job_id: selection.rubric},
+            employer_id=selection.employer_id,
         )
         records = JsonApplicationStore(data_dir / "applications.json").records()
         record = next(
             row for row in records
-            if row.application.key == (
-                "jobinja-employer", selection.rubric.job_id, selection.application_id,
+            if row.application.key == jobinja_key(
+                selection.employer_id, selection.rubric.job_id, selection.application_id,
             )
         )
         archived = resolve_archived_resume(data_dir / "resumes", record.resume_path)

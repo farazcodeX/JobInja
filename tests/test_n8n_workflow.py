@@ -12,7 +12,9 @@ def test_workflow_import_defaults_and_credentials():
 
     assert workflow["active"] is False
     assert workflow["settings"]["timezone"] == "Asia/Tehran"
-    assert workflow["settings"]["executionTimeout"] == 420
+    assert "executionTimeout" not in workflow["settings"]
+    assert nodes["Settings"]["parameters"]["assignments"]["assignments"][0]["value"] == ""
+    assert nodes["Wait Before Poll"]["parameters"]["amount"] >= 65
     assert nodes["Daily at 09:00 Tehran"]["parameters"]["rule"]["interval"] == [
         {"field": "cronExpression", "expression": "0 9 * * *"}
     ]
@@ -42,8 +44,9 @@ def test_workflow_wires_run_tracking_and_terminal_outcomes():
     assert targets("Outcome") == [["Notify HR via SMTP"]]
     assert targets("Notify HR via SMTP") == [["Completed"]]
     assert targets("Completed") == [[], ["Flag Scan Outcome"]]
-    assert 60 * nodes["Wait Before Poll"]["parameters"]["amount"] < workflow["settings"][
-        "executionTimeout"]
+    condition = nodes["Keep Polling"]["parameters"]["conditions"]["conditions"][0]["leftValue"]
+    assert "$runIndex < 59" in condition and "429" in condition
+    assert "$json.body?.run_id" in condition
     params = nodes["Read Scan Status"]["parameters"]["queryParameters"]["parameters"]
     assert params == [{"name": "run_id", "value": "={{ $('Start Scan').first().json.body.run_id }}"}]
 
@@ -56,4 +59,7 @@ def test_outcome_has_execution_evidence_without_returning_scan_payload():
     assert "started_at" in fields["startedAt"]
     assert "finished_at" in fields["finishedAt"]
     assert set(fields) == {"runId", "executionId", "startedAt", "finishedAt",
-                           "status", "httpStatus", "applicationsWithIssues"}
+                           "status", "httpStatus", "applicationsWithIssues", "reasonCode", "action"}
+    assert all(state in fields["status"] for state in
+               ("partial", "verification_required", "failed", "poll_timeout", "status_unconfirmed"))
+    assert "authorized browser" in fields["action"]

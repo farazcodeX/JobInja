@@ -121,7 +121,8 @@ def test_paginated_employer_pipeline_preserves_ids_and_omits_secrets(tmp_path, c
     assert first.visited_postings == ["posting-a", "posting-a", "posting-b", "posting-b"]
     assert first.downloads == list(DUMMY_SECRETS[1:])
     assert {r.application.key for r in records} == {
-        ("jobinja-employer", "posting-a", "shared"), ("jobinja-employer", "posting-b", "shared"),
+        ("jobinja:legacy-single-employer", "posting-a", "shared"),
+        ("jobinja:legacy-single-employer", "posting-b", "shared"),
     }
     assert all(r.checkpoint == Checkpoint.EXTRACTED and r.evaluation is None for r in records)
     for record, (content_type, original) in zip(records, first.files.values(), strict=True):

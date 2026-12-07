@@ -77,7 +77,8 @@ def test_bundle_maps_jobs_and_preserves_originals_without_reprocessing(tmp_path,
     provider = FixtureProvider()
 
     assert [item.application.key for item in items] == [
-        ("jobinja", "reporting", "app-1"), ("jobinja", "data", "app-1"),
+        ("jobinja:legacy-single-employer", "reporting", "app-1"),
+        ("jobinja:legacy-single-employer", "data", "app-1"),
     ]
     assert items[0].application.candidate_name == items[1].application.candidate_name
     report = collect_and_report(items, **output, provider=provider)
@@ -479,3 +480,24 @@ def test_bundle_rejects_invalid_identity_or_rubric(tmp_path, invalid_field, expe
     path.write_text(json.dumps(bundle))
     with pytest.raises(ValueError, match=expected):
         load_bundle(path)
+
+
+def test_evaluation_bound_to_a_different_application_is_rejected(tmp_path, output, monkeypatch):
+    from jobinja.evaluation import evaluate_resume
+
+    original = tmp_path / "original.pdf"
+    _pdf(original)
+    first, *_ = load_bundle(_manifest(tmp_path))
+    provider = FixtureProvider()
+
+    def wrongly_bound(text, rubric, provider):
+        return evaluate_resume(text, rubric, provider).model_copy(update={
+            "application_key": ("jobinja:synthetic-other-employer", first.application.job_id,
+                                first.application.application_id),
+        })
+
+    monkeypatch.setattr("jobinja.collection.evaluate_resume", wrongly_bound)
+    collect_and_report([first], **output, provider=provider)
+    record, = output["store"].records()
+    assert record.evaluation_status == "failed"
+    assert record.evaluation is None and record.checkpoint == Checkpoint.EXTRACTED

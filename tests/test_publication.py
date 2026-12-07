@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 import pytest
-from jobinja.daily import publish
+from jobinja.publication import publish
 
 
 def test_collision_repeat_and_missing(tmp_path):
@@ -31,7 +31,7 @@ def test_partial_copy(tmp_path, monkeypatch):
     (data / "report.xlsx").write_bytes(b"new")
     target = share / "report.xlsx"
     target.write_bytes(b"old")
-    monkeypatch.setattr("jobinja.daily.shutil.copyfile", lambda src, dst: dst.write_bytes(b"partial"))
+    monkeypatch.setattr("jobinja.publication.shutil.copyfile", lambda src, dst: dst.write_bytes(b"partial"))
     with pytest.raises(OSError, match="verification"):
         publish(data, share, [])
     assert list(share.iterdir()) == [target] and target.read_bytes() == b"old"

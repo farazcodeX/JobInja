@@ -60,17 +60,28 @@ class InvalidStore(RuntimeError):
     """The persisted data could not be validated."""
 
 
+LEGACY_EMPLOYER_ID = "legacy-single-employer"
+JOBINJA_SOURCES = {"jobinja": "manifest", "jobinja-employer": "browser"}
+
+
+def jobinja_key(employer_id: str | None, job_id: str, application_id: str) -> tuple[str, str, str]:
+    return f"jobinja:{employer_id or LEGACY_EMPLOYER_ID}", job_id, application_id
+
+
 class Application(_StorageModel):
     source: NonEmpty
+    employer_id: NonEmpty | None = None
     job_id: NonEmpty
     application_id: NonEmpty
     candidate_name: NonEmpty
     job_title: NonEmpty
-    job_description: NonEmpty
+    job_description: NonEmpty | None
     applied_at: datetime | None = None
 
     @property
     def key(self) -> tuple[str, str, str]:
+        if self.employer_id is not None or self.source in JOBINJA_SOURCES:
+            return jobinja_key(self.employer_id, self.job_id, self.application_id)
         return self.source, self.job_id, self.application_id
 
 
@@ -88,8 +99,47 @@ class ApplicationRecord(_StorageModel):
     issue: ProcessingIssue | None = None
     resume_conflict: bool = Field(default=False, exclude_if=lambda value: not value)
 
+    intake_sources: tuple[str, ...] = ()
+    migration_conflict: bool = False
+    evaluation_blocked_reason: NonEmpty | None = None
+
+    @property
+    def current_evaluation(self) -> EvaluationResult | None:
+        return self.evaluation if not (self.evaluation_blocked_reason or self.migration_conflict) else None
+
+    @property
+    def evaluation_status(self) -> str:
+        if self.evaluation_blocked_reason or self.migration_conflict:
+            return "blocked"
+        if self.evaluation is not None:
+            return "completed"
+        if self.checkpoint == Checkpoint.EXTRACTED and self.issue:
+            return "failed"
+        return "pending"
+
+    @property
+    def evaluation_reason(self) -> str | None:
+        if self.migration_conflict:
+            return self.review_issue.reason
+        return self.evaluation_blocked_reason or (
+            self.issue.reason if self.evaluation is None and self.issue else None
+        )
+
+    @property
+    def sources(self) -> tuple[str, ...]:
+        return self.intake_sources or (self.application.source,)
+
+    @property
+    def intake_methods(self) -> tuple[str, ...]:
+        return tuple(sorted({JOBINJA_SOURCES.get(source, source) for source in self.sources}))
+
     @property
     def review_issue(self) -> ProcessingIssue | None:
+        if self.migration_conflict:
+            return ProcessingIssue(
+                status="needs_review",
+                reason="Legacy copies disagree. Compare the originals and the private v1 backup.",
+            )
         if self.resume_conflict:
             return ProcessingIssue(
                 status="needs_review",
@@ -115,38 +165,113 @@ class ApplicationRecord(_StorageModel):
                 raise ValueError(f"Payload does not match checkpoint {stage}.")
         if self.evaluation and self.evaluation.job_id != self.application.job_id:
             raise ValueError("Evaluation must belong to the application's job.")
+        if self.evaluation and self.evaluation.application_key not in (None, self.application.key):
+            raise ValueError("Evaluation must belong to the same application.")
         if self.issue and self.checkpoint == Checkpoint.EXPORTED:
             raise ValueError("An exported application has no remaining processing stage.")
         return self
 
 
 class _Snapshot(_StorageModel):
-    version: Literal[1]
+    version: Literal[1, 2]
     records: tuple[ApplicationRecord, ...]
+
+
+def write_json(path: Path, value) -> None:
+    content = json.dumps(value, ensure_ascii=False, indent=2) + "\n"
+    _write_bytes(path, content.encode("utf-8"))
+
+
+def _write_bytes(path: Path, content: bytes) -> None:
+    temp_path = None
+    try:
+        with NamedTemporaryFile(
+            mode="wb", dir=path.parent,
+            prefix=f".{path.name}.", delete=False,
+        ) as output:
+            temp_path = Path(output.name)
+            output.write(content)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temp_path, path)
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
 
 
 class JsonApplicationStore:
     """Read snapshots or acquire the exclusive lock for a processing run."""
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, *, legacy_employer_id: str | None = None) -> None:
         self.path = Path(path).resolve()
+        self.legacy_employer_id = legacy_employer_id or LEGACY_EMPLOYER_ID
 
-    def records(self) -> tuple[ApplicationRecord, ...]:
-        """Read a complete snapshot while a run may be publishing updates."""
+    def _read(self) -> tuple[bytes, _Snapshot]:
         try:
-            content = self.path.read_text(encoding="utf-8")
+            content = self.path.read_bytes()
         except FileNotFoundError:
-            return ()
-        except UnicodeDecodeError:
-            raise InvalidStore("Application store is not valid UTF-8.") from None
-
+            return b"", _Snapshot(version=2, records=())
         try:
-            records = _Snapshot.model_validate_json(content).records
+            return content, _Snapshot.model_validate_json(content)
         except ValidationError:
             raise InvalidStore("Application store has an invalid schema.") from None
-        if len({record.application.key for record in records}) != len(records):
-            raise InvalidStore("Application store contains duplicate keys.")
-        return records
+
+    def _canonical(self, snapshot: _Snapshot) -> tuple[ApplicationRecord, ...]:
+        records: dict[tuple[str, str, str], ApplicationRecord] = {}
+        original_keys = set()
+        for record in snapshot.records:
+            app = record.application
+            original_key = (app.source, app.job_id, app.application_id) if snapshot.version == 1 else app.key
+            if original_key in original_keys:
+                raise InvalidStore("Application store contains duplicate keys.")
+            original_keys.add(original_key)
+            if snapshot.version == 1 and app.source in JOBINJA_SOURCES and app.employer_id is None:
+                app = app.model_copy(update={"employer_id": self.legacy_employer_id})
+                record = record.model_copy(update={"application": app})
+            key = app.key
+            if key in records:
+                record = self._reconcile_legacy(records[key], record)
+            records[key] = record
+        return tuple(records.values())
+
+    def _reconcile_legacy(self, first: ApplicationRecord, second: ApplicationRecord) -> ApplicationRecord:
+        stages = tuple(Checkpoint)
+        primary, alternate = sorted(
+            (first, second),
+            key=lambda row: (stages.index(row.checkpoint), row.review_issue is None),
+            reverse=True,
+        )
+        app = primary.application
+        other = alternate.application
+        conflict = primary.migration_conflict or alternate.migration_conflict or any(
+            left is not None and right is not None and left != right
+            for left, right in (
+                (app.job_description, other.job_description),
+                (app.candidate_name, other.candidate_name),
+                (app.job_title, other.job_title),
+                (app.applied_at, other.applied_at),
+                (primary.extracted_text, alternate.extracted_text),
+                (primary.evaluation, alternate.evaluation),
+            )
+        )
+        if primary.resume_path and alternate.resume_path and primary.resume_path != alternate.resume_path:
+            # Old archives used source-specific prefixes. A matching verified digest suffix
+            # identifies the same bytes across those names.
+            digests = [Path(path).stem.rpartition("-")[2] for path in
+                       (primary.resume_path, alternate.resume_path)]
+            conflict |= len(digests[0]) != 64 or digests[0] != digests[1]
+        return primary.model_copy(update={
+            "application": app.model_copy(update={
+                "applied_at": app.applied_at or other.applied_at,
+                "job_description": app.job_description or other.job_description,
+            }),
+            "intake_sources": tuple(sorted(set(primary.sources + alternate.sources))),
+            "migration_conflict": bool(conflict),
+        })
+
+    def records(self) -> tuple[ApplicationRecord, ...]:
+        """Read a canonical view while a run may be publishing updates."""
+        return self._canonical(self._read()[1])
 
     @contextmanager
     def run(self) -> Iterator["_ApplicationRun"]:
@@ -155,8 +280,19 @@ class JsonApplicationStore:
         lock_path = self.path.with_name(f"{self.path.name}.lock")
         with lock_path.open("a") as lock:
             _lock_file(lock)
-
-            run = _ApplicationRun(self.path, self.records())
+            content, snapshot = self._read()
+            records = self._canonical(snapshot)
+            if snapshot.version == 1:
+                backup = self.path.with_suffix(self.path.suffix + ".v1.bak")
+                if backup.is_symlink() or backup.is_junction():
+                    raise InvalidStore("Legacy backup path is redirected.")
+                if backup.exists():
+                    if backup.read_bytes() != content:
+                        raise InvalidStore("The existing v1 backup differs from the original snapshot.")
+                else:
+                    _write_bytes(backup, content)
+                write_json(self.path, _Snapshot(version=2, records=records).model_dump(mode="json"))
+            run = _ApplicationRun(self.path, records)
             try:
                 yield run
             finally:
@@ -180,6 +316,15 @@ class _ApplicationRun:
         self._require_active()
         existing = self._records.get(application.key)
         if existing is not None:
+            sources = tuple(sorted(set(existing.sources + (application.source,))))
+            details = existing.application.model_copy(update={
+                "applied_at": existing.application.applied_at or application.applied_at,
+                "job_description": existing.application.job_description or application.job_description,
+            })
+            if sources != existing.sources or details != existing.application:
+                existing = self._save(existing.model_copy(update={
+                    "application": details, "intake_sources": sources,
+                }))
             return existing, False
         return self._save(ApplicationRecord(application=application)), True
 
@@ -241,6 +386,15 @@ class _ApplicationRun:
         )
         return self._save(updated)
 
+    def set_evaluation_block(
+        self, key: tuple[str, str, str], reason: str | None
+    ) -> ApplicationRecord:
+        self._require_active()
+        record = self._records[key]
+        if record.evaluation_blocked_reason == reason:
+            return record
+        return self._save(record.model_copy(update={"evaluation_blocked_reason": reason}))
+
     def set_resume_conflict(
         self, key: tuple[str, str, str], conflict: bool
     ) -> ApplicationRecord:
@@ -252,21 +406,7 @@ class _ApplicationRun:
 
     def _save(self, record: ApplicationRecord) -> ApplicationRecord:
         updated = self._records | {record.application.key: record}
-        snapshot = _Snapshot(version=1, records=tuple(updated.values()))
-        temp_path = None
-        try:
-            with NamedTemporaryFile(
-                mode="w", encoding="utf-8", dir=self._path.parent,
-                prefix=f".{self._path.name}.", delete=False,
-            ) as output:
-                temp_path = Path(output.name)
-                json.dump(snapshot.model_dump(mode="json"), output, ensure_ascii=False, indent=2)
-                output.write("\n")
-                output.flush()
-                os.fsync(output.fileno())
-            os.replace(temp_path, self._path)
-        finally:
-            if temp_path is not None:
-                temp_path.unlink(missing_ok=True)
+        snapshot = _Snapshot(version=2, records=tuple(updated.values()))
+        write_json(self._path, snapshot.model_dump(mode="json"))
         self._records = updated
         return record

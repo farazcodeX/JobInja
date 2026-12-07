@@ -103,13 +103,17 @@ def run() -> int:
                 outside_repo(args.pilot_file).read_text(encoding="utf-8")
             )
         if args.command == "collect":
-            if contract is None or contract.navigation is None or not contract.navigation.rubrics:
+            if contract is None or contract.navigation is None or not contract.navigation.approved_rubrics:
                 raise BrowserAccessError("Collection requires verified navigation and approved rubrics.")
             if args.job_id is not None:
-                rubric = contract.navigation.rubrics.get(args.job_id)
-                if rubric is None:
-                    raise BrowserAccessError("The chosen posting is outside the approved rubric list.")
-                contract.navigation.rubrics = {args.job_id: rubric}
+                if args.job_id not in contract.navigation.approved_rubrics:
+                    raise BrowserAccessError("The chosen posting is outside the approved list.")
+                contract.navigation.posting_descriptions = {
+                    args.job_id: contract.navigation.job_description(args.job_id),
+                }
+                contract.navigation.rubrics = {
+                    key: rubric for key, rubric in contract.navigation.rubrics.items() if key == args.job_id
+                }
                 if contract.approved_applicants is not None:
                     contract.approved_applicants = {args.job_id: contract.approved_applicants[args.job_id]}
         if args.command not in ("probe", "login", "pilot") and not args.auto_login and not (state / "browser-profile").is_dir():
@@ -158,8 +162,18 @@ def run() -> int:
                 print("Applicant names, URLs, and browser storage are omitted.")
             if args.command == "collect":
                 data_dir = state / "employer-data"
-                collect_employer(lambda: agent, data_dir=data_dir, rubrics=contract.navigation.rubrics)
-                records = JsonApplicationStore(data_dir / "applications.json").records()
+                employer_id = os.getenv("JOBINJA_EMPLOYER_ID")
+                if contract.employer_id and employer_id and contract.employer_id != employer_id:
+                    raise BrowserAccessError("The employer ID differs from the verified browser configuration.")
+                collect_employer(
+                    lambda: agent, data_dir=data_dir, rubrics=contract.navigation.approved_rubrics,
+                    employer_id=contract.employer_id or employer_id,
+                    legacy_employer_id=os.getenv("JOBINJA_LEGACY_EMPLOYER_ID"),
+                )
+                records = JsonApplicationStore(
+                    data_dir / "applications.json",
+                    legacy_employer_id=os.getenv("JOBINJA_LEGACY_EMPLOYER_ID"),
+                ).records()
                 print("Updated employer-data/applications.csv")
                 print(f"Browser downloads completed this scan: {agent.downloads_completed}.")
                 print(f"Applicants without a permitted, supported CV action: {agent.missing_resume_actions}.")

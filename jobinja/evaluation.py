@@ -1,5 +1,6 @@
 """Evaluate resume evidence against a versioned, job-specific rubric."""
 
+import hashlib
 import json
 import re
 from typing import Annotated, Literal, Protocol
@@ -29,6 +30,10 @@ class JobRubric(_Model):
     version: NonEmpty
     description: NonEmpty
     criteria: tuple[Criterion, ...]
+
+    @property
+    def fingerprint(self) -> str:
+        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
 
     @model_validator(mode="after")
     def check_criteria(self) -> "JobRubric":
@@ -85,6 +90,8 @@ class CriterionResult(CriterionAssessment):
 class EvaluationResult(_Model):
     job_id: str
     rubric_version: str
+    rubric_fingerprint: str | None = None
+    application_key: tuple[str, str, str] | None = None
     provider: str
     model: str
     summary_fa: str
