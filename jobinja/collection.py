@@ -73,6 +73,7 @@ def collect_and_report(
     report_path: Path,
     provider: EvaluationProvider | None = None,
     write_csv: bool = False,
+    require_current_source: bool = False,
 ) -> Path:
     """Process a source under the run lock and export the saved snapshot."""
     resume_root = resume_root.resolve()
@@ -105,6 +106,8 @@ def collect_and_report(
                     digest = item.resume_digest()
                     changed = file_digest(active) != digest if active is not None else None
                 except OSError:
+                    if require_current_source:
+                        raise
                     # An offline source can be removed after the original is archived.
                     changed = None
 

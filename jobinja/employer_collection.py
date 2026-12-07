@@ -275,7 +275,8 @@ def collect_employer(
                 )
                 with closing(items):
                     return collect_and_report(
-                        items, provider=provider, write_csv=True, store=JsonApplicationStore(data_dir / "applications.json"),
+                        items, provider=provider, write_csv=True, require_current_source=True,
+                        store=JsonApplicationStore(data_dir / "applications.json"),
                         resume_root=data_dir / "resumes", report_path=data_dir / "report.xlsx",
                     )
         finally:
