@@ -322,6 +322,15 @@ class BrowserFixtureTests(unittest.TestCase):
                 run_daily(self.state / "empty", path, self.state, shared=shared)
             self.assertEqual((shared / "report.xlsx").read_bytes(), initial_report)
 
+            config.approved_applicants = {"p1": {"a2"}}
+            config.navigation.posting_descriptions = {"p1": config.navigation.rubrics.pop("p1").description}
+            path.write_text(config.model_dump_json(), encoding="utf-8")
+            outcome = run_daily(data, path, self.state, shared=shared)
+            self.assertEqual(outcome.reason_code, "evaluation_blocked")
+            blocked, = JsonApplicationStore(data / "applications.json").records()
+            self.assertEqual(blocked.evaluation_status, "blocked")
+            self.assertIsNone(blocked.current_evaluation)
+
     def test_api_resumes_browser_after_verification_and_manifest_deduplicates(self):
         import json
         import time

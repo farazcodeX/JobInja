@@ -63,4 +63,3 @@ def publish(data, destination, records):
             temp.replace(target)
         finally:
             temp.unlink(missing_ok=True)
-

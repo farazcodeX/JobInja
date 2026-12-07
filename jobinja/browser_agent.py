@@ -33,6 +33,10 @@ class BrowserAccessError(RuntimeError):
     """A redacted, user-facing browser error."""
 
 
+class _EmployerHTTPError(BrowserAccessError):
+    """The browser reached the employer origin and received an HTTP error."""
+
+
 class _ContractModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -147,8 +151,8 @@ def open_page(page: BrowserPage, url: str) -> None:
         if response.status == 401:
             raise EmployerAuthenticationRequired("An authorized operator must sign in.")
         if response.status == 403:
-            raise BrowserAccessError("Access denied. Confirm the network or employer permissions.")
-        raise BrowserAccessError("The employer page returned an HTTP error.")
+            raise _EmployerHTTPError("Access denied. Confirm the network or employer permissions.")
+        raise _EmployerHTTPError("The employer page returned an HTTP error.")
 
 
 def _visible_control(control: Control | None, page: BrowserPage | Locator) -> bool:
@@ -217,7 +221,7 @@ class EmployerBrowser:
     def _open_employer_page(self, url: str) -> None:
         try:
             open_page(self.page, url)
-        except BrowserAccessError:
+        except _EmployerHTTPError:
             self._approved_url(self.panel, self.page.url)
             if self._verification_visible():
                 raise EmployerAuthenticationRequired("Complete employer verification manually.") from None
