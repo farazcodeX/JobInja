@@ -6,6 +6,7 @@ from tempfile import NamedTemporaryFile
 
 from jobinja.browser_agent import BrowserContract, EmployerBrowser, chromium
 from jobinja.collection import file_digest
+from jobinja.credentials import employer_credentials
 from jobinja.employer_collection import collect_employer
 from jobinja.private_directory import private_directory
 from jobinja.resume import resolve_archived_resume
@@ -67,17 +68,36 @@ def run_daily(data_dir, contract_path, state_dir, provider=None, shared=None):
         root = Path(shared).resolve(strict=True)
         if state.is_relative_to(root) or root.is_relative_to(state):
             raise ValueError("Keep browser state outside the HR share.")
+    scope = contract.approved_applicants
+    expected = {(job, applicant) for job, ids in scope.items() for applicant in ids} if scope else None
+    store = JsonApplicationStore(data / "applications.json")
+    if expected is not None and any(
+        r.application.source != "jobinja-employer"
+        or (r.application.job_id, r.application.application_id) not in expected
+        for r in store.records()
+    ):
+        raise ValueError("Use a separate private data directory for the approved acceptance scope.")
     with chromium(state, executable_path=os.getenv("JOBINJA_CHROMIUM"), headless=True) as (context, page):
         agent = EmployerBrowser(context, page, contract)
-        agent.sign_in(lambda: (os.getenv("JOBINJA_USERNAME"), os.getenv("JOBINJA_PASSWORD")))
+        agent.sign_in(employer_credentials)
         collect_employer(lambda: agent, data_dir=data, rubrics=contract.navigation.rubrics,
                          provider=provider)
-    store = JsonApplicationStore(data / "applications.json")
+    if expected is not None and agent.observed_applicants != expected:
+        raise ValueError("Some approved test applications were absent.")
+    configured_postings = set(contract.navigation.rubrics)
+    matched_postings = configured_postings.intersection(agent.observed_postings)
+    if matched_postings != configured_postings or (
+        scope is None and matched_postings != agent.observed_postings
+    ):
+        raise ValueError("Review new or missing employer postings.")
     with store.run():
         records = store.records()
+        if expected is not None and {
+            (r.application.job_id, r.application.application_id)
+            for r in records if r.application.source == "jobinja-employer"
+        } != expected:
+            raise ValueError("The saved applications do not match the approved test scope.")
         if shared:
             publish(data, Path(shared), records)
-    if agent.observed_postings != set(contract.navigation.rubrics):
-        raise ValueError("Review new or missing employer postings.")
     return sum(bool(r.review_issue or not r.evaluation or
                     not resolve_archived_resume(data / "resumes", r.resume_path)) for r in records)

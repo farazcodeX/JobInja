@@ -15,6 +15,7 @@ try:
     from pydantic import ValidationError
 
     from jobinja.browser_agent import BrowserAccessError, BrowserContract, EmployerBrowser, PANEL, chromium, open_page
+    from jobinja.credentials import CredentialError, employer_credentials
     from jobinja.browser_pilot import PilotInput, collect_clicked_resume
     from jobinja.employer_collection import (
         EmployerAuthenticationRequired, EmployerCollectionError, collect_employer,
@@ -57,10 +58,10 @@ def positive_int(value: str) -> int:
 
 def run() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("login", "status", "inspect", "collect", "pilot"))
+    parser.add_argument("command", choices=("probe", "login", "status", "inspect", "collect", "pilot"))
     parser.add_argument("--contract", type=Path, help="Private JSON of verified employer controls")
     parser.add_argument("--state-dir", type=Path, help="Private directory outside the repository")
-    parser.add_argument("--chromium", help="Path to an approved system Chromium executable")
+    parser.add_argument("--chromium", default=os.getenv("JOBINJA_CHROMIUM") or None, help="Path to an approved system Chromium executable")
     parser.add_argument("--job-id", help="Restrict collection to one approved posting")
     parser.add_argument("--pilot-file", type=Path, help="Private JSON for one operator-approved application")
     parser.add_argument("--limit", type=positive_int, help="Maximum applicant details to open")
@@ -75,8 +76,7 @@ def run() -> int:
         parser.error("Interactive sign-in requires a visible browser")
 
     def credentials():
-        user = os.environ.get("JOBINJA_USERNAME")
-        secret = os.environ.get("JOBINJA_PASSWORD")
+        user, secret = employer_credentials()
         if not args.headless:
             user = user or input("Employer username: ")
             secret = secret or getpass.getpass("Employer password: ")
@@ -110,13 +110,20 @@ def run() -> int:
                 if rubric is None:
                     raise BrowserAccessError("The chosen posting is outside the approved rubric list.")
                 contract.navigation.rubrics = {args.job_id: rubric}
-        if args.command not in ("login", "pilot") and not args.auto_login and not (state / "browser-profile").is_dir():
+                if contract.approved_applicants is not None:
+                    contract.approved_applicants = {args.job_id: contract.approved_applicants[args.job_id]}
+        if args.command not in ("probe", "login", "pilot") and not args.auto_login and not (state / "browser-profile").is_dir():
             raise EmployerAuthenticationRequired("Login required. Run the login command first.")
-        if args.command not in ("login", "pilot") and contract is None:
+        if args.command not in ("probe", "login", "pilot") and contract is None:
             raise BrowserAccessError("Session unverified. Supply a contract with an observed protected page.")
 
         state = private_directory(state)
         with chromium(state, executable_path=args.chromium, headless=args.headless) as (context, page):
+            if args.command == "probe":
+                open_page(page, PANEL)
+                print("Chromium reached the employer panel with certificate verification enabled.")
+                print("This probe makes no authentication attempt.")
+                return 0
             if pilot is not None:
                 open_page(page, PANEL)
                 print("Sign in directly in Chromium with the authorized account if needed.")
@@ -162,7 +169,7 @@ def run() -> int:
         return 0
     except EmployerAuthenticationRequired:
         print("Login required or expired. Use visible Chromium to sign in or complete verification.", file=sys.stderr)
-    except (BrowserAccessError, PrivateDirectoryError, EmployerCollectionError) as error:
+    except (BrowserAccessError, CredentialError, PrivateDirectoryError, EmployerCollectionError) as error:
         print(error, file=sys.stderr)
     except (OSError, EOFError, KeyboardInterrupt, ValidationError, PlaywrightError):
         print("The browser operation stopped. Check local setup and the verified UI contract.", file=sys.stderr)
