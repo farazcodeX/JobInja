@@ -245,13 +245,26 @@ class BrowserFixtureTests(unittest.TestCase):
         data = self.state / "private"
         client = create_app(dict(API_TOKEN="fixture", DATA_DIR=data, MANIFEST=None,
                                  EMPLOYER_CONTRACT=config, BROWSER_STATE=self.state / "browser",
-                                 HR_SHARE=shared, OPENAI_MODEL="fixture")).test_client()
+                                 HR_SHARE=shared, GEMINI_MODEL=None, OPENAI_MODEL="fixture")).test_client()
         headers = {"Authorization": "Bearer fixture"}
         env = dict(JOBINJA_USERNAME="fixture", JOBINJA_PASSWORD="fixture-secret",
                    JOBINJA_CHROMIUM=os.getenv("JOBINJA_TEST_CHROMIUM", ""))
         with patch.dict(os.environ, env), patch("jobinja.daily.EmployerBrowser",
                 partial(EmployerBrowser, panel=self.panel)), patch(
                 "jobinja.api.OpenAIEvaluationProvider", return_value=Provider()):
+            binary = os.getenv("JOBINJA_TEST_N8N")
+            if binary:
+                from release_n8n import LocalN8n
+                url = self.enterContext(serve(client.application)).rstrip("/")
+                runtime = LocalN8n(binary, self.state / "n8n", url, "fixture")
+                runtime.verify_schedule()
+                runtime.install()
+                for _ in range(2):
+                    runtime.execute("completed")
+                    saved = JsonApplicationStore(data / "applications.json").records()
+                    self.assertEqual(len(saved), 4)
+                    self.assertTrue(all(r.evaluation and r.evaluation.score == 100 for r in saved))
+                    self.assertTrue((shared / "report.xlsx").is_file())
             for _ in range(2):
                 response = client.post("/api/scan", headers=headers)
                 self.assertEqual(response.status_code, 202)

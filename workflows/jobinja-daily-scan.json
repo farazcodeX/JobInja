@@ -173,6 +173,9 @@
       ],
       "id": "7257c230-2246-4185-8c13-43705f02797b",
       "name": "Read Scan Status",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
       "onError": "continueRegularOutput"
     },
     {
