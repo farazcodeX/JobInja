@@ -1,5 +1,7 @@
 # Daily employer pipeline deployment and evidence
 
+> [The December 7 pilot evidence](evidence/README.md) records the later successful browser-assisted collection and local replay of 15 real résumés. The deployment requirements below still apply to cloud and unattended runs.
+
 ## Baseline and release decision
 
 PR 15 was already merged. Its head was bcfebba6d2424ed4b5c5d34b5d6a99ecc4c07379 and the follow-up starts at merge 4092110f5e79d136ebdb5c795e7493edff0ebc10. The earlier code already connected browser collection, evaluation, JSON checkpoints, CSV, Excel and Flask. Use controlled staging only. Record the deployed revision with git rev-parse HEAD.

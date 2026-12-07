@@ -21,6 +21,10 @@ let listVersion = 0;
 let detailVersion = 0;
 let filterTimer;
 let scanTimer;
+let scanVersion = 0;
+const runTime = new Intl.DateTimeFormat("fa-IR", {
+  dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Tehran",
+});
 const displayNumber = (value) => value == null ? "—" : numbers.format(value);
 const displayDate = (value) => value ? dates.format(new Date(value)) : "—";
 
@@ -43,6 +47,7 @@ function signOut(message = "") {
   session = null;
   clearTimeout(filterTimer);
   clearTimeout(scanTimer);
+  scanVersion++;
   filters.reset();
   rows.replaceChildren();
   byId("detail-body").replaceChildren();
@@ -94,6 +99,7 @@ function badge(status) {
 
 function renderRows(items) {
   const count = byId("result-count");
+  byId("clear-filters").hidden = !Array.from(new FormData(filters).values()).some(Boolean);
   count.textContent = `${numbers.format(items.length)} درخواست`;
   const message = byId("list-message");
   message.textContent = "درخواستی مطابق این فیلترها پیدا نشد.";
@@ -104,6 +110,7 @@ function renderRows(items) {
     name.append(element("span", item.candidate_name));
     name.append(element("span", item.job_title, "compact-job"));
     row.append(name, element("td", item.job_title), element("td", displayNumber(item.score)));
+    row.cells[2].classList.add("score-cell");
     const status = element("td");
     status.append(badge(item.status));
     const action = element("td");
@@ -112,6 +119,7 @@ function renderRows(items) {
     button.setAttribute("aria-label", `جزئیات ${item.candidate_name}، ${item.job_title}`);
     button.addEventListener("click", () => openDetails(item.id));
     action.append(button);
+    if (!item.resume_available) action.append(element("span", "فایل موجود نیست", "resume-flag"));
     row.append(status, element("td", displayDate(item.applied_at)), action);
     return row;
   }));
@@ -186,13 +194,18 @@ async function openDetails(id) {
       const criteria = element("ul");
       for (const criterion of evaluation.criteria) {
         const entry = element("li");
-        entry.append(element("strong", `${criterion.criterion_id} · ${outcomes[criterion.status] || criterion.status}`));
+        entry.append(element("strong", `${criterion.requirement || criterion.criterion_id} · ${outcomes[criterion.status] || criterion.status}`));
         if (criterion.evidence) entry.append(element("p", criterion.evidence));
         criteria.append(entry);
       }
       addDetail(body, "معیارها و شواهد", criteria);
       if (evaluation.missing_criterion_ids.length) {
-        addDetail(body, "اطلاعات نامشخص", evaluation.missing_criterion_ids.join("، "));
+        const criteriaLabels = new Map(evaluation.criteria.map(
+          (criterion) => [criterion.criterion_id, criterion.requirement],
+        ));
+        addDetail(body, "اطلاعات نامشخص", evaluation.missing_criterion_ids.map(
+          (id) => criteriaLabels.get(id) || id,
+        ).join("، "));
       }
     } else {
       addDetail(body, "ارزیابی", "هنوز ارزیابی ثبت نشده است.");
@@ -262,11 +275,37 @@ const scanMessages = {
   busy: "یک فرایند دیگر در حال بررسی درخواست‌هاست.",
 };
 
-async function watchScan(run, current) {
-  if (current !== session) return;
+const runLabels = {
+  idle: "اجرا نشده", running: "در حال اجرا", completed: "موفق",
+  completed_with_issues: "نیازمند پیگیری", failed: "ناموفق", busy: "در انتظار",
+};
+
+function showRun(run) {
+  const state = byId("run-state");
+  state.textContent = runLabels[run.status] || "نامشخص";
+  state.dataset.status = run.status;
+  const meta = [];
+  if (run.finished_at || run.started_at) {
+    const time = new Date(run.finished_at || run.started_at);
+    if (!Number.isNaN(time.getTime())) meta.push(runTime.format(time));
+  }
+  if (run.applications_with_issues != null) {
+    meta.push(`${displayNumber(run.applications_with_issues)} مورد نیازمند پیگیری`);
+  }
+  byId("run-meta").textContent = meta.join(" · ") || (
+    run.status === "idle" ? "هنوز اجرایی در این نشست سرور ثبت نشده است." : ""
+  );
+}
+
+async function watchScan(run, current, version) {
+  if (current !== session || version !== scanVersion) return;
+  showRun(run);
   const button = byId("scan");
   button.disabled = run.status === "running";
-  if (run.status === "idle") return;
+  if (run.status === "idle") {
+    notice("");
+    return;
+  }
   notice(scanMessages[run.status], ["failed", "busy"].includes(run.status));
   if (run.status !== "running") {
     await refresh(current);
@@ -275,33 +314,77 @@ async function watchScan(run, current) {
   scanTimer = setTimeout(async () => {
     try {
       const status = await json(`/api/scan/status?run_id=${encodeURIComponent(run.run_id)}`, current);
-      await watchScan(status, current);
+      await watchScan(status, current, version);
     } catch (error) {
-      if (current === session) button.disabled = false;
-      showError(error, current);
+      if (version === scanVersion) {
+        if (current === session) button.disabled = false;
+        showError(error, current);
+      }
     }
   }, 700);
 }
 
+async function refreshScan(current, refreshRecords = true) {
+  const previous = scanVersion;
+  const run = await json("/api/scan/status", current);
+  if (previous !== scanVersion || current !== session) return;
+  const version = ++scanVersion;
+  clearTimeout(scanTimer);
+  if (run.status !== "running") {
+    showRun(run);
+    byId("scan").disabled = false;
+    notice(scanMessages[run.status] || "", ["failed", "busy"].includes(run.status));
+  } else {
+    await watchScan(run, current, version);
+  }
+  if (refreshRecords) await refresh(current);
+}
+
+byId("refresh-run").addEventListener("click", async (event) => {
+  const current = session;
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await refreshScan(current);
+  } catch (error) {
+    showError(error, current);
+  } finally {
+    button.disabled = false;
+  }
+});
+
 byId("scan").addEventListener("click", async () => {
   const current = session;
   const button = byId("scan");
+  const version = ++scanVersion;
+  clearTimeout(scanTimer);
   button.disabled = true;
+  const refreshButton = byId("refresh-run");
+  refreshButton.disabled = true;
   try {
     const response = await request("/api/scan", { method: "POST" }, current);
     if (![202, 409].includes(response.status)) {
       throw new Error("شروع بررسی ممکن نیست. تنظیمات منبع درخواست‌ها را بررسی کنید.");
     }
-    await watchScan(await response.json(), current);
+    await watchScan(await response.json(), current, version);
   } catch (error) {
     if (current === session) button.disabled = false;
     showError(error, current);
+  } finally {
+    refreshButton.disabled = false;
   }
 });
 
 for (const [value, label] of Object.entries(statuses)) {
   filters.elements.status.add(new Option(label, value));
 }
+byId("clear-filters").addEventListener("click", () => {
+  clearTimeout(filterTimer);
+  filters.reset();
+  byId("filter-name").focus();
+  const current = session;
+  loadList(current).catch((error) => showError(error, current));
+});
 filters.addEventListener("submit", (event) => event.preventDefault());
 filters.addEventListener("input", () => {
   clearTimeout(filterTimer);
@@ -326,7 +409,7 @@ byId("login").addEventListener("submit", async (event) => {
     byId("token").value = "";
     byId("page-title").focus();
     notice("");
-    await watchScan(await json("/api/scan/status", current), current);
+    await refreshScan(current, false);
   } catch (error) {
     if (current === session) {
       if (byId("workspace").hidden) signOut(error.message);
