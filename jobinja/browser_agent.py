@@ -348,7 +348,7 @@ def chromium(
                 profile, executable_path=executable_path, headless=headless,
                 accept_downloads=True, downloads_path=directory,
                 env={k: v for k, v in os.environ.items()
-                     if not k.startswith(("JOBINJA_", "OPENAI_"))},
+                     if not k.startswith(("JOBINJA_", "OPENAI_", "GEMINI_"))},
             )
         except PlaywrightError as error:
             raise _browser_error(error) from None
