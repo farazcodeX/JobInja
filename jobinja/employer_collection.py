@@ -18,7 +18,9 @@ from zipfile import BadZipFile, ZipFile
 
 from jobinja.collection import CollectedApplication, collect_and_report
 from jobinja.evaluation import EvaluationProvider, JobRubric
-from jobinja.intake_errors import EmployerAuthenticationRequired, EmployerCollectionError, IncompleteIntake
+from jobinja.intake_errors import (
+    EmployerAuthenticationRequired, EmployerCollectionError, IncompleteIntake, ResumeDownloadError,
+)
 from jobinja.private_directory import private_directory
 from jobinja.publication import PublicationError
 from jobinja.storage import Application, JsonApplicationStore, RunInProgress
@@ -130,22 +132,31 @@ def _download(
     suffix = _resume_suffix(attachment.filename)
     digest = hashlib.sha256()
     size = 0
-    with session.open_resume(attachment.reference) as response, path.open("wb") as target:
+    with session.open_resume(attachment.reference) as response:
         content_type = response.content_type.split(";", 1)[0].strip().lower()
         if content_type != _TYPES[suffix]:
-            raise ValueError("Resume media type did not match the advertised format.")
-        for chunk in response.chunks:
-            size += len(chunk)
-            if size > max_bytes:
-                raise ValueError("Resume exceeded the configured size limit.")
-            target.write(chunk)
-            digest.update(chunk)
-    if size == 0:
-        raise ValueError("The employer download was empty.")
+            raise ResumeDownloadError("The CV response did not match the expected document type.")
+        with path.open("wb") as target:
+            for chunk in response.chunks:
+                size += len(chunk)
+                if size > max_bytes:
+                    raise ResumeDownloadError("The CV exceeded the configured size limit.")
+                target.write(chunk)
+                digest.update(chunk)
+        if size == 0:
+            raise ResumeDownloadError("The employer download was empty.")
+        _validate_original(path, suffix, max_expanded_bytes)
+    return digest.hexdigest()
+
+
+def _validate_original(path: Path, suffix: str, max_expanded_bytes: int) -> None:
     if suffix == ".pdf":
         with path.open("rb") as source:
             if source.read(5) != b"%PDF-":
-                raise ValueError("The download has no PDF file signature.")
+                raise ResumeDownloadError("The CV response did not contain a PDF signature.")
+            source.seek(max(0, path.stat().st_size - 1024))
+            if not source.read().rstrip().endswith(b"%%EOF"):
+                raise ResumeDownloadError("The CV PDF was incomplete or missing its end marker.")
     else:
         _validate_docx(path, max_expanded_bytes)
     try:
@@ -160,8 +171,7 @@ def _download(
             from docx import Document
             Document(path)
     except Exception:
-        raise ValueError("The employer document could not be parsed.") from None
-    return digest.hexdigest()
+        raise ResumeDownloadError("The original CV failed document validation.") from None
 
 
 class _StagedResume:
@@ -181,7 +191,7 @@ class _StagedResume:
     def _stage(self) -> str:
         if self.downloaded_digest is None:
             if self.attachment is None:
-                raise OSError("The application has no available resume.")
+                raise ResumeDownloadError("The applicant has no verified CV download control.")
             self.downloaded_digest = _download(
                 self.session, self.attachment, self.path, self.max_bytes, self.max_expanded_bytes,
             )
@@ -196,13 +206,13 @@ class _StagedResume:
                 return self.attachment.sha256.lower()
             return self._stage()
         except ValueError:
-            raise OSError("The employer resume failed validation.") from None
+            raise ResumeDownloadError("The employer resume failed validation.") from None
 
     def copy(self, destination: Path) -> None:
         try:
             self._stage()
         except ValueError:
-            raise OSError("The employer resume failed validation.") from None
+            raise ResumeDownloadError("The employer resume failed validation.") from None
         shutil.copyfile(self.path, destination)
 
 
@@ -238,6 +248,7 @@ def _items(
                 yield CollectedApplication(
                     application, rubric, applicant.resume.filename if applicant.resume else "unavailable",
                     staged.copy, staged.digest,
+                    reuse_verified_original=getattr(session, "reuse_verified_originals", False),
                 )
             finally:
                 stage.unlink(missing_ok=True)
@@ -289,7 +300,7 @@ def collect_employer(
             session.close()
     except EmployerAuthenticationRequired:
         raise EmployerAuthenticationRequired("Employer authorization is required. Ask the authorized operator.") from None
-    except (RunInProgress, IncompleteIntake, PublicationError):
+    except (RunInProgress, IncompleteIntake, PublicationError, ResumeDownloadError):
         raise
     except Exception:
         # Adapter exceptions may carry request/response data. Keep it out of scan errors.
