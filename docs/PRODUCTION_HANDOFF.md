@@ -1,0 +1,74 @@
+# Daily employer pipeline deployment and evidence
+
+## Baseline and release decision
+
+PR 15 was already merged. Its head was bcfebba6d2424ed4b5c5d34b5d6a99ecc4c07379 and the follow-up starts at merge 4092110f5e79d136ebdb5c795e7493edff0ebc10. The earlier code already connected browser collection, evaluation, JSON checkpoints, CSV, Excel and Flask. Use controlled staging only. Record the deployed revision with git rev-parse HEAD.
+
+## Employer access
+
+Run python scripts/check_jobinja.py from the deployment network. JSON goes to stdout and the summary to stderr. The standard-library probe tests the configured HTTPS route without cookies, credentials or redirect following. With an HTTP proxy DNS and TCP apply to the proxy. CONNECT rejection precedes origin HTTP. A rejection after TLS can still come from an intermediary. Authenticated proxies may return 407 because credentials are omitted.
+
+On December 7 both public roots returned CONNECT 200, TLS 1.3 and HTTP 200 HTML. The earlier CONNECT 403 was at the proxy. Public panel HTML contained CAPTCHA and lacked a password field. The separate interactive browser previously showed reCAPTCHA. Executor Chromium reported ERR_CERT_AUTHORITY_INVALID. Have IT verify the network and trust chain. Never disable verification.
+
+No public official employer API contract was verified. Ask Jobinja support about authorized API access, permissions, pagination, stable IDs, read-status side effects, download limits and repeated access. No private endpoint is assumed.
+
+Use Python 3.12 and install requirements-browser.txt plus python -m playwright install chromium. Use the same service identity throughout. Follow [the browser guide](development/JOBINJA_BROWSER_RUNNER.md). Complete challenges visibly. Confirm the protected route and a unique signed-in marker. The login fields, posting links, IDs, next controls, description, applicant lists, download actions and filenames remain unverified on the real site. Keep the contract outside Git. The current adapter assumes same-origin links, a single POST form for automatic login and PDF/DOCX attachments. Use manual login for multi-step flows. Inspect a permitted test posting before any broad scan. Stop if opening a CV changes application state unexpectedly.
+
+Use the README environment table. Set a private 0700 data directory and separate browser state. Leave JOBINJA_MANIFEST unset. Match each approved posting ID to HR's description and weights. Configure the optional description marker to detect changes. Unmatched posting sets fail after processing configured matches. Review outputs even on failure. Repeated scans may redownload bytes when the source lacks a trusted digest. Changed successful originals are held for review. A missing or invalid current attachment may stop a repeat scan. Restore or correct it and rerun. Historical scores need explicit review when rubrics change.
+
+## AI Core
+
+Use a Gemini Developer API project eligible for free usage, with billing disabled if free-only operation is required. Verify regional availability, quotas and data terms at https://ai.google.dev/gemini-api/docs/pricing before sending anything. Free-tier data handling may be unsuitable for real CVs. Use synthetic data until HR approves. The existing masking is partial.
+
+Set JOBINJA_GEMINI_MODEL=gemini-3.1-flash-lite and inject GEMINI_API_KEY privately. Leave JOBINJA_OPENAI_MODEL unset. The service reads process variables. The example file is a template. The browser collection CLI alone does no evaluation. Use the Flask scan. Gemini returns schema-constrained evidence. The application checks Persian sentence counts, criterion coverage and evidence substrings, then calculates weighted scores. Review factual quality independently. Transport errors, 429 and selected server failures get one bounded retry. Persistent failure or invalid JSON leaves a review issue. There is no paid fallback.
+
+Run JOBINJA_TEST_LIVE_GEMINI=1 python -m pytest -q tests/test_gemini.py -k live using a synthetic CV. A skipped test supplies no live evidence. Verify actual applicant association and HR agreement separately.
+
+## Shared storage
+
+Mount a dedicated HR directory on the Flask host and set JOBINJA_HR_SHARE to its absolute path. One writer per destination. Keep the private database, CSV with full CV text, credentials and browser profile outside the share. Grant HR read and directory traversal, including inherited group access on Linux. Check permissions under both service and HR identities. The publisher verifies staged copy hashes, rejects conflicting originals, and replaces the workbook last. Replacement is per file. A locked workbook can leave the prior report and new originals. Close Excel and rerun. Reconcile old copies under the retention policy. For an actual release open the workbook on HR's computer and compare each linked original's SHA-256 with the authorized source. Local fixture success does not establish network permissions.
+
+## Flask and n8n
+
+Follow the [README](../README.md) for API setup, workflow import and credential assignment. Use one Flask process behind private HTTPS. Configure JOBINJA_API_TOKEN via the service secret manager. In n8n set apiBaseUrl to a reachable service DNS address. A container's loopback points inside that container. Prefer a private shared network or approved host gateway. Use Header Auth on both HTTP nodes. Verify unauthenticated requests fail and authenticated status reads succeed from the actual runtime.
+
+POST /api/scan starts work. Track the exact run ID on 202 or 409. GET /api/scan/status?run_id=... polls a process-local run. Restart loses that history. Only completed is clean. Inspect failed, busy, completed_with_issues, missing IDs and timeouts. Read requests retry transport failures. Avoid blind POST replay. The 60-poll limit and workflow timeout can expire during a large scan. Check Flask before starting another run. Optional SMTP is disabled. Configure operational alerts separately.
+
+Keep JobInja Daily Applicant Scan inactive until the owner confirms the target instance, credentials, 09:00 Asia/Tehran and HR destination. Run twice against approved test applications. Compare posting/application keys, row counts, original hashes, evaluation evidence and file access. Change one test CV, interrupt a download, recover and verify the existing record. Verify a real scheduled occurrence and retain redacted execution IDs. No production activation was performed.
+
+## Reproduction
+
+Install requirements-verification.txt, Node and n8n 2.50.7 in an isolated test environment. Use synthetic credentials and no production secrets. Set the two executable paths for the host.
+
+```sh
+export PYTHONPATH=.
+export JOBINJA_TEST_CHROMIUM=/tmp/chromium
+export JOBINJA_TEST_N8N=/tmp/n8/node_modules/.bin/n8n
+python scripts/check_jobinja.py
+python -m pytest -q
+python tests/browser_employer_fixture.py -v
+python tests/browser_resume_availability.py --chromium /tmp/chromium
+python tests/run_release_acceptance.py --chromium /tmp/chromium --n8n "$JOBINJA_TEST_N8N"
+python -m compileall -q jobinja scripts tests
+node --check jobinja/static/dashboard.js
+```
+
+The optional n8n path runs the native fixture twice via the actual workflow CLI, then checks the same dataset via Flask. The release harness separately exercises the manifest path, error outcomes and a local SMTP sink. Neither activates a daily schedule.
+
+## Verification record, December 7
+
+| Boundary | Status | Evidence |
+| --- | --- | --- |
+| Public HTTP reachability | COMPLETED AND LIVE-VERIFIED | Both roots reached. CAPTCHA page only for panel. |
+| Official employer API | NOT VERIFIED | No verified documentation or vendor confirmation. |
+| Real sign-in, discovery, attachments and reruns | IMPLEMENTED BUT LIVE ACCESS BLOCKED | No verified dashboard, real selectors, application IDs or original downloads. |
+| Site-specific production contract | NOT IMPLEMENTED | Requires observations from the authorized panel. |
+| Python regression | IMPLEMENTED AND TESTED | 134 passed, one opt-in live test skipped, one AnyIO deprecation warning. Ten additional passing cases and one new gated test relative to 124. |
+| Browser | IMPLEMENTED AND TESTED | Nine passed including the extended native workflow test. An earlier concurrent run had one generic navigation error in session verification. Isolated rerun passed. Cause unresolved. |
+| Gemini | IMPLEMENTED BUT LIVE ACCESS BLOCKED | Four mocked tests passed including retry, timeout and malformed output. No key or actual model response. |
+| Shared publication | IMPLEMENTED AND TESTED | Local writes, hashes, collision refusal, partial-copy cleanup, relative links and repeat publication tested. |
+| HR workstation | NOT VERIFIED | No mounted target or reader identity supplied. |
+| Local n8n and Flask | IMPLEMENTED AND TESTED | Real n8n 2.50.7 CLI executed twice with synthetic employer and deterministic provider. Four unique scored rows remained. Separate harness passed success, failure, 409 tracking, timeout, loopback SMTP and dashboard checks at three widths. |
+| Production scheduler and end-to-end run | NOT VERIFIED | Cron calculation checked. No production runtime, credentials, activation or observed daily firing. |
+
+Owners for release sign-off are the employer administrator for permitted test data and observed controls, IT for trusted browser connectivity and the HR mount, HR for provider approval and workbook review, and the workflow owner for credentials, schedule and execution evidence. Keep the schedule inactive until all gates pass.

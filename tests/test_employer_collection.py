@@ -160,6 +160,7 @@ def test_paginated_employer_pipeline_preserves_ids_and_omits_secrets(tmp_path, c
     ("../escape.pdf", PDF_TYPE, b"%PDF-ignored", 100),
     (r"C:\\archive\\escape.pdf", PDF_TYPE, b"%PDF-ignored", 100),
     ("normal.pdf", "text/html", b"<html>Login required", 100),
+    ("normal.pdf", PDF_TYPE, b"%PDF-1.7 corrupt", 100),
     ("normal.pdf", PDF_TYPE, b"wrong signature", 100),
     ("normal.pdf", PDF_TYPE, b"%PDF-" + b"0" * 100, 50),
     ("normal.docx", DOCX_TYPE, b"not a zip", 100),
@@ -325,3 +326,14 @@ def test_existing_api_denies_unauthorized_scan_and_real_archived_file(tmp_path):
             assert client.get(resume_path, headers=headers).status_code == 401
             assert client.post("/api/scan", headers=headers).status_code == 401
     callback.assert_not_called()
+
+
+def test_repeat_invalid_download_cannot_report_success(tmp_path):
+    session = SyntheticSession()
+    data = tmp_path / "private"
+    collect_employer(lambda: session, data_dir=data, rubrics=approved_rubrics())
+    before = (data / "report.xlsx").read_bytes()
+    session.files[DUMMY_SECRETS[2]] = (DOCX_TYPE, b"invalid")
+    with pytest.raises(EmployerCollectionError):
+        collect_employer(lambda: session, data_dir=data, rubrics=approved_rubrics())
+    assert (data / "report.xlsx").read_bytes() == before

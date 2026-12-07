@@ -5,6 +5,7 @@ import shutil
 from tempfile import NamedTemporaryFile
 
 from jobinja.browser_agent import BrowserContract, EmployerBrowser, chromium
+from jobinja.collection import file_digest
 from jobinja.employer_collection import collect_employer
 from jobinja.private_directory import private_directory
 from jobinja.resume import resolve_archived_resume
@@ -19,7 +20,12 @@ def publish(data, destination, records):
     files = []
     for record in records:
         source = resolve_archived_resume(data / "resumes", record.resume_path)
+        if record.resume_path and not source:
+            raise OSError("Missing archived original. Restore it before publication.")
         if source:
+            expected = source.stem.partition("-")[2]
+            if expected and file_digest(source) != expected:
+                raise OSError("Archived original failed its digest check.")
             files.append(source)
     files.append(data / "report.xlsx")
     for source in files:
@@ -29,10 +35,19 @@ def publish(data, destination, records):
             if folder.is_symlink() or folder.is_junction():
                 raise ValueError("Unexpected shared folder redirect.")
         target.parent.mkdir(parents=True, exist_ok=True)
+        if target.is_symlink() or target.is_junction():
+            raise ValueError("Unexpected publication redirect.")
+        digest = file_digest(source)
+        if target.exists() and source != data / "report.xlsx":
+            if file_digest(target) != digest:
+                raise OSError("Conflicting shared original. Review before retrying.")
+            continue
         with NamedTemporaryFile(dir=target.parent, delete=False) as stream:
             temp = Path(stream.name)
         try:
             shutil.copyfile(source, temp)
+            if file_digest(temp) != digest:
+                raise OSError("Shared copy failed verification.")
             if os.name == "posix":
                 temp.chmod(0o640)
             temp.replace(target)
@@ -57,9 +72,11 @@ def run_daily(data_dir, contract_path, state_dir, provider=None, shared=None):
         agent.sign_in(lambda: (os.getenv("JOBINJA_USERNAME"), os.getenv("JOBINJA_PASSWORD")))
         collect_employer(lambda: agent, data_dir=data, rubrics=contract.navigation.rubrics,
                          provider=provider)
-    records = JsonApplicationStore(data / "applications.json").records()
-    if shared:
-        publish(data, Path(shared), records)
+    store = JsonApplicationStore(data / "applications.json")
+    with store.run():
+        records = store.records()
+        if shared:
+            publish(data, Path(shared), records)
     if agent.observed_postings != set(contract.navigation.rubrics):
         raise ValueError("Review new or missing employer postings.")
     return sum(bool(r.review_issue or not r.evaluation or

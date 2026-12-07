@@ -13,6 +13,7 @@ from flask import Flask, abort, jsonify, render_template, request, send_file, ur
 from werkzeug.exceptions import HTTPException
 
 from jobinja.collection import collect_and_report
+from jobinja.gemini import GeminiProvider
 from jobinja.jobinja_export import load_bundle
 from jobinja.openai_provider import OpenAIEvaluationProvider
 from jobinja.resume import resolve_archived_resume
@@ -52,6 +53,7 @@ def create_app(
         BROWSER_STATE=os.getenv("JOBINJA_BROWSER_STATE"),
         HR_SHARE=os.getenv("JOBINJA_HR_SHARE"),
         MANIFEST=os.getenv("JOBINJA_MANIFEST"),
+        GEMINI_MODEL=os.getenv("JOBINJA_GEMINI_MODEL"),
         OPENAI_MODEL=os.getenv("JOBINJA_OPENAI_MODEL"),
     )
     if config:
@@ -69,6 +71,9 @@ def create_app(
     report_path = data_dir / "report.xlsx"
     manifest = app.config["MANIFEST"]
     model = app.config["OPENAI_MODEL"]
+    gemini = app.config["GEMINI_MODEL"]
+    if gemini and model:
+        raise RuntimeError("Select only one evaluation provider.")
     contract = app.config["EMPLOYER_CONTRACT"]
     if contract and (manifest or not app.config["BROWSER_STATE"]):
         raise RuntimeError("Employer mode requires JOBINJA_BROWSER_STATE and no JOBINJA_MANIFEST.")
@@ -76,6 +81,8 @@ def create_app(
 
     def process_scan() -> int:
         provider = OpenAIEvaluationProvider(model) if model else None
+        if gemini:
+            provider = GeminiProvider(gemini)
         if contract:
             from jobinja.daily import run_daily
             return run_daily(data_dir, contract, app.config["BROWSER_STATE"], provider, app.config["HR_SHARE"])
