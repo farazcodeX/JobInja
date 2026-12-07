@@ -18,7 +18,9 @@ from zipfile import BadZipFile, ZipFile
 
 from jobinja.collection import CollectedApplication, collect_and_report
 from jobinja.evaluation import EvaluationProvider, JobRubric
+from jobinja.intake_errors import EmployerAuthenticationRequired, EmployerCollectionError, IncompleteIntake
 from jobinja.private_directory import private_directory
+from jobinja.publication import PublicationError
 from jobinja.storage import Application, JsonApplicationStore, RunInProgress
 
 
@@ -27,14 +29,6 @@ _TYPES = {
     ".pdf": "application/pdf",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 }
-
-
-class EmployerCollectionError(RuntimeError):
-    """A safe message for the operator running an employer scan."""
-
-
-class EmployerAuthenticationRequired(EmployerCollectionError):
-    """The vendor adapter requires authorized operator authentication."""
 
 
 @dataclass(frozen=True)
@@ -213,7 +207,7 @@ class _StagedResume:
 
 
 def _items(
-    session: EmployerSession, rubrics: Mapping[str, JobRubric], stage: Path,
+    session: EmployerSession, rubrics: Mapping[str, JobRubric | None], stage: Path,
     max_bytes: int, max_expanded_bytes: int, employer_id: str | None,
 ) -> Iterator[CollectedApplication]:
     seen_postings = set()
@@ -222,7 +216,7 @@ def _items(
             continue
         seen_postings.add(posting.id)
         rubric = rubrics[posting.id]
-        if (rubric.job_id, rubric.description) != (posting.id, posting.description.strip()):
+        if rubric and (rubric.job_id, rubric.description) != (posting.id, posting.description.strip()):
             raise EmployerCollectionError("Employer posting does not match the approved job rubric.")
 
         seen_applicants: dict[str, EmployerApplicant] = {}
@@ -253,11 +247,15 @@ def collect_employer(
     open_session: Callable[[], EmployerSession],
     *,
     data_dir: Path,
-    rubrics: Mapping[str, JobRubric],
+    rubrics: Mapping[str, JobRubric | None],
     provider: EvaluationProvider | None = None,
     employer_id: str | None = None,
     legacy_employer_id: str | None = None,
     skip_completed_downloads: bool = False,
+    evaluation_block: str | None = None,
+    hr_share: Path | None = None,
+    validate_scope: Callable | None = None,
+    seen: set | None = None,
     max_resume_bytes: int = 20 * _MIB,
     max_expanded_docx_bytes: int = 100 * _MIB,
 ) -> Path:
@@ -281,7 +279,8 @@ def collect_employer(
                 with closing(items):
                     return collect_and_report(
                         items, provider=provider, write_csv=True, require_current_source=True,
-                        skip_completed_downloads=skip_completed_downloads,
+                        skip_completed_downloads=skip_completed_downloads, evaluation_block=evaluation_block,
+                        hr_share=hr_share, validate_scope=validate_scope, seen=seen,
                         store=JsonApplicationStore(data_dir / "applications.json",
                                                    legacy_employer_id=legacy_employer_id),
                         resume_root=data_dir / "resumes", report_path=data_dir / "report.xlsx",
@@ -290,7 +289,7 @@ def collect_employer(
             session.close()
     except EmployerAuthenticationRequired:
         raise EmployerAuthenticationRequired("Employer authorization is required. Ask the authorized operator.") from None
-    except RunInProgress:
+    except (RunInProgress, IncompleteIntake, PublicationError):
         raise
     except Exception:
         # Adapter exceptions may carry request/response data. Keep it out of scan errors.

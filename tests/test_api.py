@@ -18,7 +18,7 @@ AUTH = {"Authorization": "Bearer synthetic-test-token"}
 @pytest.fixture
 def settings(tmp_path):
     return {"API_TOKEN": "synthetic-test-token", "DATA_DIR": tmp_path / "out",
-            "MANIFEST": None, "OPENAI_MODEL": None}
+            "MANIFEST": None, "OPENAI_MODEL": None, "GEMINI_MODEL": None, "HR_SHARE": None}
 
 
 def _manifest(root, *, original_exists=True):
@@ -117,12 +117,12 @@ def test_scan_runs_bundle_and_reuses_saved_records(settings, tmp_path):
             started = client.post("/api/scan", headers=AUTH)
             assert started.status_code == 202
             run = _wait(client, started.headers["Location"])
-            assert run["status"] == "completed"
-            assert run["applications_with_issues"] == 0
+            assert run["status"] == "partial"
+            assert run["applications_with_issues"] == 1
             ids.append(run["run_id"])
         assert len(set(ids)) == 2
         assert client.get("/api/scan/status", headers=AUTH, query_string={"run_id": ids[0]}).json[
-            "status"] == "completed"
+            "status"] == "partial"
         assert client.get("/api/applications", headers=AUTH).json["total"] == 1
 
 
@@ -296,7 +296,7 @@ def test_scan_surfaces_conflict_after_successful_extraction(settings, tmp_path):
     manifest = _manifest(tmp_path)
     with create_app(settings | {"MANIFEST": manifest}).test_client() as client:
         started = client.post("/api/scan", headers=AUTH)
-        assert _wait(client, started.headers["Location"])["status"] == "completed"
+        assert _wait(client, started.headers["Location"])["status"] == "partial"
 
         (tmp_path / "resume.pdf").write_bytes(b"synthetic conflicting replacement")
         started = client.post("/api/scan", headers=AUTH)
@@ -376,3 +376,120 @@ def test_malformed_snapshot_returns_generic_storage_error(settings):
         response = client.get("/api/applications", headers=AUTH)
         assert response.status_code == 503
         assert response.json == {"error": "Application data is temporarily unavailable."}
+
+
+class SyntheticManifestProvider:
+    name = model = "synthetic"
+
+    def __init__(self, fails=False):
+        self.fails = fails
+        self.calls = 0
+
+    def assess(self, instructions, input_json):
+        from jobinja.evaluation import EvaluationError
+
+        self.calls += 1
+        if self.fails:
+            raise EvaluationError("private provider response")
+        payload = json.loads(input_json)
+        assert payload["job_rubric"]["job_id"] == "reporting"
+        assert payload["job_rubric"]["description"] == "Build reports."
+        return json.dumps({
+            "summary_fa": "متقاضی گزارش آماده کرده است. تجربه مرتبط در متن آمده است.",
+            "score_reason_fa": "سابقه گزارش‌گیری مستند است.",
+            "criteria": [{"criterion_id": "reports", "status": "met",
+                          "evidence": "automated reporting experience"}],
+        })
+
+
+@pytest.mark.parametrize("configured_share", [False, True])
+def test_manifest_evaluation_and_authorized_publication(settings, tmp_path, monkeypatch, configured_share):
+    from urllib.parse import unquote
+
+    manifest = _manifest(tmp_path)
+    share = tmp_path / "authorized-hr"
+    if configured_share:
+        share.mkdir()
+    provider = SyntheticManifestProvider()
+    monkeypatch.setattr("jobinja.api.OpenAIEvaluationProvider", lambda _: provider)
+    app = create_app(settings | {"MANIFEST": manifest, "OPENAI_MODEL": "synthetic",
+                                 "HR_SHARE": share if configured_share else None})
+    with app.test_client() as client:
+        for _ in range(2):
+            run = _wait(client, client.post("/api/scan", headers=AUTH).headers["Location"])
+            assert run["status"] == "completed"
+        summary, = client.get("/api/applications", headers=AUTH).json["applications"]
+        assert summary["score"] == 100
+        assert summary["evaluation_status"] == "completed"
+    assert provider.calls == 1
+    output = share if configured_share else settings["DATA_DIR"]
+    workbook = load_workbook(output / "report.xlsx")
+    try:
+        assert workbook.active.max_row == 2
+        link = workbook.active["C2"].hyperlink.target
+        assert (output / unquote(link)).read_bytes() == (tmp_path / "resume.pdf").read_bytes()
+    finally:
+        workbook.close()
+    assert share.exists() == configured_share
+
+
+@pytest.mark.parametrize("condition,expected_status,reason", [
+    ("gemini_key", "blocked", "GEMINI_API_KEY"),
+    ("rubric", "blocked", "HR-approved rubric"),
+    ("failure", "failed", "Review the provider"),
+])
+def test_manifest_incomplete_evaluations_are_visible_and_never_complete(
+    settings, tmp_path, monkeypatch, condition, expected_status, reason,
+):
+    manifest = _manifest(tmp_path)
+    config = settings | {"MANIFEST": manifest}
+    if condition == "gemini_key":
+        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+        config["GEMINI_MODEL"] = "synthetic"
+    if condition == "rubric":
+        payload = json.loads(manifest.read_text())
+        posting, = payload["postings"]
+        posting.update(job_id="reporting", description=posting.pop("rubric")["description"])
+        manifest.write_text(json.dumps(payload))
+    if condition == "failure":
+        monkeypatch.setattr("jobinja.api.OpenAIEvaluationProvider",
+                            lambda _: SyntheticManifestProvider(fails=True))
+        config["OPENAI_MODEL"] = "synthetic"
+
+    with create_app(config).test_client() as client:
+        run = _wait(client, client.post("/api/scan", headers=AUTH).headers["Location"])
+        assert (run["status"], run["applications_with_issues"]) == ("partial", 1)
+        if expected_status == "blocked":
+            assert reason in run["error"]
+        item, = client.get("/api/applications", headers=AUTH).json["applications"]
+        assert (item["score"], item["evaluation_status"]) == (None, expected_status)
+        detail = client.get(f"/api/applications/{item['id']}", headers=AUTH).json
+        assert detail["evaluation"] is None and reason in detail["evaluation_reason"]
+        assert client.get("/api/dashboard", headers=AUTH).json["pending_applications"] == 1
+        workbook = load_workbook(BytesIO(client.get("/api/export", headers=AUTH).data))
+        try:
+            assert workbook.active["E2"].value is None
+            assert workbook.active["J2"].value == {
+                "blocked": "نیازمند تنظیمات", "failed": "ارزیابی ناموفق",
+            }[expected_status]
+            assert reason in workbook.active["K2"].value
+        finally:
+            workbook.close()
+
+
+def test_publication_failure_keeps_private_results_for_retry(settings, tmp_path, monkeypatch):
+    manifest = _manifest(tmp_path)
+    share = tmp_path / "authorized-later"
+    provider = SyntheticManifestProvider()
+    monkeypatch.setattr("jobinja.api.OpenAIEvaluationProvider", lambda _: provider)
+    app = create_app(settings | {"MANIFEST": manifest, "OPENAI_MODEL": "synthetic", "HR_SHARE": share})
+    with app.test_client() as client:
+        failed = _wait(client, client.post("/api/scan", headers=AUTH).headers["Location"])
+        assert (failed["status"], failed["reason_code"]) == ("failed", "publication_failed")
+        assert not share.exists()
+        assert (settings["DATA_DIR"] / "report.xlsx").is_file()
+        share.mkdir()
+        completed = _wait(client, client.post("/api/scan", headers=AUTH).headers["Location"])
+        assert completed["status"] == "completed" and completed["resumed_from"] == failed["run_id"]
+        assert provider.calls == 1
+        assert (share / "report.xlsx").is_file()

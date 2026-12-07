@@ -141,3 +141,9 @@ and relative paths to originals. Keep the directory private. Import IDs as
 text in spreadsheet software. Formula-like strings receive a protective
 apostrophe. Inspect missing-file rows and download counts. A failed run can
 leave the previous CSV in place. The CSV is generated locally from the archive.
+
+### Employer identity and evaluation readiness
+
+Use a permanent account identifier in the private browser contract as `employer_id` or configure `JOBINJA_EMPLOYER_ID`. Use the same identifier in manifest intake for that authorized account. The [manifest guide](../IMPORT_MANIFEST.md#employer-identity-and-legacy-data) documents the v1 backup and migration mapping.
+
+When a posting has been approved for intake but still needs a rubric, put its real posting ID and description in `navigation.posting_descriptions`. Only configured posting IDs are eligible. The scheduled scan leaves its score blank until an approved rubric is supplied. Operator verification remains part of sign-in. Complete it in the authorized visible browser and start a new scan against the same private data directory.

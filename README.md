@@ -25,7 +25,7 @@ Open [the dashboard](http://127.0.0.1:3000), enter the value of `JOBINJA_API_TOK
 | Authorized files | Set `JOBINJA_MANIFEST` to a [manifest](docs/IMPORT_MANIFEST.md) with stable posting and application IDs, the approved rubric, and relative résumé paths. |
 | Employer portal | Install `requirements-browser.txt`, then follow the [browser runner guide](docs/development/JOBINJA_BROWSER_RUNNER.md) for Chromium, an authorized browser profile, and a verified employer navigation contract. |
 
-Set `JOBINJA_DATA_DIR` to a private output directory and keep the API token out of Git. The [environment template](.env.example) lists provider and storage settings. Enable a model only after approval for candidate data. Without a provider, the manifest scan extracts text and exports the workbook with evaluation fields left blank.
+Set `JOBINJA_DATA_DIR` to a private output directory and keep the API token out of Git. The [environment template](.env.example) lists provider and storage settings. Enable a model only after approval for candidate data. Without a configured provider or approved rubric, the scan preserves the CV and extracted text, leaves its score blank, and reports a partial outcome with the reason. An optional `JOBINJA_HR_SHARE` must point to an existing authorized folder and applies to either intake method. Without it, the workbook and originals stay private.
 
 ```bash
 python -m flask --app jobinja.api:create_app run --host 127.0.0.1 --port 3000

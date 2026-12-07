@@ -9,7 +9,9 @@ from threading import Lock, Thread
 from typing import TextIO
 from uuid import uuid4
 
-from jobinja.employer_collection import EmployerAuthenticationRequired
+from jobinja.intake_errors import EmployerAuthenticationRequired, IncompleteIntake
+from jobinja.publication import PublicationError
+from jobinja.resume import resolve_archived_resume
 from jobinja.storage import InvalidStore, RunInProgress, _lock_file, write_json
 
 
@@ -22,6 +24,20 @@ class ScanOutcome:
     applications_with_issues: int = 0
     reason_code: str | None = None
     error: str | None = None
+
+
+def summarize_scan(records, resume_root: Path, seen: set) -> ScanOutcome:
+    selected = [record for record in records if record.application.key in seen]
+    issues = [record for record in selected
+              if record.review_issue or record.current_evaluation is None
+              or not resolve_archived_resume(resume_root, record.resume_path)]
+    blocks = {record.evaluation_reason for record in issues if record.evaluation_status == "blocked"}
+    if len(blocks) == 1:
+        return ScanOutcome(len(issues), "evaluation_blocked", next(iter(blocks)))
+    if blocks:
+        return ScanOutcome(len(issues), "evaluation_blocked",
+                           "Review the evaluation configuration for the affected postings.")
+    return ScanOutcome(len(issues))
 
 
 class ScanRuns:
@@ -90,9 +106,12 @@ class ScanRuns:
                 previous = next(reversed(runs.values()), None)
                 run_id = uuid4().hex
                 run = {"run_id": run_id, "status": "running", "started_at": _now()}
-                if previous and previous["status"] in {"partial", "verification_required"}:
+                if previous and (
+                    previous["status"] in {"partial", "verification_required"}
+                    or previous.get("reason_code") == "publication_failed"
+                ):
                     run["resumed_from"] = previous["run_id"]
-                    if resume and previous.get("reason_code") in {"worker_interrupted", "employer_verification"}:
+                    if resume:
                         process = resume
                 runs[run_id] = run
                 if len(runs) > 100:
@@ -146,6 +165,12 @@ class ScanRuns:
                 "status": "verification_required", "reason_code": "employer_verification",
                 "error": "Complete Jobinja sign-in or verification in the authorized browser, then start a new scan.",
             }
+        except IncompleteIntake:
+            result = {"status": "partial", "reason_code": "posting_scope_incomplete",
+                      "error": "Review the configured postings and approved applications. The shared report was not updated."}
+        except PublicationError:
+            result = {"status": "failed", "reason_code": "publication_failed",
+                      "error": "Check the configured HR share, permissions and archived originals, then retry."}
         except RunInProgress:
             result = {"status": "busy", "reason_code": "collection_busy",
                       "error": "Another process owns the collection lock."}

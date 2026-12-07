@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 
+from openai import OpenAIError
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from jobinja.collection import CollectedApplication, collect_and_report, file_digest
@@ -28,8 +29,28 @@ class ExportedPosting(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     title: NonEmpty
-    rubric: JobRubric
+    job_id: NonEmpty | None = None
+    description: NonEmpty | None = None
+    rubric: JobRubric | None = None
     applications: list[ExportedApplication]
+
+    @model_validator(mode="after")
+    def posting_configuration(self) -> "ExportedPosting":
+        if self.rubric is None:
+            if self.job_id is None:
+                raise ValueError("A posting without a rubric still requires its job_id.")
+        elif (self.job_id not in (None, self.rubric.job_id)
+              or self.description not in (None, self.rubric.description)):
+            raise ValueError("The rubric must match the posting and job description.")
+        return self
+
+    @property
+    def posting_id(self) -> str:
+        return self.rubric.job_id if self.rubric else self.job_id
+
+    @property
+    def job_description(self) -> str | None:
+        return self.rubric.description if self.rubric else self.description
 
 
 class ExportBundle(BaseModel):
@@ -40,7 +61,7 @@ class ExportBundle(BaseModel):
 
     @model_validator(mode="after")
     def unique_postings(self) -> "ExportBundle":
-        if len({posting.rubric.job_id for posting in self.postings}) != len(self.postings):
+        if len({posting.posting_id for posting in self.postings}) != len(self.postings):
             raise ValueError("Each posting ID must have a single job description and rubric.")
         return self
 
@@ -64,9 +85,9 @@ def load_bundle(manifest: Path, *, employer_id: str | None = None) -> tuple[Coll
 
             application = Application(
                 source="jobinja", employer_id=bundle.employer_id or employer_id,
-                job_id=posting.rubric.job_id,
+                job_id=posting.posting_id,
                 application_id=entry.application_id, candidate_name=entry.candidate_name,
-                job_title=posting.title, job_description=posting.rubric.description,
+                job_title=posting.title, job_description=posting.job_description,
                 applied_at=entry.applied_at,
             )
             results.append(CollectedApplication(
@@ -82,22 +103,27 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, default=Path("data/jobinja"))
     parser.add_argument("--employer-id", default=os.getenv("JOBINJA_EMPLOYER_ID"))
     parser.add_argument("--openai-model", help="Enable evaluation with an approved OpenAI model")
+    parser.add_argument("--hr-share", type=Path, default=os.getenv("JOBINJA_HR_SHARE") or None)
     args = parser.parse_args()
-    if args.openai_model and not os.getenv("OPENAI_API_KEY"):
-        parser.error("Set OPENAI_API_KEY securely before enabling evaluation.")
 
     try:
         items = load_bundle(args.manifest, employer_id=args.employer_id)
     except (OSError, ValueError):
         parser.error("Could not read the bundle. Check its schema and local resume paths.")
 
-    provider = OpenAIEvaluationProvider(args.openai_model) if args.openai_model else None
+    provider = None
+    block = None
+    if args.openai_model:
+        try:
+            provider = OpenAIEvaluationProvider(args.openai_model)
+        except OpenAIError:
+            block = "Configure OPENAI_API_KEY and the approved OpenAI model, then rerun the import."
     try:
         report = collect_and_report(
             items, store=JsonApplicationStore(args.output_dir / "applications.json",
                                        legacy_employer_id=os.getenv("JOBINJA_LEGACY_EMPLOYER_ID")),
             resume_root=args.output_dir / "resumes", report_path=args.output_dir / "report.xlsx",
-            provider=provider,
+            provider=provider, evaluation_block=block, hr_share=args.hr_share,
         )
     except RunInProgress:
         parser.exit(1, "An import is already running.\n")

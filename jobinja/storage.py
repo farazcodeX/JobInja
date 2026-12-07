@@ -75,7 +75,7 @@ class Application(_StorageModel):
     application_id: NonEmpty
     candidate_name: NonEmpty
     job_title: NonEmpty
-    job_description: NonEmpty
+    job_description: NonEmpty | None
     applied_at: datetime | None = None
 
     @property
@@ -101,6 +101,29 @@ class ApplicationRecord(_StorageModel):
 
     intake_sources: tuple[str, ...] = ()
     migration_conflict: bool = False
+    evaluation_blocked_reason: NonEmpty | None = None
+
+    @property
+    def current_evaluation(self) -> EvaluationResult | None:
+        return self.evaluation if not (self.evaluation_blocked_reason or self.migration_conflict) else None
+
+    @property
+    def evaluation_status(self) -> str:
+        if self.evaluation_blocked_reason or self.migration_conflict:
+            return "blocked"
+        if self.evaluation is not None:
+            return "completed"
+        if self.checkpoint == Checkpoint.EXTRACTED and self.issue:
+            return "failed"
+        return "pending"
+
+    @property
+    def evaluation_reason(self) -> str | None:
+        if self.migration_conflict:
+            return self.review_issue.reason
+        return self.evaluation_blocked_reason or (
+            self.issue.reason if self.evaluation is None and self.issue else None
+        )
 
     @property
     def sources(self) -> tuple[str, ...]:
@@ -142,6 +165,8 @@ class ApplicationRecord(_StorageModel):
                 raise ValueError(f"Payload does not match checkpoint {stage}.")
         if self.evaluation and self.evaluation.job_id != self.application.job_id:
             raise ValueError("Evaluation must belong to the application's job.")
+        if self.evaluation and self.evaluation.application_key not in (None, self.application.key):
+            raise ValueError("Evaluation must belong to the same application.")
         if self.issue and self.checkpoint == Checkpoint.EXPORTED:
             raise ValueError("An exported application has no remaining processing stage.")
         return self
@@ -223,6 +248,7 @@ class JsonApplicationStore:
             for left, right in (
                 (app.job_description, other.job_description),
                 (app.candidate_name, other.candidate_name),
+                (app.job_title, other.job_title),
                 (app.applied_at, other.applied_at),
                 (primary.extracted_text, alternate.extracted_text),
                 (primary.evaluation, alternate.evaluation),
@@ -235,7 +261,10 @@ class JsonApplicationStore:
                        (primary.resume_path, alternate.resume_path)]
             conflict |= len(digests[0]) != 64 or digests[0] != digests[1]
         return primary.model_copy(update={
-            "application": app.model_copy(update={"applied_at": app.applied_at or other.applied_at}),
+            "application": app.model_copy(update={
+                "applied_at": app.applied_at or other.applied_at,
+                "job_description": app.job_description or other.job_description,
+            }),
             "intake_sources": tuple(sorted(set(primary.sources + alternate.sources))),
             "migration_conflict": bool(conflict),
         })
@@ -288,11 +317,13 @@ class _ApplicationRun:
         existing = self._records.get(application.key)
         if existing is not None:
             sources = tuple(sorted(set(existing.sources + (application.source,))))
-            applied_at = existing.application.applied_at or application.applied_at
-            if sources != existing.sources or applied_at != existing.application.applied_at:
+            details = existing.application.model_copy(update={
+                "applied_at": existing.application.applied_at or application.applied_at,
+                "job_description": existing.application.job_description or application.job_description,
+            })
+            if sources != existing.sources or details != existing.application:
                 existing = self._save(existing.model_copy(update={
-                    "application": existing.application.model_copy(update={"applied_at": applied_at}),
-                    "intake_sources": sources,
+                    "application": details, "intake_sources": sources,
                 }))
             return existing, False
         return self._save(ApplicationRecord(application=application)), True
@@ -354,6 +385,15 @@ class _ApplicationRun:
             record.model_dump() | {"resume_path": resume_path, "issue": None, "resume_conflict": False}
         )
         return self._save(updated)
+
+    def set_evaluation_block(
+        self, key: tuple[str, str, str], reason: str | None
+    ) -> ApplicationRecord:
+        self._require_active()
+        record = self._records[key]
+        if record.evaluation_blocked_reason == reason:
+            return record
+        return self._save(record.model_copy(update={"evaluation_blocked_reason": reason}))
 
     def set_resume_conflict(
         self, key: tuple[str, str, str], conflict: bool

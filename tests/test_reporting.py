@@ -32,15 +32,17 @@ def test_export_preserves_persian_and_literal_excel_text(tmp_path):
         sheet = workbook.active
         assert sheet.sheet_view.rightToLeft
         assert sheet.freeze_panes == "A2"
-        assert sheet.auto_filter.ref == "A1:I2"
+        assert sheet.auto_filter.ref == "A1:K2"
         assert tuple(cell.value for cell in sheet[1]) == (
             "نام متقاضی", "عنوان شغل", "فایل رزومه", "خلاصه", "امتیاز",
             "دلیل امتیاز", "اطلاعات نامشخص", "تاریخ درخواست", "وضعیت پردازش",
+            "وضعیت ارزیابی", "دلیل وضعیت ارزیابی",
         )
         assert sheet["A2"].value == "=1+1"
         assert sheet["A2"].data_type == "s"
         assert sheet["B2"].value == "کارشناس داده"
         assert sheet["E2"].value is None
+        assert sheet["J2"].value == "در انتظار ارزیابی"
         link = sheet["C2"].hyperlink.target
         assert not Path(link).is_absolute()
         assert "%23" in link
@@ -235,7 +237,7 @@ def test_collection_report_preserves_evaluations_with_unavailable_archives(tmp_p
             current_rows = list(sheet.values)
             assert len(current_rows) == 3 and current_rows[0] == baseline_rows[0]
             assert sheet.sheet_view.rightToLeft and sheet.freeze_panes == "A2"
-            assert sheet.auto_filter.ref == "A1:I3"
+            assert sheet.auto_filter.ref == "A1:K3"
             rules, = sheet.conditional_formatting
             assert str(rules.sqref) == "E2:E3"
             for index, original in enumerate(originals, start=2):

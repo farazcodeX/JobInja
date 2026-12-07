@@ -17,7 +17,7 @@ from jobinja.employer_collection import (
     EmployerApplicant, EmployerAuthenticationRequired, EmployerPosting, EmployerResume,
     Page, ResumeTransfer,
 )
-from jobinja.evaluation import JobRubric
+from jobinja.evaluation import JobRubric, NonEmpty
 from jobinja.private_directory import private_directory
 
 
@@ -76,13 +76,31 @@ class Navigation(_ContractModel):
     applicants: Listing
     download: Control
     filename_attribute: str = Field(min_length=1)
-    rubrics: dict[str, JobRubric]
+    rubrics: dict[str, JobRubric] = Field(default_factory=dict)
+    posting_descriptions: dict[NonEmpty, NonEmpty] = Field(default_factory=dict)
+
+    @property
+    def approved_rubrics(self) -> dict[str, JobRubric | None]:
+        return dict.fromkeys(self.posting_descriptions) | self.rubrics
+
+    def job_description(self, posting_id: str) -> str:
+        rubric = self.rubrics.get(posting_id)
+        return rubric.description if rubric else self.posting_descriptions[posting_id]
+
+    @model_validator(mode="after")
+    def check_rubrics(self):
+        for posting_id, rubric in self.rubrics.items():
+            if (rubric.job_id != posting_id
+                    or self.posting_descriptions.get(posting_id, rubric.description) != rubric.description):
+                raise ValueError("The rubric must match its configured posting and job description.")
+        return self
 
 
 class BrowserContract(_ContractModel):
     username_css: str = 'input:is([type=email],[name=username],[name=email],[autocomplete=username]):visible'
     password_css: str = 'input[type=password]:visible'
     submit_css: str = 'form:has(input[type=password]) :is(button[type=submit],input[type=submit],button:not([type])):visible'
+    employer_id: NonEmpty | None = None
     protected_url: str = Field(min_length=1)
     authenticated: Control
     login_required: Control | None = None
@@ -94,7 +112,7 @@ class BrowserContract(_ContractModel):
     def check_scope(self):
         scope = self.approved_applicants
         if scope is not None and (
-            self.navigation is None or not scope or set(scope) != set(self.navigation.rubrics)
+            self.navigation is None or not scope or set(scope) != set(self.navigation.approved_rubrics)
             or any(not ids or any(not identity.strip() for identity in ids) for ids in scope.values())
         ):
             raise ValueError("Acceptance scope requires applicant IDs for every configured posting.")
@@ -174,20 +192,23 @@ class EmployerBrowser:
             raise BrowserAccessError("The UI link is outside the configured employer origin.") from None
         return url
 
+    def _verification_visible(self) -> bool:
+        return (
+            _visible_control(self.contract.challenge, self.page)
+            or _visible_control(self.contract.login_required, self.page)
+            or self.page.locator(self.contract.password_css).first.is_visible()
+        )
+
     def _require_session(self, *, wait: bool = True) -> None:
         self._approved_url(self.panel, self.page.url)
-        if _visible_control(self.contract.challenge, self.page) or _visible_control(
-            self.contract.login_required, self.page,
-        ):
+        if self._verification_visible():
             raise EmployerAuthenticationRequired("Sign in again or complete the challenge manually.")
         marker = self.contract.authenticated.find(self.page)
         if wait:
             try:
                 marker.wait_for(state="visible")
             except PlaywrightTimeout:
-                if _visible_control(self.contract.challenge, self.page) or _visible_control(
-                    self.contract.login_required, self.page,
-                ):
+                if self._verification_visible():
                     raise EmployerAuthenticationRequired("Sign in again or complete the challenge manually.") from None
                 raise BrowserAccessError("Authenticated UI state could not be verified.") from None
         elif marker.count() != 1 or not marker.is_visible():
@@ -198,9 +219,7 @@ class EmployerBrowser:
             open_page(self.page, url)
         except BrowserAccessError:
             self._approved_url(self.panel, self.page.url)
-            if _visible_control(self.contract.challenge, self.page) or _visible_control(
-                self.contract.login_required, self.page,
-            ):
+            if self._verification_visible():
                 raise EmployerAuthenticationRequired("Complete employer verification manually.") from None
             raise
 
@@ -224,9 +243,7 @@ class EmployerBrowser:
         except PlaywrightTimeout:
             progress("Interactive verification pending or login controls unavailable.")
             if not interactive:
-                if _visible_control(self.contract.challenge, page) or _visible_control(
-                    self.contract.login_required, page,
-                ):
+                if self._verification_visible():
                     raise EmployerAuthenticationRequired("Complete employer verification manually.") from None
                 raise BrowserAccessError("Could not verify the protected page or login controls.") from None
             input("Complete verification or open the sign-in form, then press Enter: ")
@@ -316,9 +333,9 @@ class EmployerBrowser:
         result = []
         for identity, title, href in rows:
             self.observed_postings.add(identity)
-            if identity in spec.rubrics:
+            if identity in spec.approved_rubrics:
                 self._posting_links[identity] = href
-                result.append(EmployerPosting(identity, title, spec.rubrics[identity].description))
+                result.append(EmployerPosting(identity, title, spec.job_description(identity)))
         return Page(tuple(result), next_url)
 
     def applicants(self, posting_id: str, cursor: str | None) -> Page[EmployerApplicant]:
@@ -328,7 +345,7 @@ class EmployerBrowser:
         self._goto(cursor or self._posting_links[posting_id])
         if cursor is None and spec.description:
             actual = spec.description.find(self.page).inner_text()
-            if actual.split() != spec.rubrics[posting_id].description.split():
+            if actual.split() != spec.job_description(posting_id).split():
                 raise BrowserAccessError("Posting description changed. Review the rubric.")
         rows, next_url = self._listing(spec.applicants)
         result = []
@@ -386,9 +403,7 @@ class EmployerBrowser:
                 yield ResumeTransfer(MEDIA_TYPES[suffix], iter(lambda: source.read(64 * 1024), b""))
             self.downloads_completed += 1
         except (PlaywrightError, BrowserAccessError):
-            if _visible_control(self.contract.login_required, self.page) or _visible_control(
-                self.contract.challenge, self.page,
-            ):
+            if self._verification_visible():
                 raise EmployerAuthenticationRequired("Sign in again or complete the challenge manually.") from None
             raise OSError("The permitted browser download failed.") from None
         finally:

@@ -9,6 +9,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from jobinja.evaluation import EvaluationError, EvaluationProvider, JobRubric, evaluate_resume
+from jobinja.intake_errors import EmployerAuthenticationRequired
+from jobinja.publication import PublicationError, file_digest, publish
 from jobinja.reporting import export_cv_csv, export_report
 from jobinja.resume import ExtractionStatus, extract_resume, resolve_archived_resume
 from jobinja.storage import Application, Checkpoint, JsonApplicationStore, ProcessingIssue
@@ -17,20 +19,17 @@ from jobinja.storage import Application, Checkpoint, JsonApplicationStore, Proce
 @dataclass(frozen=True)
 class CollectedApplication:
     application: Application
-    rubric: JobRubric
+    rubric: JobRubric | None
     original_name: str
     copy_resume: Callable[[Path], None]
     resume_digest: Callable[[], str] | None = None
 
     def __post_init__(self) -> None:
-        if (self.application.job_id != self.rubric.job_id
-                or self.application.job_description != self.rubric.description):
+        if self.rubric and (
+            self.application.job_id, self.application.job_description
+        ) != (self.rubric.job_id, self.rubric.description):
             raise ValueError("The rubric must match the posting and job description.")
 
-
-def file_digest(path: Path) -> str:
-    with path.open("rb") as source:
-        return hashlib.file_digest(source, "sha256").hexdigest()
 
 
 def _save_original(item: CollectedApplication, root: Path, digest: str | None) -> str:
@@ -65,6 +64,105 @@ def _save_original(item: CollectedApplication, root: Path, digest: str | None) -
     return filename
 
 
+def _evaluation_block(record, rubric: JobRubric | None, provider_block: str | None) -> str | None:
+    if rubric is None:
+        return "Configure the HR-approved rubric and job description for this posting."
+    if record.application.job_description != rubric.description:
+        return "The configured job description differs from the saved one. Review the posting."
+    existing = record.evaluation
+    if existing is not None:
+        if (existing.rubric_version != rubric.version
+                or existing.rubric_fingerprint not in (None, rubric.fingerprint)):
+            return "The rubric changed. Review the previous evaluation against the new rubric."
+        return None
+    return provider_block
+
+
+def _process_items(items, run, resume_root, provider, require_current_source,
+                   skip_completed_downloads, evaluation_block, seen):
+    for item in items:
+        key = item.application.key
+        record, _ = run.register(item.application)
+        seen.add(key)
+        record = run.set_evaluation_block(key, _evaluation_block(record, item.rubric, evaluation_block))
+        if record.migration_conflict:
+            continue
+        if (skip_completed_downloads
+                and record.checkpoint in {Checkpoint.EVALUATED, Checkpoint.EXPORTED}
+                and record.current_evaluation is not None
+                and record.review_issue is None
+                and resolve_archived_resume(resume_root, record.resume_path) is not None):
+            continue
+        if record.checkpoint == Checkpoint.DISCOVERED:
+            try:
+                digest = item.resume_digest() if item.resume_digest else None
+                filename = _save_original(item, resume_root, digest)
+            except ValueError:
+                run.flag(key, ProcessingIssue(
+                    status="needs_review", reason="The original resume format is unsupported.",
+                ))
+                continue
+            except OSError:
+                run.flag(key, ProcessingIssue(
+                    status="failed", reason="The original resume could not be collected. Retry collection.",
+                ))
+                continue
+            record = run.advance(key, Checkpoint.DOWNLOADED, resume_path=filename)
+        elif item.resume_digest is not None:
+            active = resolve_archived_resume(resume_root, record.resume_path)
+            try:
+                digest = item.resume_digest()
+                changed = file_digest(active) != digest if active is not None else None
+            except OSError:
+                if require_current_source:
+                    raise
+                # An offline source can be removed after the original is archived.
+                changed = None
+
+            if changed and record.checkpoint == Checkpoint.DOWNLOADED and record.issue:
+                try:
+                    filename = _save_original(item, resume_root, digest)
+                except (OSError, ValueError):
+                    run.flag(key, ProcessingIssue(
+                        status="failed", reason="The corrected resume could not be archived. Retry collection.",
+                    ))
+                    continue
+                record = run.replace_failed_resume(key, filename)
+            elif changed is not None:
+                record = run.set_resume_conflict(key, changed)
+
+        if record.resume_conflict:
+            continue
+        if record.checkpoint == Checkpoint.DOWNLOADED:
+            active = resolve_archived_resume(resume_root, record.resume_path)
+            if active is None:
+                continue
+            extracted = extract_resume(active)
+            if extracted.status != ExtractionStatus.EXTRACTED:
+                run.flag(key, ProcessingIssue(
+                    status=extracted.status.value, reason=extracted.reason,
+                ))
+                continue
+            record = run.advance(key, Checkpoint.EXTRACTED, extracted_text=extracted.text)
+
+        if (record.checkpoint == Checkpoint.EXTRACTED
+                and provider is not None and record.evaluation_blocked_reason is None):
+            try:
+                rubric = item.rubric
+                evaluation = evaluate_resume(record.extracted_text, rubric, provider)
+                if (evaluation.job_id != rubric.job_id or evaluation.rubric_version != rubric.version
+                        or evaluation.application_key not in (None, key)):
+                    raise EvaluationError("Evaluation does not match the application and approved rubric.")
+            except EvaluationError:
+                run.flag(key, ProcessingIssue(
+                    status="failed", reason="Evaluation failed. Review the provider and retry.",
+                ))
+                continue
+            run.advance(key, Checkpoint.EVALUATED, evaluation=evaluation.model_copy(update={
+                "application_key": key, "rubric_fingerprint": rubric.fingerprint,
+            }))
+
+
 def collect_and_report(
     items: Iterable[CollectedApplication],
     *,
@@ -75,90 +173,40 @@ def collect_and_report(
     write_csv: bool = False,
     require_current_source: bool = False,
     skip_completed_downloads: bool = False,
+    evaluation_block: str | None = None,
+    hr_share: Path | None = None,
+    validate_scope: Callable[[tuple], None] | None = None,
+    seen: set | None = None,
 ) -> Path:
-    """Process a source under the run lock and export the saved snapshot."""
+    """Process, export and optionally publish one consistent saved snapshot."""
     resume_root = resume_root.resolve()
+    seen = set() if seen is None else seen
     with store.run() as run:
         resume_root.mkdir(parents=True, exist_ok=True)
-        for item in items:
-            key = item.application.key
-            record, _ = run.register(item.application)
-            if record.application.job_description != item.rubric.description:
-                raise ValueError("The supplied rubric does not match the stored job description.")
-
-            if record.migration_conflict:
-                continue
-            if (skip_completed_downloads
-                    and record.checkpoint in {Checkpoint.EVALUATED, Checkpoint.EXPORTED}
-                    and record.review_issue is None
-                    and resolve_archived_resume(resume_root, record.resume_path) is not None):
-                continue
-            if record.checkpoint == Checkpoint.DISCOVERED:
+        try:
+            _process_items(items, run, resume_root, provider, require_current_source,
+                           skip_completed_downloads, evaluation_block, seen)
+        except EmployerAuthenticationRequired:
+            if seen:
                 try:
-                    digest = item.resume_digest() if item.resume_digest else None
-                    filename = _save_original(item, resume_root, digest)
-                except ValueError:
-                    run.flag(key, ProcessingIssue(
-                        status="needs_review", reason="The original resume format is unsupported.",
-                    ))
-                    continue
-                except OSError:
-                    run.flag(key, ProcessingIssue(
-                        status="failed", reason="The original resume could not be collected. Retry collection.",
-                    ))
-                    continue
-                record = run.advance(key, Checkpoint.DOWNLOADED, resume_path=filename)
-            elif item.resume_digest is not None:
-                active = resolve_archived_resume(resume_root, record.resume_path)
-                try:
-                    digest = item.resume_digest()
-                    changed = file_digest(active) != digest if active is not None else None
-                except OSError:
-                    if require_current_source:
-                        raise
-                    # An offline source can be removed after the original is archived.
-                    changed = None
-
-                if changed and record.checkpoint == Checkpoint.DOWNLOADED and record.issue:
-                    try:
-                        filename = _save_original(item, resume_root, digest)
-                    except (OSError, ValueError):
-                        run.flag(key, ProcessingIssue(
-                            status="failed", reason="The corrected resume could not be archived. Retry collection.",
-                        ))
-                        continue
-                    record = run.replace_failed_resume(key, filename)
-                elif changed is not None:
-                    record = run.set_resume_conflict(key, changed)
-
-            if record.resume_conflict:
-                continue
-            if record.checkpoint == Checkpoint.DOWNLOADED:
-                active = resolve_archived_resume(resume_root, record.resume_path)
-                if active is None:
-                    continue
-                extracted = extract_resume(active)
-                if extracted.status != ExtractionStatus.EXTRACTED:
-                    run.flag(key, ProcessingIssue(
-                        status=extracted.status.value, reason=extracted.reason,
-                    ))
-                    continue
-                record = run.advance(key, Checkpoint.EXTRACTED, extracted_text=extracted.text)
-
-            if record.checkpoint == Checkpoint.EXTRACTED and provider is not None:
-                try:
-                    evaluation = evaluate_resume(record.extracted_text, item.rubric, provider)
-                except EvaluationError:
-                    run.flag(key, ProcessingIssue(
-                        status="failed", reason="Evaluation failed. Review the provider and retry.",
-                    ))
-                    continue
-                run.advance(key, Checkpoint.EVALUATED, evaluation=evaluation)
-
+                    export_report(store.records(), report_path, resume_root=resume_root)
+                except (OSError, ValueError):
+                    # Keep verification as the run outcome. The saved checkpoints
+                    # are sufficient to rebuild the workbook on the next attempt.
+                    pass
+            raise
         records = store.records()
         report = export_report(records, report_path, resume_root=resume_root)
+        if validate_scope is not None:
+            validate_scope(records)
+        if hr_share is not None:
+            try:
+                publish(report.parent, hr_share, records)
+            except (OSError, ValueError) as error:
+                raise PublicationError("Check the configured HR share and archived originals.") from error
         for record in records:
-            if record.checkpoint == Checkpoint.EVALUATED and record.review_issue is None:
+            if (record.checkpoint == Checkpoint.EVALUATED and record.review_issue is None
+                    and record.current_evaluation is not None):
                 run.advance(record.application.key, Checkpoint.EXPORTED)
         if write_csv:
             export_cv_csv(store.records(), report.parent)

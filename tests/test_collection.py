@@ -480,3 +480,24 @@ def test_bundle_rejects_invalid_identity_or_rubric(tmp_path, invalid_field, expe
     path.write_text(json.dumps(bundle))
     with pytest.raises(ValueError, match=expected):
         load_bundle(path)
+
+
+def test_evaluation_bound_to_a_different_application_is_rejected(tmp_path, output, monkeypatch):
+    from jobinja.evaluation import evaluate_resume
+
+    original = tmp_path / "original.pdf"
+    _pdf(original)
+    first, *_ = load_bundle(_manifest(tmp_path))
+    provider = FixtureProvider()
+
+    def wrongly_bound(text, rubric, provider):
+        return evaluate_resume(text, rubric, provider).model_copy(update={
+            "application_key": ("jobinja:synthetic-other-employer", first.application.job_id,
+                                first.application.application_id),
+        })
+
+    monkeypatch.setattr("jobinja.collection.evaluate_resume", wrongly_bound)
+    collect_and_report([first], **output, provider=provider)
+    record, = output["store"].records()
+    assert record.evaluation_status == "failed"
+    assert record.evaluation is None and record.checkpoint == Checkpoint.EXTRACTED
