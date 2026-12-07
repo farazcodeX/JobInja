@@ -9,3 +9,7 @@ __pycache__/
 !.env.example
 
 .coverage
+
+browser-profile/
+employer-data/
+pilot-data/

@@ -154,6 +154,19 @@ def _download(
                 raise ValueError("The download has no PDF file signature.")
     else:
         _validate_docx(path, max_expanded_bytes)
+    try:
+        if suffix == ".pdf":
+            import pymupdf
+            with pymupdf.open(path, filetype="pdf") as pdf:
+                if not pdf.is_pdf or pdf.needs_pass or not pdf.page_count or pdf.is_repaired:
+                    raise ValueError("Unreadable PDF")
+                for page in pdf:
+                    page.get_text()
+        else:
+            from docx import Document
+            Document(path)
+    except Exception:
+        raise ValueError("The employer document could not be parsed.") from None
     return digest.hexdigest()
 
 

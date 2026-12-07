@@ -139,7 +139,7 @@ def run() -> int:
 
             agent = EmployerBrowser(context, page, contract, limit=args.limit)
             if args.auto_login:
-                agent.sign_in(credentials, interactive=not args.headless)
+                agent.sign_in(credentials, interactive=not args.headless, progress=print)
             else:
                 agent.verify_session()
             print("Authentication verified on the configured protected employer page.")

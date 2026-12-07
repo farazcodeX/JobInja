@@ -172,15 +172,17 @@ class EmployerBrowser:
         if urlsplit(self.page.url).path != urlsplit(approved).path:
             raise BrowserAccessError("The browser did not reach the verified employer page.")
 
-    def sign_in(self, credentials, *, interactive=False):
+    def sign_in(self, credentials, *, interactive=False, progress=lambda message: None):
         """Reuse a verified session or submit one same-origin password form."""
         page = self.page
+        progress("Browser started. Checking protected session.")
         open_page(page, self.protected_url)
         marker = self.contract.authenticated.find(page)
         password = page.locator(self.contract.password_css)
         try:
             marker.or_(password).first.wait_for(state="visible", timeout=6000)
         except PlaywrightTimeout:
+            progress("Interactive verification pending or login controls unavailable.")
             if not interactive:
                 raise EmployerAuthenticationRequired("Check login controls or verification.") from None
             input("Complete verification or open the sign-in form, then press Enter: ")
@@ -204,13 +206,17 @@ class EmployerBrowser:
             self._approved_url(self.panel, page.url)
             password.fill(secret)
             submit.click()
+            progress("Login submitted. Waiting for authentication.")
             try:
                 marker.wait_for(state="visible", timeout=10000)
             except PlaywrightTimeout:
+                progress("Session expired, rejected or awaiting verification.")
                 if not interactive:
                     raise EmployerAuthenticationRequired("Authentication incomplete.") from None
                 input("Check sign-in and complete any verification, then press Enter: ")
+        progress("Checking protected employer dashboard.")
         self.verify_session()
+        progress("Authenticated session verified. Employer dashboard loaded.")
 
     def verify_session(self) -> None:
         self._goto(self.protected_url)

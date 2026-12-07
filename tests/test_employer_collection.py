@@ -160,6 +160,7 @@ def test_paginated_employer_pipeline_preserves_ids_and_omits_secrets(tmp_path, c
     ("../escape.pdf", PDF_TYPE, b"%PDF-ignored", 100),
     (r"C:\\archive\\escape.pdf", PDF_TYPE, b"%PDF-ignored", 100),
     ("normal.pdf", "text/html", b"<html>Login required", 100),
+    ("normal.pdf", PDF_TYPE, b"%PDF-1.7 corrupt", 100),
     ("normal.pdf", PDF_TYPE, b"wrong signature", 100),
     ("normal.pdf", PDF_TYPE, b"%PDF-" + b"0" * 100, 50),
     ("normal.docx", DOCX_TYPE, b"not a zip", 100),
