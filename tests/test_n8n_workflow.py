@@ -46,3 +46,14 @@ def test_workflow_wires_run_tracking_and_terminal_outcomes():
         "executionTimeout"]
     params = nodes["Read Scan Status"]["parameters"]["queryParameters"]["parameters"]
     assert params == [{"name": "run_id", "value": "={{ $('Start Scan').first().json.body.run_id }}"}]
+
+
+def test_outcome_has_execution_evidence_without_returning_scan_payload():
+    workflow = json.loads(WORKFLOW.read_text(encoding="utf-8"))
+    outcome = next(node for node in workflow["nodes"] if node["name"] == "Outcome")
+    fields = {a["name"]: a["value"] for a in outcome["parameters"]["assignments"]["assignments"]}
+    assert "$execution.id" in fields["executionId"]
+    assert "started_at" in fields["startedAt"]
+    assert "finished_at" in fields["finishedAt"]
+    assert set(fields) == {"runId", "executionId", "startedAt", "finishedAt",
+                           "status", "httpStatus", "applicationsWithIssues"}

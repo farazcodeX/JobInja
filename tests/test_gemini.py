@@ -49,5 +49,12 @@ def test_invalid(monkeypatch, failure):
 @pytest.mark.skipif(os.getenv("JOBINJA_TEST_LIVE_GEMINI") != "1", reason="opt-in real Gemini request")
 def test_live():
     provider = GeminiProvider(os.environ["JOBINJA_GEMINI_MODEL"])
-    result = evaluate_resume(TEXT, RUBRIC, provider)
-    assert result.job_id == "one" and result.provider == "gemini" and result.score == 100
+    text = "در یک پروژه آزمایشی، گزارش‌های هفتگی فروش را با پایتون ساختم."
+    rubric = JobRubric(
+        job_id="synthetic-reporting", version="1", description="تهیه گزارش هفتگی با پایتون",
+        criteria=(Criterion(id="reporting", requirement="تهیه گزارش هفتگی با پایتون", weight=100),),
+    )
+    result = evaluate_resume(text, rubric, provider)
+    assert result.job_id == rubric.job_id and result.provider == "gemini"
+    assert result.score == 100
+    assert result.criteria[0].evidence in text
