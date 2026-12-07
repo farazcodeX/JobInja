@@ -214,7 +214,7 @@ class _StagedResume:
 
 def _items(
     session: EmployerSession, rubrics: Mapping[str, JobRubric], stage: Path,
-    max_bytes: int, max_expanded_bytes: int,
+    max_bytes: int, max_expanded_bytes: int, employer_id: str | None,
 ) -> Iterator[CollectedApplication]:
     seen_postings = set()
     for posting in _pages(session.postings):
@@ -228,7 +228,8 @@ def _items(
         seen_applicants: dict[str, EmployerApplicant] = {}
         for applicant in _pages(lambda cursor: session.applicants(posting.id, cursor)):
             application = Application(
-                source="jobinja-employer", job_id=posting.id, application_id=applicant.id,
+                source="jobinja-employer", employer_id=employer_id,
+                job_id=posting.id, application_id=applicant.id,
                 candidate_name=applicant.name, job_title=posting.title,
                 job_description=posting.description, applied_at=applicant.applied_at,
             )
@@ -254,6 +255,8 @@ def collect_employer(
     data_dir: Path,
     rubrics: Mapping[str, JobRubric],
     provider: EvaluationProvider | None = None,
+    employer_id: str | None = None,
+    legacy_employer_id: str | None = None,
     max_resume_bytes: int = 20 * _MIB,
     max_expanded_docx_bytes: int = 100 * _MIB,
 ) -> Path:
@@ -271,12 +274,14 @@ def collect_employer(
         try:
             with TemporaryDirectory(prefix=".employer-", dir=data_dir) as directory:
                 items = _items(
-                    session, rubrics, Path(directory) / "resume", max_resume_bytes, max_expanded_docx_bytes,
+                    session, rubrics, Path(directory) / "resume", max_resume_bytes,
+                    max_expanded_docx_bytes, employer_id,
                 )
                 with closing(items):
                     return collect_and_report(
                         items, provider=provider, write_csv=True, require_current_source=True,
-                        store=JsonApplicationStore(data_dir / "applications.json"),
+                        store=JsonApplicationStore(data_dir / "applications.json",
+                                                   legacy_employer_id=legacy_employer_id),
                         resume_root=data_dir / "resumes", report_path=data_dir / "report.xlsx",
                     )
         finally:

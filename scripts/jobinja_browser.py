@@ -158,8 +158,11 @@ def run() -> int:
                 print("Applicant names, URLs, and browser storage are omitted.")
             if args.command == "collect":
                 data_dir = state / "employer-data"
-                collect_employer(lambda: agent, data_dir=data_dir, rubrics=contract.navigation.rubrics)
-                records = JsonApplicationStore(data_dir / "applications.json").records()
+                collect_employer(lambda: agent, data_dir=data_dir, rubrics=contract.navigation.rubrics,
+                             employer_id=os.getenv("JOBINJA_EMPLOYER_ID"),
+                             legacy_employer_id=os.getenv("JOBINJA_LEGACY_EMPLOYER_ID"))
+                records = JsonApplicationStore(data_dir / "applications.json",
+                                           legacy_employer_id=os.getenv("JOBINJA_LEGACY_EMPLOYER_ID")).records()
                 print("Updated employer-data/applications.csv")
                 print(f"Browser downloads completed this scan: {agent.downloads_completed}.")
                 print(f"Applicants without a permitted, supported CV action: {agent.missing_resume_actions}.")

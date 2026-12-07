@@ -77,7 +77,8 @@ def test_bundle_maps_jobs_and_preserves_originals_without_reprocessing(tmp_path,
     provider = FixtureProvider()
 
     assert [item.application.key for item in items] == [
-        ("jobinja", "reporting", "app-1"), ("jobinja", "data", "app-1"),
+        ("jobinja:legacy-single-employer", "reporting", "app-1"),
+        ("jobinja:legacy-single-employer", "data", "app-1"),
     ]
     assert items[0].application.candidate_name == items[1].application.candidate_name
     report = collect_and_report(items, **output, provider=provider)

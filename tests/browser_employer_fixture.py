@@ -369,7 +369,7 @@ class BrowserFixtureTests(unittest.TestCase):
         record, = JsonApplicationStore(data_dir / "applications.json").records()
         self.assertEqual(record.checkpoint, Checkpoint.EXTRACTED)
         self.assertIsNone(record.evaluation)
-        self.assertEqual(record.application.key, ("jobinja-employer", "p1", "a1"))
+        self.assertEqual(record.application.key, ("jobinja:legacy-single-employer", "p1", "a1"))
         self.assertEqual(self.remote["downloads"], [("p1", "a1")] * 2)
         book = load_workbook(workbook)
         try:

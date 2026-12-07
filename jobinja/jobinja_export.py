@@ -35,6 +35,7 @@ class ExportedPosting(BaseModel):
 class ExportBundle(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    employer_id: NonEmpty | None = None
     postings: list[ExportedPosting]
 
     @model_validator(mode="after")
@@ -44,10 +45,12 @@ class ExportBundle(BaseModel):
         return self
 
 
-def load_bundle(manifest: Path) -> tuple[CollectedApplication, ...]:
+def load_bundle(manifest: Path, *, employer_id: str | None = None) -> tuple[CollectedApplication, ...]:
     """Parse the local manifest and bind each original to its posting."""
     root = manifest.parent.resolve()
     bundle = ExportBundle.model_validate_json(manifest.read_text(encoding="utf-8"))
+    if bundle.employer_id and employer_id and bundle.employer_id != employer_id:
+        raise ValueError("Manifest employer ID differs from the configured account.")
     results = []
     for posting in bundle.postings:
         for entry in posting.applications:
@@ -60,7 +63,8 @@ def load_bundle(manifest: Path) -> tuple[CollectedApplication, ...]:
                 raise ValueError("Resume paths must stay inside the export bundle directory.")
 
             application = Application(
-                source="jobinja", job_id=posting.rubric.job_id,
+                source="jobinja", employer_id=bundle.employer_id or employer_id,
+                job_id=posting.rubric.job_id,
                 application_id=entry.application_id, candidate_name=entry.candidate_name,
                 job_title=posting.title, job_description=posting.rubric.description,
                 applied_at=entry.applied_at,
@@ -76,20 +80,22 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--output-dir", type=Path, default=Path("data/jobinja"))
+    parser.add_argument("--employer-id", default=os.getenv("JOBINJA_EMPLOYER_ID"))
     parser.add_argument("--openai-model", help="Enable evaluation with an approved OpenAI model")
     args = parser.parse_args()
     if args.openai_model and not os.getenv("OPENAI_API_KEY"):
         parser.error("Set OPENAI_API_KEY securely before enabling evaluation.")
 
     try:
-        items = load_bundle(args.manifest)
+        items = load_bundle(args.manifest, employer_id=args.employer_id)
     except (OSError, ValueError):
         parser.error("Could not read the bundle. Check its schema and local resume paths.")
 
     provider = OpenAIEvaluationProvider(args.openai_model) if args.openai_model else None
     try:
         report = collect_and_report(
-            items, store=JsonApplicationStore(args.output_dir / "applications.json"),
+            items, store=JsonApplicationStore(args.output_dir / "applications.json",
+                                       legacy_employer_id=os.getenv("JOBINJA_LEGACY_EMPLOYER_ID")),
             resume_root=args.output_dir / "resumes", report_path=args.output_dir / "report.xlsx",
             provider=provider,
         )

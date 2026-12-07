@@ -150,3 +150,53 @@ def test_invalid_store_is_not_overwritten(store):
         with store.run():
             pytest.fail("Invalid storage should prevent a run.")
     assert store.path.read_text() == "{}"
+
+
+def test_v1_projection_and_atomic_migration_preserve_conflicting_copies(store):
+    import json
+    from datetime import UTC, datetime
+
+    from jobinja.storage import ApplicationRecord
+
+    base = application()
+    when = datetime(2026, 12, 1, tzinfo=UTC)
+    first = ApplicationRecord(
+        application=base.model_copy(update={"source": "jobinja", "applied_at": when}),
+        checkpoint=Checkpoint.DOWNLOADED, resume_path="older.pdf",
+    )
+    second = ApplicationRecord(
+        application=base.model_copy(update={"source": "jobinja-employer"}),
+        checkpoint=Checkpoint.EXTRACTED, resume_path="newer.pdf", extracted_text="Synthetic text.",
+    )
+    original = json.dumps({"version": 1, "records": [
+        row.model_dump(mode="json", exclude_none=True) for row in (first, second)
+    ]}).encode()
+    store.path.write_bytes(original)
+    store = JsonApplicationStore(store.path, legacy_employer_id="synthetic-account")
+    record, = store.records()
+    assert record.checkpoint == Checkpoint.EXTRACTED
+    assert record.resume_path == "newer.pdf"
+    assert record.application.applied_at == when
+    assert record.intake_methods == ("browser", "manifest")
+    assert record.status == "needs_review"
+    assert record.application.key == ("jobinja:synthetic-account", base.job_id, base.application_id)
+    assert store.path.read_bytes() == original
+
+    with store.run():
+        pass
+    assert store.path.with_suffix(".json.v1.bak").read_bytes() == original
+    assert json.loads(store.path.read_bytes())["version"] == 2
+    assert JsonApplicationStore(store.path).records() == (record,)
+
+
+def test_jobinja_identity_separates_employers_postings_and_applications(store):
+    base = application().model_copy(update={"source": "jobinja", "employer_id": "one"})
+    with store.run() as run:
+        assert run.register(base)[1]
+        browser = base.model_copy(update={"source": "jobinja-employer"})
+        canonical, created = run.register(browser)
+        assert not created
+        assert canonical.intake_methods == ("browser", "manifest")
+        for update in ({"employer_id": "two"}, {"job_id": "another"}, {"application_id": "another"}):
+            assert run.register(base.model_copy(update=update))[1]
+    assert len(store.records()) == 4

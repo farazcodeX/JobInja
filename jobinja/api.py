@@ -53,6 +53,8 @@ def create_app(
         BROWSER_STATE=os.getenv("JOBINJA_BROWSER_STATE"),
         HR_SHARE=os.getenv("JOBINJA_HR_SHARE"),
         MANIFEST=os.getenv("JOBINJA_MANIFEST"),
+        EMPLOYER_ID=os.getenv("JOBINJA_EMPLOYER_ID"),
+        LEGACY_EMPLOYER_ID=os.getenv("JOBINJA_LEGACY_EMPLOYER_ID"),
         GEMINI_MODEL=os.getenv("JOBINJA_GEMINI_MODEL"),
         OPENAI_MODEL=os.getenv("JOBINJA_OPENAI_MODEL"),
     )
@@ -66,7 +68,8 @@ def create_app(
 
     data_dir = Path(app.config["DATA_DIR"]).resolve()
     if store is None:
-        store = JsonApplicationStore(data_dir / "applications.json")
+        store = JsonApplicationStore(data_dir / "applications.json",
+                                     legacy_employer_id=app.config["LEGACY_EMPLOYER_ID"])
     resume_root = data_dir / "resumes"
     report_path = data_dir / "report.xlsx"
     manifest = app.config["MANIFEST"]
@@ -85,9 +88,12 @@ def create_app(
             provider = GeminiProvider(gemini)
         if contract:
             from jobinja.daily import run_daily
-            return run_daily(data_dir, contract, app.config["BROWSER_STATE"], provider, app.config["HR_SHARE"])
+            return run_daily(data_dir, contract, app.config["BROWSER_STATE"], provider, app.config["HR_SHARE"],
+                             employer_id=app.config["EMPLOYER_ID"],
+                             legacy_employer_id=app.config["LEGACY_EMPLOYER_ID"])
         collect_and_report(
-            load_bundle(Path(manifest)), store=store, resume_root=resume_root,
+            load_bundle(Path(manifest), employer_id=app.config["EMPLOYER_ID"]),
+            store=store, resume_root=resume_root,
             report_path=report_path, provider=provider,
         )
         return sum(record.review_issue is not None for record in store.records())
