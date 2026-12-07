@@ -1,6 +1,7 @@
 """Visible browser support for a verified, operator-supplied employer UI contract."""
 
 from collections.abc import Iterator
+import os
 from contextlib import contextmanager
 from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
@@ -54,6 +55,7 @@ class Listing(_ContractModel):
 
 
 class Navigation(_ContractModel):
+    description: Control | None = None
     postings_link: Control
     postings: Listing
     applicants: Listing
@@ -63,6 +65,9 @@ class Navigation(_ContractModel):
 
 
 class BrowserContract(_ContractModel):
+    username_css: str = 'input:is([type=email],[name=username],[name=email],[autocomplete=username]):visible'
+    password_css: str = 'input[type=password]:visible'
+    submit_css: str = 'form:has(input[type=password]) :is(button[type=submit],input[type=submit],button:not([type])):visible'
     protected_url: str = Field(min_length=1)
     authenticated: Control
     login_required: Control | None = None
@@ -125,6 +130,7 @@ class EmployerBrowser:
         self.remaining = limit
         self.max_download_bytes = max_download_bytes
         self.missing_resume_actions = 0
+        self.observed_postings = set()
         self.downloads_completed = 0
         self._posting_links: dict[str, str] = {}
         self._download_references: set[str] = set()
@@ -165,6 +171,46 @@ class EmployerBrowser:
         self._require_session()
         if urlsplit(self.page.url).path != urlsplit(approved).path:
             raise BrowserAccessError("The browser did not reach the verified employer page.")
+
+    def sign_in(self, credentials, *, interactive=False):
+        """Reuse a verified session or submit one same-origin password form."""
+        page = self.page
+        open_page(page, self.protected_url)
+        marker = self.contract.authenticated.find(page)
+        password = page.locator(self.contract.password_css)
+        try:
+            marker.or_(password).first.wait_for(state="visible", timeout=6000)
+        except PlaywrightTimeout:
+            if not interactive:
+                raise EmployerAuthenticationRequired("Check login controls or verification.") from None
+            input("Complete verification or open the sign-in form, then press Enter: ")
+        if not marker.is_visible():
+            self._approved_url(self.panel, page.url)
+            username = page.locator(self.contract.username_css)
+            submit = page.locator(self.contract.submit_css)
+            if not password.is_visible() or password.get_attribute("type") != "password":
+                raise EmployerAuthenticationRequired("Password form unavailable.")
+            target = submit.evaluate("""button => button.form && {
+                action: button.hasAttribute('formaction') ? button.formAction : button.form.action,
+                method: button.getAttribute('formmethod') || button.form.method
+            }""")
+            if not target or target["method"].lower() != "post":
+                raise BrowserAccessError("Expected a POST login form.")
+            self._approved_url(page.url, target["action"])
+            user, secret = credentials()
+            if not user or not secret:
+                raise BrowserAccessError("Missing employer credentials.")
+            username.fill(user)
+            self._approved_url(self.panel, page.url)
+            password.fill(secret)
+            submit.click()
+            try:
+                marker.wait_for(state="visible", timeout=10000)
+            except PlaywrightTimeout:
+                if not interactive:
+                    raise EmployerAuthenticationRequired("Authentication incomplete.") from None
+                input("Check sign-in and complete any verification, then press Enter: ")
+        self.verify_session()
 
     def verify_session(self) -> None:
         self._goto(self.protected_url)
@@ -210,6 +256,7 @@ class EmployerBrowser:
         rows, next_url = self._listing(spec.postings)
         result = []
         for identity, title, href in rows:
+            self.observed_postings.add(identity)
             if identity in spec.rubrics:
                 self._posting_links[identity] = href
                 result.append(EmployerPosting(identity, title, spec.rubrics[identity].description))
@@ -220,6 +267,10 @@ class EmployerBrowser:
             return Page(())
         spec = self.navigation
         self._goto(cursor or self._posting_links[posting_id])
+        if cursor is None and spec.description:
+            actual = spec.description.find(self.page).inner_text()
+            if actual.split() != spec.rubrics[posting_id].description.split():
+                raise BrowserAccessError("Posting description changed. Review the rubric.")
         rows, next_url = self._listing(spec.applicants)
         result = []
         # Read only the number of details the operator explicitly authorized.
@@ -296,6 +347,8 @@ def chromium(
             context = pw.chromium.launch_persistent_context(
                 profile, executable_path=executable_path, headless=headless,
                 accept_downloads=True, downloads_path=directory,
+                env={k: v for k, v in os.environ.items()
+                     if not k.startswith(("JOBINJA_", "OPENAI_"))},
             )
         except PlaywrightError as error:
             raise _browser_error(error) from None

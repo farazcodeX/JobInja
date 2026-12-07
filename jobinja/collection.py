@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from jobinja.evaluation import EvaluationError, EvaluationProvider, JobRubric, evaluate_resume
-from jobinja.reporting import export_report
+from jobinja.reporting import export_cv_csv, export_report
 from jobinja.resume import ExtractionStatus, extract_resume, resolve_archived_resume
 from jobinja.storage import Application, Checkpoint, JsonApplicationStore, ProcessingIssue
 
@@ -72,6 +72,7 @@ def collect_and_report(
     resume_root: Path,
     report_path: Path,
     provider: EvaluationProvider | None = None,
+    write_csv: bool = False,
 ) -> Path:
     """Process a source under the run lock and export the saved snapshot."""
     resume_root = resume_root.resolve()
@@ -148,4 +149,6 @@ def collect_and_report(
         for record in records:
             if record.checkpoint == Checkpoint.EVALUATED and record.review_issue is None:
                 run.advance(record.application.key, Checkpoint.EXPORTED)
+        if write_csv:
+            export_cv_csv(store.records(), report.parent)
         return report

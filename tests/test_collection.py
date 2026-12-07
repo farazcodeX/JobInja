@@ -239,7 +239,7 @@ def test_corrected_cv_recovers_same_application_and_preserves_original(tmp_path,
     try:
         assert workbook.active.max_row == 2
         assert workbook.active["E2"].value == 75
-        assert workbook.active["G2"].value == "automation"
+        assert workbook.active["G2"].value == "Show formal automation training"
         assert workbook.active["C2"].hyperlink.target.endswith(active.name)
     finally:
         workbook.close()

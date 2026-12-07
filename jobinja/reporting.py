@@ -50,7 +50,8 @@ def _add_row(
     evaluation = record.evaluation
     missing_info = None
     if evaluation and evaluation.missing_criterion_ids:
-        missing_info = "، ".join(evaluation.missing_criterion_ids)
+        labels = {c.criterion_id: c.requirement for c in evaluation.criteria}
+        missing_info = "، ".join(labels.get(k) or k for k in evaluation.missing_criterion_ids)
     status = record.status
     if status == Checkpoint.EVALUATED.value:
         status = Checkpoint.EXPORTED.value
@@ -119,4 +120,35 @@ def export_report(
     finally:
         workbook.close()
         temp_path.unlink(missing_ok=True)
+    return output
+
+
+def export_cv_csv(records: Iterable[ApplicationRecord], directory: Path) -> Path:
+    """Replace the private snapshot atomically, including multiline CV text."""
+    import csv
+
+    def safe(value):
+        text = str(value or "")
+        return "'" + text if text.lstrip().startswith(("=", "+", "-", "@")) else text
+
+    output = directory / "applications.csv"
+    with NamedTemporaryFile(mode="w", encoding="utf-8-sig", newline="",
+                            dir=directory, delete=False) as stream:
+        temp = Path(stream.name)
+    try:
+        with temp.open("w", encoding="utf-8-sig", newline="") as stream:
+            writer = csv.writer(stream, quoting=csv.QUOTE_ALL)
+            writer.writerow(["job_id", "application_id", "candidate", "job_title",
+                             "original_file", "status", "resume_text"])
+            for record in records:
+                app = record.application
+                path = resolve_archived_resume(directory / "resumes", record.resume_path)
+                writer.writerow(map(safe, [
+                    app.job_id, app.application_id, app.candidate_name, app.job_title,
+                    os.path.relpath(path, directory) if path else "",
+                    record.status if path else "missing_file", record.extracted_text,
+                ]))
+        os.replace(temp, output)
+    finally:
+        temp.unlink(missing_ok=True)
     return output

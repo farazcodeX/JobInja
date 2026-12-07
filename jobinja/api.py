@@ -48,6 +48,9 @@ def create_app(
     app.config.from_mapping(
         API_TOKEN=os.getenv("JOBINJA_API_TOKEN"),
         DATA_DIR=os.getenv("JOBINJA_DATA_DIR", "data/jobinja"),
+        EMPLOYER_CONTRACT=os.getenv("JOBINJA_EMPLOYER_CONTRACT"),
+        BROWSER_STATE=os.getenv("JOBINJA_BROWSER_STATE"),
+        HR_SHARE=os.getenv("JOBINJA_HR_SHARE"),
         MANIFEST=os.getenv("JOBINJA_MANIFEST"),
         OPENAI_MODEL=os.getenv("JOBINJA_OPENAI_MODEL"),
     )
@@ -66,10 +69,16 @@ def create_app(
     report_path = data_dir / "report.xlsx"
     manifest = app.config["MANIFEST"]
     model = app.config["OPENAI_MODEL"]
+    contract = app.config["EMPLOYER_CONTRACT"]
+    if contract and (manifest or not app.config["BROWSER_STATE"]):
+        raise RuntimeError("Employer mode requires JOBINJA_BROWSER_STATE and no JOBINJA_MANIFEST.")
     runs = ScanRuns()
 
     def process_scan() -> int:
         provider = OpenAIEvaluationProvider(model) if model else None
+        if contract:
+            from jobinja.daily import run_daily
+            return run_daily(data_dir, contract, app.config["BROWSER_STATE"], provider, app.config["HR_SHARE"])
         collect_and_report(
             load_bundle(Path(manifest)), store=store, resume_root=resume_root,
             report_path=report_path, provider=provider,
@@ -176,7 +185,7 @@ def create_app(
 
     @app.post("/api/scan")
     def start_scan():
-        if scan is None and not manifest:
+        if scan is None and not manifest and not contract:
             abort(503, "Configure JOBINJA_MANIFEST before starting a scan.")
         run, started = runs.start(scan if scan is not None else process_scan)
         response = jsonify(run)
