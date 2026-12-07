@@ -78,6 +78,7 @@ class ProviderAssessment(_Model):
 
 
 class CriterionResult(CriterionAssessment):
+    requirement: str | None = None
     points: float
 
 
@@ -157,7 +158,7 @@ def evaluate_resume(
             coverage += criterion.weight
 
         results.append(CriterionResult(
-            **item.model_dump(), points=criterion.weight * _FACTORS[item.status]
+            **item.model_dump(), requirement=criterion.requirement, points=criterion.weight * _FACTORS[item.status]
         ))
 
     return EvaluationResult(

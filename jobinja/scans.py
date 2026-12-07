@@ -57,7 +57,7 @@ class ScanRuns:
             result = {"status": "busy", "error": "Another process owns the collection lock."}
         except Exception:
             # Provider and data errors may contain private input and local paths.
-            result = {"status": "failed", "error": "Scan failed. Check the bundle and data directory."}
+            result = {"status": "failed", "error": "Scan failed. Check the scan source, sign-in, posting configuration and output directories."}
         finally:
             with self._lock:
                 self._runs[run_id].update(result, finished_at=_now())

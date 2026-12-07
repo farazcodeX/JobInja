@@ -2,6 +2,7 @@
 """Run the employer browser on the authorized operator's machine."""
 
 import argparse
+import getpass
 import os
 from pathlib import Path
 import sys
@@ -65,7 +66,21 @@ def run() -> int:
     parser.add_argument("--limit", type=positive_int, help="Maximum applicant details to open")
     parser.add_argument("--confirm-authorized", action="store_true",
                         help="Confirm Bontech and Jobinja permit these collection actions")
+    parser.add_argument("--auto-login", action="store_true")
+    parser.add_argument("--headless", action="store_true")
     args = parser.parse_args()
+    if args.auto_login and (args.command not in ("login", "collect") or not args.contract):
+        parser.error("--auto-login requires login or collect and --contract")
+    if args.headless and (args.command == "pilot" or (args.command == "login" and not args.auto_login)):
+        parser.error("Interactive sign-in requires a visible browser")
+
+    def credentials():
+        user = os.environ.get("JOBINJA_USERNAME")
+        secret = os.environ.get("JOBINJA_PASSWORD")
+        if not args.headless:
+            user = user or input("Employer username: ")
+            secret = secret or getpass.getpass("Employer password: ")
+        return user, secret
 
     try:
         if os.environ.get("PWDEBUG") or os.environ.get("DEBUG"):
@@ -95,13 +110,13 @@ def run() -> int:
                 if rubric is None:
                     raise BrowserAccessError("The chosen posting is outside the approved rubric list.")
                 contract.navigation.rubrics = {args.job_id: rubric}
-        if args.command not in ("login", "pilot") and not (state / "browser-profile").is_dir():
+        if args.command not in ("login", "pilot") and not args.auto_login and not (state / "browser-profile").is_dir():
             raise EmployerAuthenticationRequired("Login required. Run the login command first.")
         if args.command not in ("login", "pilot") and contract is None:
             raise BrowserAccessError("Session unverified. Supply a contract with an observed protected page.")
 
         state = private_directory(state)
-        with chromium(state, executable_path=args.chromium, headless=False) as (context, page):
+        with chromium(state, executable_path=args.chromium, headless=args.headless) as (context, page):
             if pilot is not None:
                 open_page(page, PANEL)
                 print("Sign in directly in Chromium with the authorized account if needed.")
@@ -113,7 +128,7 @@ def run() -> int:
                 )
                 print("One operator-selected CV was captured, validated, extracted, and reported in pilot-data.")
                 return 0
-            if args.command == "login":
+            if args.command == "login" and not args.auto_login:
                 open_page(page, PANEL)
                 print("Sign in directly in Chromium with the authorized account.")
                 print("Complete any verification yourself. Keep Chromium open until prompted.")
@@ -123,7 +138,10 @@ def run() -> int:
                     return 2
 
             agent = EmployerBrowser(context, page, contract, limit=args.limit)
-            agent.verify_session()
+            if args.auto_login:
+                agent.sign_in(credentials, interactive=not args.headless)
+            else:
+                agent.verify_session()
             print("Authentication verified on the configured protected employer page.")
             if args.command == "inspect":
                 visible = sum(link.is_visible() for link in page.get_by_role("link").all())
@@ -135,6 +153,7 @@ def run() -> int:
                 data_dir = state / "employer-data"
                 collect_employer(lambda: agent, data_dir=data_dir, rubrics=contract.navigation.rubrics)
                 records = JsonApplicationStore(data_dir / "applications.json").records()
+                print("Updated employer-data/applications.csv")
                 print(f"Browser downloads completed this scan: {agent.downloads_completed}.")
                 print(f"Applicants without a permitted, supported CV action: {agent.missing_resume_actions}.")
                 print(f"Saved records with extracted text: {sum(record.extracted_text is not None for record in records)}.")

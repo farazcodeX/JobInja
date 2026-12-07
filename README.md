@@ -1,6 +1,25 @@
 # JobInja
 
-Bontech's resume review assistant processes applications, prepares Persian evaluations, and generates an Excel workbook for HR. The Persian dashboard and scheduled n8n workflow use the local bundle importer. An optional Playwright runner supports operator-assisted employer sign-in and CV collection. The runner has passed synthetic browser tests. Real Jobinja sign-in and CV downloads remain unverified.
+Bontech's recruitment assistant archives CVs, prepares Persian evaluations and generates an HR workbook. The dashboard and n8n can trigger either local manifest imports or native Playwright collection. Live Jobinja access still needs site verification.
+
+## Daily employer mode
+
+Install requirements-browser.txt and Chromium. Follow the [browser guide](docs/development/JOBINJA_BROWSER_RUNNER.md) for the private contract and a visible one-CV pilot. Use the same OS account and profile for Flask. Keep all credentials and contract files outside Git.
+
+| Setting | Purpose |
+| --- | --- |
+| JOBINJA_EMPLOYER_CONTRACT | Absolute path to the verified private JSON. Unset JOBINJA_MANIFEST in this mode. |
+| JOBINJA_BROWSER_STATE | Private profile parent used by the browser CLI |
+| JOBINJA_DATA_DIR | Private archive, ideally employer-data from the same CLI run |
+| JOBINJA_USERNAME and JOBINJA_PASSWORD | Inject through the service secret manager for same-origin POST login when the session expires |
+| JOBINJA_CHROMIUM | Optional browser executable |
+| JOBINJA_API_TOKEN | Required private Flask bearer token |
+| JOBINJA_OPENAI_MODEL and OPENAI_API_KEY | Enable evaluation only after approval to process applicant data |
+| JOBINJA_HR_SHARE | Optional existing separate HR directory. Grant the service write access and HR read access. On Linux use an inherited HR group and verify directory traversal. |
+
+Configure each approved posting with its actual description and weighted requirements. Use Persian requirement labels for readable missing-information cells. Set optional navigation.description to the accessible role and name of the description on the first applicant listing to detect changes. Without this control the configured description is authoritative. New or absent posting IDs fail the scheduled run after processing configured matches. Reconcile the contract before rerunning. Existing scores persist across rubric edits and require separate review.
+
+Use the existing n8n workflow and authenticated POST /api/scan. Test manually before activating the schedule. Headless verification challenges require visible sign-in. Monitor terminal status and issue counts. Unscored or unavailable records need review. The private CSV contains full extracted text. Only linked originals and report.xlsx are copied to the HR directory. Publication replaces individual files, leaves historical copies in place and can fail if Excel locks the workbook. Check share permissions and retention separately. Never share the browser profile.
 
 ## Install
 
@@ -16,7 +35,7 @@ python -m pip install -r requirements.txt
 
 Follow the [browser runner guide](docs/development/JOBINJA_BROWSER_RUNNER.md) from an approved workstation and network. For the one-CV pilot, an authorized operator signs in directly in Chromium, completes any MFA or CAPTCHA, and clicks the download control for an approved test applicant. The runner validates and archives the original PDF or DOCX, extracts text, and writes private JSON and Excel files. The pilot makes no model calls.
 
-Automated collection reuses that browser session and requires the verified employer page contract described in the guide. Flask and n8n use the bundle import path. In the latest Cloud check, the outbound proxy returned HTTP 403 while opening the HTTPS tunnel to the employer panel. Live sign-in, a real CV download, and repeat-run verification remain release gates. [Employer collection status](docs/development/NATIVE_EMPLOYER_COLLECTION.md)
+Automated collection reuses that browser session and requires the verified employer page contract described in the guide. Select the scan source as described above. In the latest Cloud check, the outbound proxy returned HTTP 403 while opening the HTTPS tunnel to the employer panel. Live sign-in, a real CV download, and repeat-run verification remain release gates. [Employer collection status](docs/development/NATIVE_EMPLOYER_COLLECTION.md)
 
 ## Extract a resume
 

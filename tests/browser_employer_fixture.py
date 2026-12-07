@@ -81,10 +81,12 @@ def fixture_app():
     @app.route("/", methods=["GET", "POST"])
     def sign_in():
         if request.method == "POST":
+            if request.form.get("username") and request.form.get("password") != "fixture-secret":
+                return "Denied", 401
             response = redirect("/private")
             response.set_cookie("fixture-auth", "fixture-session", max_age=3600, httponly=True)
             return response
-        return "<h1>Fixture sign in</h1><form method=post><button>Fixture sign in</button></form>"
+        return "<h1>Fixture sign in</h1><form method=post><input name=username><input type=password name=password><button>Fixture sign in</button></form>"
 
     @app.get("/private")
     def protected():
@@ -199,6 +201,79 @@ class BrowserFixtureTests(unittest.TestCase):
         finally:
             book.close()
         self.assertFalse(list(self.state.glob("browser-downloads-*")))
+
+    def test_password_and_csv(self):
+        import csv
+        from jobinja.reporting import export_cv_csv
+
+        with self.browser() as (context, page):
+            agent = EmployerBrowser(context, page, self.config, panel=self.panel)
+            agent.sign_in(lambda: ("fixture", "fixture-secret"))
+            agent.sign_in(lambda: self.fail("Reused session requested credentials"))
+        for _ in range(2):
+            _, records = self.collect()
+            path = export_cv_csv(records, self.state / "data")
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual(len(rows), 4)
+        self.assertTrue(all(row["resume_text"] and (path.parent / row["original_file"]).is_file()
+                            for row in rows))
+
+    def test_daily_api_to_shared_workbook(self):
+        import csv
+        import json
+        import time
+        from functools import partial
+        from unittest.mock import patch
+        from jobinja.api import create_app
+
+        class Provider:
+            name = model = "fixture"
+
+            def assess(self, instructions, input_json):
+                return json.dumps({
+                    "summary_fa": "رزومه بررسی شد. تجربه مرتبط ذکر شده است.",
+                    "score_reason_fa": "شواهد مرتبط وجود دارد.",
+                    "criteria": [{"criterion_id": "test", "status": "met",
+                                  "evidence": json.loads(input_json)["resume_text"][:30].strip()}],
+                })
+
+        config = self.state / "contract.json"
+        config.write_text(self.config.model_dump_json())
+        shared = self.state / "hr"
+        shared.mkdir()
+        data = self.state / "private"
+        client = create_app(dict(API_TOKEN="fixture", DATA_DIR=data, MANIFEST=None,
+                                 EMPLOYER_CONTRACT=config, BROWSER_STATE=self.state / "browser",
+                                 HR_SHARE=shared, OPENAI_MODEL="fixture")).test_client()
+        headers = {"Authorization": "Bearer fixture"}
+        env = dict(JOBINJA_USERNAME="fixture", JOBINJA_PASSWORD="fixture-secret",
+                   JOBINJA_CHROMIUM=os.getenv("JOBINJA_TEST_CHROMIUM", ""))
+        with patch.dict(os.environ, env), patch("jobinja.daily.EmployerBrowser",
+                partial(EmployerBrowser, panel=self.panel)), patch(
+                "jobinja.api.OpenAIEvaluationProvider", return_value=Provider()):
+            for _ in range(2):
+                response = client.post("/api/scan", headers=headers)
+                self.assertEqual(response.status_code, 202)
+                deadline = time.monotonic() + 60
+                while time.monotonic() < deadline:
+                    result = client.get(response.headers["Location"], headers=headers).get_json()
+                    if result["status"] != "running":
+                        break
+                    time.sleep(.1)
+                self.assertEqual(result["status"], "completed", result)
+        with (data / "applications.csv").open(encoding="utf-8-sig") as stream:
+            self.assertEqual(len(list(csv.DictReader(stream))), 4)
+        self.assertEqual({p.name for p in shared.iterdir()}, {"report.xlsx", "resumes"})
+        book = load_workbook(shared / "report.xlsx")
+        try:
+            from urllib.parse import unquote
+            self.assertEqual(book.active.max_row, 5)
+            for row in list(book.active.rows)[1:]:
+                self.assertEqual(row[4].value, 100)
+                self.assertTrue((shared / unquote(row[2].hyperlink.target)).is_file())
+        finally:
+            book.close()
 
     def test_paginates_postings_and_applicants(self):
         self.signed_in_profile()

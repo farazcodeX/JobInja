@@ -113,3 +113,31 @@ python -m pytest -q -p no:cacheprovider
 ```
 
 The fixture exercises a protected marker, session reuse across separate Chromium contexts, expiry and a human challenge, two posting and applicant pages, PDF and DOCX downloads, one-applicant collection, repeat deduplication, unavailable download handling, private paths, and redacted errors. The final run passed all 124 repository tests and all seven loopback Chromium checks. The CLI refused a repository state path and a collection attempt without confirmation, each with exit code 2. `pip check` passed.
+
+## Password login and CSV
+
+Install requirements-browser.txt and run `python -m playwright install chromium`.
+Prepare the private contract described above using the actual protected route,
+signed-in marker, approved postings and observed navigation controls. The
+fixture contains synthetic examples only. Optional top-level username_css,
+password_css and submit_css override the single-page login selectors.
+The automatic path supports a same-origin POST form. Federated or multi-step
+login can use the existing visible manual login command.
+
+```sh
+python scripts/jobinja_browser.py collect --auto-login --contract /private/contract.json --confirm-authorized --limit 1
+```
+
+Use the employer administrator account when prompted. The terminal hides
+the password. Complete any browser verification when prompted. Remove the
+limit after checking one original and its row. For unattended runs add
+--headless and inject JOBINJA_USERNAME and JOBINJA_PASSWORD through the
+scheduler's secret manager. A valid saved session skips credential entry.
+An unresolved challenge requires a visible run. Monitor nonzero exits.
+
+Successful collection replaces employer-data/applications.csv with a UTF-8
+BOM snapshot of all stored applications, including extracted text, status
+and relative paths to originals. Keep the directory private. Import IDs as
+text in spreadsheet software. Formula-like strings receive a protective
+apostrophe. Inspect missing-file rows and download counts. A failed run can
+leave the previous CSV in place. The CSV is generated locally from the archive.

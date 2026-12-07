@@ -17,7 +17,7 @@ from typing import Protocol
 from zipfile import BadZipFile, ZipFile
 
 from jobinja.collection import CollectedApplication, collect_and_report
-from jobinja.evaluation import JobRubric
+from jobinja.evaluation import EvaluationProvider, JobRubric
 from jobinja.private_directory import private_directory
 from jobinja.storage import Application, JsonApplicationStore
 
@@ -240,10 +240,11 @@ def collect_employer(
     *,
     data_dir: Path,
     rubrics: Mapping[str, JobRubric],
+    provider: EvaluationProvider | None = None,
     max_resume_bytes: int = 20 * _MIB,
     max_expanded_docx_bytes: int = 100 * _MIB,
 ) -> Path:
-    """Collect and extract approved employer resumes without making any model calls."""
+    """Collect and extract approved employer resumes with optional evaluation."""
     if not rubrics or max_resume_bytes < 1 or max_expanded_docx_bytes < 1:
         raise ValueError("Provide approved rubrics and positive resume limits.")
 
@@ -261,7 +262,7 @@ def collect_employer(
                 )
                 with closing(items):
                     return collect_and_report(
-                        items, store=JsonApplicationStore(data_dir / "applications.json"),
+                        items, provider=provider, write_csv=True, store=JsonApplicationStore(data_dir / "applications.json"),
                         resume_root=data_dir / "resumes", report_path=data_dir / "report.xlsx",
                     )
         finally:

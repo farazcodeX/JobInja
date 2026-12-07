@@ -139,7 +139,7 @@ def verify_workbook(url, root, records, *, missing=()):
             assert record.evaluation.criteria[0].evidence == evidence
             row = rows[index - 1]
             assert row[:2] == (app.candidate_name, title)
-            assert row[3:] == (SUMMARY, score, REASON, "certificate",
+            assert row[3:] == (SUMMARY, score, REASON, "Provide a certificate.",
                                "2026-01-15T10:00:00+03:30", "صادرشده")
             cell = sheet[f"C{index}"]
             target = root / "resumes" / record.resume_path
