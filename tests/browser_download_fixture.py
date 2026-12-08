@@ -21,6 +21,9 @@ from jobinja.scans import summarize_scan
 from jobinja.storage import Checkpoint, JsonApplicationStore
 
 
+RECAPTCHA = '<iframe src="https://google.com/recaptcha/api2/anchor"></iframe>'
+
+
 class BrowserDownloadTests(unittest.TestCase):
     def setUp(self):
         logging.getLogger("werkzeug").setLevel(logging.ERROR)
@@ -84,6 +87,8 @@ class BrowserDownloadTests(unittest.TestCase):
                 return redirect("/sign-in?fixture-private-context")
             if self.mode == "challenge":
                 return '<form><input type="password"></form>', 403
+            if self.mode == "viewer-recaptcha":
+                return RECAPTCHA + '<iframe id="original-document" src="/inline"></iframe>'
             if self.mode == "invalid":
                 return Response(b"<html>fixture-private-context</html>", mimetype="application/pdf")
             if self.mode == "truncated":
@@ -229,6 +234,24 @@ class BrowserDownloadTests(unittest.TestCase):
         self.assertEqual(row.checkpoint, Checkpoint.DISCOVERED)
         self.assertFalse(list((self.data / "resumes").iterdir()))
         self.assertFalse(list(self.state.glob("browser-downloads-*")))
+
+    def test_viewer_recaptcha_stops_before_following_document(self):
+        self.mode = "viewer-recaptcha"
+        with self.agent() as agent, self.assertRaises(EmployerAuthenticationRequired):
+            collect_employer(lambda: agent, data_dir=self.data, employer_id=self.config.employer_id,
+                             rubrics=self.config.navigation.rubrics)
+        row, = JsonApplicationStore(self.data / "applications.json").records()
+        self.assertEqual(row.checkpoint, Checkpoint.DISCOVERED)
+        self.assertEqual(self.hits, [("p1", "a1")])
+        self.assertFalse(list((self.data / "resumes").iterdir()))
+
+    def test_protected_panel_recaptcha_requires_operator_verification(self):
+        self.app.view_functions["protected"] = lambda: (RECAPTCHA, 403)
+        with self.agent() as agent:
+            agent.page.route("https://google.com/recaptcha/**", lambda route: route.abort())
+            with self.assertRaises(EmployerAuthenticationRequired):
+                agent.verify_session()
+        self.assertFalse(self.hits)
 
     def test_http_errors_and_partial_content_are_explicit(self):
         for status in (403, 404, 429, 500, 206):
