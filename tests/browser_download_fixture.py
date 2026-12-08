@@ -16,7 +16,7 @@ import pymupdf
 from browser_employer_fixture import contract, fixture_app, serve
 from jobinja.browser_agent import BrowserAccessError, EmployerBrowser, chromium
 from jobinja.employer_collection import collect_employer
-from jobinja.intake_errors import EmployerAuthenticationRequired
+from jobinja.intake_errors import EmployerAuthenticationRequired, ResumeDownloadError
 from jobinja.scans import summarize_scan
 from jobinja.storage import Checkpoint, JsonApplicationStore
 
@@ -260,6 +260,28 @@ class BrowserDownloadTests(unittest.TestCase):
         self.mode = "ambiguous-viewer"
         self.assert_failed("configured viewer")
         self.assertNotIn("inline", self.hits)
+
+    def test_applicant_detail_keeps_the_listing_identifier(self):
+        def listing(posting):
+            return ('<nav aria-label="Fixture authenticated"><a href="/postings">Employer</a></nav>'
+                    '<section aria-label="Fixture applicants">'
+                    f'<a data-id="a1" href="/detail/{posting}/a1?application=a1">Synthetic one</a>'
+                    '</section>')
+
+        original_detail = self.app.view_functions["detail"]
+
+        def detail(posting, applicant):
+            if request.args.get("application") == "a1":
+                return redirect(f"/detail/{posting}/{applicant}?application=a2")
+            return original_detail(posting, applicant)
+
+        self.app.view_functions.update(applicants=listing, detail=detail)
+        with self.agent() as agent:
+            posting = agent.postings(None).items[0]
+            with self.assertRaisesRegex(ResumeDownloadError, "changed its application identifier"):
+                agent.applicants(posting.id, None)
+            self.assertFalse(agent.observed_applicants)
+        self.assertFalse(self.hits)
 
     def test_shared_detail_link_cannot_be_used_for_distinct_applicants(self):
         def listing(posting):

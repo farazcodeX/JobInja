@@ -370,6 +370,12 @@ class EmployerBrowser:
                 result.append(EmployerPosting(identity, title, spec.job_description(identity)))
         return Page(tuple(result), next_url)
 
+    def _open_applicant_detail(self, reference: str) -> None:
+        self._goto(reference)
+        requested, observed = urlsplit(reference), urlsplit(self.page.url)
+        if (requested.query, requested.fragment) != (observed.query, observed.fragment):
+            raise ResumeDownloadError("The applicant detail navigation changed its application identifier.")
+
     def applicants(self, posting_id: str, cursor: str | None) -> Page[EmployerApplicant]:
         if self.remaining == 0:
             return Page(())
@@ -391,8 +397,8 @@ class EmployerBrowser:
             key = (posting_id, identity)
             if self._applicant_references.setdefault(href, key) != key:
                 raise BrowserAccessError("An applicant detail link is shared by distinct application IDs.")
+            self._open_applicant_detail(href)
             self.observed_applicants.add(key)
-            self._goto(href)
             resume = None
             if _visible_control(spec.download, self.page):
                 control = spec.download.find(self.page)
@@ -415,10 +421,7 @@ class EmployerBrowser:
         suffix = self._download_formats.get(reference)
         if suffix is None:
             raise ResumeDownloadError("No permitted resume download action was observed.")
-        self._goto(reference)
-        requested, observed = urlsplit(reference), urlsplit(self.page.url)
-        if (requested.query, requested.fragment) != (observed.query, observed.fragment):
-            raise ResumeDownloadError("The applicant detail navigation changed its application identifier.")
+        self._open_applicant_detail(reference)
         self._require_session(wait=False)
         control = self.navigation.download.find(self.page)
         if not _visible_control(self.navigation.download, self.page):
