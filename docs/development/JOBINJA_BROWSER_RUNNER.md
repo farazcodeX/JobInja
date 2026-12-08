@@ -1,6 +1,6 @@
 # Local Jobinja employer browser runner
 
-Run the browser on an approved workstation that can reach the employer panel. Authentication is verified only when the configured protected page reaches its expected route and an observed authenticated UI marker is visible. Supply selectors from the approved test flow. The Codex Cloud proxy rejected the HTTPS tunnel before TLS, so live sign-in, postings, applicants, and CV downloads remain unverified.
+Run the browser on an approved workstation that can reach the employer panel. Authentication is verified only when the configured protected page reaches its expected route and an observed authenticated UI marker is visible. Supply selectors from the approved test flow. Use the Phase 2 acceptance record below for the current browser and live verification status.
 
 ## Operator setup
 
@@ -57,10 +57,14 @@ Fill these fields from the actual UI after vendor authorization. Use role and ex
 | `login_required`, `challenge` | Observed sign-in or challenge controls when available |
 | `navigation.postings_link` | Actual link from the protected page to job postings |
 | `navigation.postings`, `navigation.applicants` | Visible listing container `ready`, scoped item `links`, observed stable `id_attribute`, and optional observed pagination link `next` |
-| `navigation.download`, `navigation.filename_attribute` | Observed resume action on applicant detail and its filename attribute |
+| `navigation.download` | Observed CV control on the applicant’s detail page |
+| `navigation.filename_attribute` | Optional observed filename attribute. A DOCX filename opts into DOCX validation. Otherwise the adapter expects a PDF. |
+| `navigation.download_origins` | Optional exact vendor-approved HTTPS origins for document links, viewer pages and redirects. Include the port if required. The panel origin is implicit. |
+| `navigation.viewer_document_id` | Optional verified ID of the viewer’s original document link, iframe, embed, or object. Use only a resource observed in the authorized viewer. |
+| `navigation.download_verification_paths` | Optional exact, same-origin sign-in or verification paths observed during file delivery. |
 | `navigation.rubrics` | Bontech-approved rubrics indexed by verified posting ID |
 
-Each control is an object containing `role` and optional `name`. The adapter uses links actually rendered inside the configured listing. If the panel uses controls without stable links, IDs, or visible filename metadata, the observed UI needs a matching adapter change before live use. Same-origin downloads are the current boundary. Separate vendor download hosts require verification before extending it.
+Each control is an object containing `role` and optional `name`. Postings, applicant details, and pagination remain restricted to the verified employer origin. Configure separate document origins only after Bontech and Jobinja confirm them. The download allowlist accepts origins without paths, wildcards, credentials, query strings, or fragments. Production uses HTTPS with certificate validation. Loopback HTTP is supported for local fixtures.
 
 ## Capture one real CV before mapping the dashboard
 
@@ -99,9 +103,19 @@ Run this only after Bontech and Jobinja confirm collection permission and any si
 .\.venv\Scripts\python.exe scripts/jobinja_browser.py collect --contract $Contract --confirm-authorized --job-id VERIFIED_JOB_ID --limit 1
 ```
 
-The limit caps applicant-detail discovery. The adapter opens the observed CV control and uses Chromium's download event. The expected format comes from the observed filename and is verified against the actual bytes by the existing collector. Chromium stages the file locally before the adapter checks size and streams it to the collector. Temporary download files are cleaned up. A missing or failed transfer retains the applicant record for retry. The private employer store receives originals, JSON records, and the workbook. The scan makes no LLM calls and leaves Flask and n8n scheduling as they were.
+The limit caps applicant-detail discovery. For the live trial, also set `approved_applicants` to the exact authorized posting and application IDs. Use `status` with the authorized saved profile and the private `JOBINJA_EMPLOYER_CONTRACT`. The direct CLI collects locally without evaluation. To verify the persisted scan outcome as well, run the manual Flask scan against the same approved scope in an isolated private data directory. Set `JOBINJA_BROWSER_STATE` to the dedicated authorized profile state. Use an approved evaluator only if HR has authorized it.
 
-For live acceptance, reopen the browser with `status`, collect one authorized test CV, verify its original download and its JSON/Excel records, and check its protected dashboard entry using the employer data directory. Repeat the same scan and confirm one logical record. When Jobinja supplies no verified digest, a repeat may redownload once to compare content without adding a permanent duplicate.
+### Phase 2 download behavior and evidence
+
+At the verified Phase 1 revision, a loopback browser reproduction collected a direct PDF attachment. An HTML viewer returned HTTP 200 without emitting a download event. An attachment redirected through HTTP 302 to a second origin, returned HTTP 200 with a PDF, and emitted a download event. The old adapter rejected the returned CDN origin. These are two confirmed adapter failure paths. The [earlier live pilot](../evidence/README.md#1-collection-in-the-employer-portal) observed CDN and viewer delivery, but did not isolate an equivalent failing automated request.
+
+For a rendered CV link, the adapter uses Playwright’s request context with the browser’s cookie jar. It checks each redirect target against the exact configured origins before following it. It reads a direct or inline document from the response, or follows one explicitly configured original-document element in an HTML viewer. It does not derive resource URLs from query parameters or run viewer scripts. A native button or same-origin Blob can still emit a Chromium download event. The adapter waits for completion and cancels a stalled transfer.
+
+The existing collector stages the bytes privately and checks length and type. For PDFs it checks the signature, end marker, and an unrepaired parse. Canonical application identity and the SHA-256 digest determine the archive filename. A retry reuses an existing file when its bytes match the recorded digest and the record has no unresolved review issue. An absent archive can be restored from a matching original under the same filename. A valid cached file is reused even if the vendor serves newer bytes later. Detecting updated vendor originals requires a separately approved refresh policy.
+
+An unsuccessful response or invalid file remains retryable with a redacted reason. An observed employer verification boundary awaits operator action through the existing verification-required workflow. A CDN denial retains its actual HTTP status. No existing evaluation or publication rules change. Test the original PDF with an authorized viewer, then repeat against the same application and confirm its record count, archive digest and download count. Keep the candidate identity and data private.
+
+The adapter requires a verified HTTP link, a configured static viewer element, or a supported native download control. Site-specific script-only viewers, private redirect requirements and vendor-specific controls still require observation in an authorized live session. Playwright buffers HTTP response bodies before the adapter applies its size checks. The file-size checks protect the archive but do not cap Playwright’s transfer memory.
 
 ## Verification
 

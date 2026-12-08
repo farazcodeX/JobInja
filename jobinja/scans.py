@@ -9,10 +9,10 @@ from threading import Lock, Thread
 from typing import TextIO
 from uuid import uuid4
 
-from jobinja.intake_errors import EmployerAuthenticationRequired, IncompleteIntake
+from jobinja.intake_errors import EmployerAuthenticationRequired, IncompleteIntake, ResumeDownloadError
 from jobinja.publication import PublicationError
 from jobinja.resume import resolve_archived_resume
-from jobinja.storage import InvalidStore, RunInProgress, _lock_file, write_json
+from jobinja.storage import Checkpoint, InvalidStore, RunInProgress, _lock_file, write_json
 
 
 def _now() -> str:
@@ -31,6 +31,12 @@ def summarize_scan(records, resume_root: Path, seen: set) -> ScanOutcome:
     issues = [record for record in selected
               if record.review_issue or record.current_evaluation is None
               or not resolve_archived_resume(resume_root, record.resume_path)]
+    downloads = {record.issue.reason for record in issues if record.issue
+                 and record.checkpoint == Checkpoint.DISCOVERED and "browser" in record.intake_methods}
+    if downloads:
+        reason = (next(iter(downloads)) if len(downloads) == 1
+                  else "Review the recorded CV download errors on the affected applications.")
+        return ScanOutcome(len(issues), "resume_download_failed", reason)
     blocks = {record.evaluation_reason for record in issues if record.evaluation_status == "blocked"}
     if len(blocks) == 1:
         return ScanOutcome(len(issues), "evaluation_blocked", next(iter(blocks)))
@@ -168,6 +174,8 @@ class ScanRuns:
         except IncompleteIntake:
             result = {"status": "partial", "reason_code": "posting_scope_incomplete",
                       "error": "Review the configured postings and approved applications. The shared report was not updated."}
+        except ResumeDownloadError as error:
+            result = {"status": "failed", "reason_code": "resume_download_failed", "error": str(error)}
         except PublicationError:
             result = {"status": "failed", "reason_code": "publication_failed",
                       "error": "Check the configured HR share, permissions and archived originals, then retry."}

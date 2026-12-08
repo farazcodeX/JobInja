@@ -13,19 +13,17 @@ from playwright.sync_api import (
 )
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from jobinja.browser_download import BrowserResumeDownload, MEDIA_TYPES as MEDIA_TYPES, download_origin
 from jobinja.employer_collection import (
     EmployerApplicant, EmployerAuthenticationRequired, EmployerPosting, EmployerResume,
     Page, ResumeTransfer,
 )
 from jobinja.evaluation import JobRubric, NonEmpty
+from jobinja.intake_errors import ResumeDownloadError
 from jobinja.private_directory import private_directory
 
 
 PANEL = "https://panel.jobinja.ir/"
-MEDIA_TYPES = {
-    ".pdf": "application/pdf",
-    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-}
 TIMEOUT_MS = 15_000
 
 
@@ -79,7 +77,24 @@ class Navigation(_ContractModel):
     postings: Listing
     applicants: Listing
     download: Control
-    filename_attribute: str = Field(min_length=1)
+    filename_attribute: NonEmpty | None = None
+    download_origins: tuple[NonEmpty, ...] = ()
+    viewer_document_id: NonEmpty | None = None
+    download_verification_paths: tuple[NonEmpty, ...] = ()
+
+    @model_validator(mode="after")
+    def check_download_scope(self):
+        for origin in self.download_origins:
+            download_origin(origin)
+            parsed = urlsplit(origin)
+            if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+                raise ValueError("Each download origin must contain only scheme, host and optional port.")
+        for path in self.download_verification_paths:
+            parsed = urlsplit(path)
+            if (not path.startswith("/") or path.startswith("//") or parsed.netloc
+                    or parsed.query or parsed.fragment):
+                raise ValueError("Use exact same-origin verification paths.")
+        return self
     rubrics: dict[str, JobRubric] = Field(default_factory=dict)
     posting_descriptions: dict[NonEmpty, NonEmpty] = Field(default_factory=dict)
 
@@ -165,9 +180,12 @@ def _visible_control(control: Control | None, page: BrowserPage | Locator) -> bo
 class EmployerBrowser:
     """Role-based navigation mapped to observed controls, with no default selectors."""
 
+    reuse_verified_originals = True
+
     def __init__(
         self, context: BrowserContext, page: BrowserPage, contract: BrowserContract,
         *, panel: str = PANEL, limit: int | None = None, max_download_bytes: int = 20 * 1024 * 1024,
+        download_timeout_ms: int = TIMEOUT_MS,
     ) -> None:
         self.context = context
         self.page = page
@@ -178,13 +196,23 @@ class EmployerBrowser:
             raise BrowserAccessError("Configure a verified protected page beyond the panel homepage.")
         self.navigation = contract.navigation
         self.remaining = limit
-        self.max_download_bytes = max_download_bytes
+        spec = self.navigation
+        self._downloader = BrowserResumeDownload(
+            context, panel, spec.download_origins if spec else (),
+            max_bytes=max_download_bytes, timeout_ms=download_timeout_ms,
+            viewer_document_id=spec.viewer_document_id if spec else None,
+            verification_paths=spec.download_verification_paths if spec else (),
+            verification_ids=frozenset(control.test_id for control in
+                                       (contract.login_required, contract.challenge)
+                                       if control and control.test_id),
+        )
         self.missing_resume_actions = 0
         self.observed_postings = set()
         self.observed_applicants = set()
         self.downloads_completed = 0
         self._posting_links: dict[str, str] = {}
-        self._download_references: set[str] = set()
+        self._applicant_references: dict[str, tuple[str, str]] = {}
+        self._download_formats: dict[str, str] = {}
 
     def _approved_url(self, base: str, href: str) -> str:
         try:
@@ -342,6 +370,12 @@ class EmployerBrowser:
                 result.append(EmployerPosting(identity, title, spec.job_description(identity)))
         return Page(tuple(result), next_url)
 
+    def _open_applicant_detail(self, reference: str) -> None:
+        self._goto(reference)
+        requested, observed = urlsplit(reference), urlsplit(self.page.url)
+        if (requested.query, requested.fragment) != (observed.query, observed.fragment):
+            raise ResumeDownloadError("The applicant detail navigation changed its application identifier.")
+
     def applicants(self, posting_id: str, cursor: str | None) -> Page[EmployerApplicant]:
         if self.remaining == 0:
             return Page(())
@@ -360,20 +394,21 @@ class EmployerBrowser:
             scope = self.contract.approved_applicants
             if scope is not None and identity not in scope[posting_id]:
                 continue
-            self.observed_applicants.add((posting_id, identity))
-            self._goto(href)
+            key = (posting_id, identity)
+            if self._applicant_references.setdefault(href, key) != key:
+                raise BrowserAccessError("An applicant detail link is shared by distinct application IDs.")
+            self._open_applicant_detail(href)
+            self.observed_applicants.add(key)
             resume = None
             if _visible_control(spec.download, self.page):
-                filename = spec.download.find(self.page).get_attribute(spec.filename_attribute)
-                suffix = PureWindowsPath(filename or "").suffix.lower()
-                if (
-                    suffix in MEDIA_TYPES and PureWindowsPath(filename).name == filename
-                    and "/" not in filename and "\\" not in filename
-                    and not any(ord(char) < 32 for char in filename)
-                ):
-                    # The proven filename supplies the expected format. The collector verifies bytes.
-                    self._download_references.add(href)
-                    resume = EmployerResume("resume" + suffix, href)
+                control = spec.download.find(self.page)
+                filename = control.get_attribute(spec.filename_attribute) if spec.filename_attribute else None
+                if filename is not None and (PureWindowsPath(filename).name != filename or
+                                             any(ord(char) < 32 for char in filename)):
+                    raise BrowserAccessError("The CV control has an unsafe filename attribute.")
+                suffix = ".docx" if PureWindowsPath(filename or "").suffix.lower() == ".docx" else ".pdf"
+                self._download_formats[href] = suffix
+                resume = EmployerResume("resume" + suffix, href)
             if resume is None:
                 self.missing_resume_actions += 1
             result.append(EmployerApplicant(identity, name, resume))
@@ -383,36 +418,17 @@ class EmployerBrowser:
 
     @contextmanager
     def open_resume(self, reference: str) -> Iterator[ResumeTransfer]:
-        if reference not in self._download_references:
-            raise OSError("No permitted resume download action was observed.")
-        self._goto(reference)
+        suffix = self._download_formats.get(reference)
+        if suffix is None:
+            raise ResumeDownloadError("No permitted resume download action was observed.")
+        self._open_applicant_detail(reference)
         self._require_session(wait=False)
         control = self.navigation.download.find(self.page)
-        download = None
-        try:
-            href = control.get_attribute("href")
-            if href is not None:
-                self._approved_url(self.page.url, href)
-            with self.page.expect_download() as pending:
-                control.click()
-            download = pending.value
-            self._approved_url(self.panel, download.url)
-            suffix = PureWindowsPath(download.suggested_filename).suffix.lower()
-            if suffix not in MEDIA_TYPES:
-                raise OSError("The browser did not provide a supported resume format.")
-            path = download.path()
-            if path.stat().st_size > self.max_download_bytes:
-                raise OSError("The browser download exceeded the intake size limit.")
-            with path.open("rb") as source:
-                yield ResumeTransfer(MEDIA_TYPES[suffix], iter(lambda: source.read(64 * 1024), b""))
-            self.downloads_completed += 1
-        except (PlaywrightError, BrowserAccessError):
-            if self._verification_visible():
-                raise EmployerAuthenticationRequired("Sign in again or complete the challenge manually.") from None
-            raise OSError("The permitted browser download failed.") from None
-        finally:
-            if download is not None:
-                download.delete()
+        if not _visible_control(self.navigation.download, self.page):
+            raise ResumeDownloadError("The applicant's verified CV control is unavailable.")
+        with self._downloader.open(self.page, control, suffix, self._verification_visible) as transfer:
+            yield transfer
+        self.downloads_completed += 1
 
     def close(self) -> None:
         self.context.close()

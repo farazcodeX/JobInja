@@ -14,9 +14,9 @@ On December 7 both public roots returned CONNECT 200, TLS 1.3 and HTTP 200 HTML.
 
 No public official employer API contract was verified. Ask Jobinja support about authorized API access, permissions, pagination, stable IDs, read-status side effects, download limits and repeated access. No private endpoint is assumed.
 
-Use Python 3.12 and install requirements-browser.txt plus python -m playwright install chromium. Use the same service identity throughout. Follow [the browser guide](development/JOBINJA_BROWSER_RUNNER.md). Complete challenges visibly. Confirm the protected route and a unique signed-in marker. The login fields, posting links, IDs, next controls, description, applicant lists, download actions and filenames remain unverified on the real site. Keep the contract outside Git. The current adapter assumes same-origin links, a single POST form for automatic login and PDF/DOCX attachments. Use manual login for multi-step flows. Inspect a permitted test posting before any broad scan. Stop if opening a CV changes application state unexpectedly.
+Use Python 3.12 and install requirements-browser.txt plus python -m playwright install chromium. Use the same service identity throughout. Follow [the browser guide](development/JOBINJA_BROWSER_RUNNER.md). Complete challenges visibly. Confirm the protected route and a unique signed-in marker. The login fields, posting links, IDs, next controls, description, applicant lists, download actions and filenames remain unverified on the real site. Keep the contract outside Git. The adapter keeps employer navigation on the panel origin and supports PDF/DOCX downloads from the panel and explicitly verified download origins. Its automatic sign-in uses a single same-origin POST form. Use manual login for multi-step flows. Inspect a permitted test posting before any broad scan. Stop if opening a CV changes application state unexpectedly.
 
-Use the README environment table. Set a private 0700 data directory and separate browser state. Leave JOBINJA_MANIFEST unset. Match each approved posting ID to HR's description and weights. Configure the optional description marker to detect changes. Unmatched posting sets leave the run partial and the shared workbook unchanged. Review outputs even on failure. Repeated scans may redownload bytes when the source lacks a trusted digest. Changed successful originals are held for review. A missing or invalid current attachment may stop a repeat scan. Restore or correct it and rerun. Historical scores need explicit review when rubrics change.
+Use the README environment table. Set a private 0700 data directory and separate browser state. Leave JOBINJA_MANIFEST unset. Match each approved posting ID to HR's description and weights. Configure the optional description marker to detect changes. Unmatched posting sets leave the run partial and the shared workbook unchanged. Review outputs even on failure. Browser retries reuse a digest-verified archive when the application record is clear of review issues. Authorize and verify any request to refresh a previously archived original. Unverified or invalid originals may require a new transfer. Restore or correct it and rerun. Historical scores need explicit review when rubrics change.
 
 ## AI Core
 
@@ -85,6 +85,7 @@ export JOBINJA_TEST_N8N=/tmp/n8/node_modules/.bin/n8n
 python scripts/check_jobinja.py
 python -m pytest -q
 python tests/browser_employer_fixture.py -v
+python tests/browser_download_fixture.py -v
 python tests/browser_resume_availability.py --chromium /tmp/chromium
 python tests/run_release_acceptance.py --chromium /tmp/chromium --n8n "$JOBINJA_TEST_N8N"
 python -m compileall -q jobinja scripts tests
@@ -110,3 +111,17 @@ The optional n8n path runs the native fixture twice via the actual workflow CLI,
 | Production scheduler and end-to-end run | NOT VERIFIED | Cron calculation checked. No production runtime, credentials, activation or observed daily firing. |
 
 Owners for release sign-off are the employer administrator for permitted test data and observed controls, IT for trusted browser connectivity and the HR mount, HR for provider approval and workbook review, and the workflow owner for credentials, schedule and execution evidence. Keep the schedule inactive until all gates pass.
+
+## Phase 2 download acceptance
+
+See the [browser runner evidence and contract fields](development/JOBINJA_BROWSER_RUNNER.md#phase-2-download-behavior-and-evidence) for the diagnosed viewer and CDN behavior and supported download paths. A production trial requires one authorized saved employer session, an exact posting/application scope, and verification of any document origin or viewer control before use. Verify the complete original and the scan outcome, then confirm a retry leaves one record and reuses the verified archive. Keep the production n8n schedule inactive during this trial.
+
+Phase 2 verification on December 8, 2026 in Tehran:
+
+| Boundary | Evidence |
+| --- | --- |
+| Python regression | 152 passed. The opt-in live Gemini test was skipped. |
+| Chromium on a local server | 14 focused download tests and 11 employer integration tests passed. The latter included actual local n8n runs. |
+| Release and dashboard | Manifest-to-Excel acceptance, n8n 2.50.7 polling and timeout handling, and dashboard/download checks at 1440 × 900, 768 × 1024, and 375 × 812 passed with synthetic data. |
+| Public Jobinja connectivity | The credential-free proxy probe reached the public panel with CONNECT 200, TLS 1.3, and HTTP 200 HTML. Chromium's separate public navigation probe stopped at a network error before authentication. |
+| Authorized live CV acceptance | Blocked. This environment had no authorized saved employer profile, private UI contract, or approved posting/application scope. No authenticated Jobinja request or original CV validation was performed for Phase 2. |

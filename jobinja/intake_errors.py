@@ -11,3 +11,7 @@ class EmployerAuthenticationRequired(EmployerCollectionError):
 
 class IncompleteIntake(EmployerCollectionError):
     """Intake found a posting or application scope that needs operator review."""
+
+
+class ResumeDownloadError(OSError, EmployerCollectionError):
+    """A download failure with a message assembled from safe operator diagnostics."""
