@@ -46,6 +46,19 @@ def download_origin(url: str) -> tuple[str, str, int]:
     return parsed.scheme, host, parsed.port if parsed.port is not None else default
 
 
+def is_recaptcha_challenge_frame(src: str) -> bool:
+    """Recognize a rendered reCAPTCHA challenge without opening or interacting with it."""
+    try:
+        frame = urlsplit(src, scheme="https")
+    except ValueError:
+        return False
+    return (
+        frame.scheme == "https"
+        and frame.netloc.lower() in {"google.com", "www.google.com", "recaptcha.net", "www.recaptcha.net"}
+        and frame.path in {"/recaptcha/api2/anchor", "/recaptcha/enterprise/anchor"}
+    )
+
+
 class _ViewerHTML(HTMLParser):
     def __init__(self, document_id: str | None, verification_ids: frozenset[str]) -> None:
         super().__init__(convert_charrefs=True)
@@ -59,7 +72,8 @@ class _ViewerHTML(HTMLParser):
         attrs = dict(attributes)
         if tag == "input" and (attrs.get("type") or "").lower() == "password":
             self.requires_verification = True
-        if attrs.get("data-testid") in self.verification_ids:
+        if (attrs.get("data-testid") in self.verification_ids
+                or (tag == "iframe" and is_recaptcha_challenge_frame(attrs.get("src") or ""))):
             self.requires_verification = True
         if tag == "base" and attrs.get("href") is not None:
             self.has_base = True

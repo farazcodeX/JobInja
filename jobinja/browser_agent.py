@@ -13,7 +13,9 @@ from playwright.sync_api import (
 )
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from jobinja.browser_download import BrowserResumeDownload, MEDIA_TYPES as MEDIA_TYPES, download_origin
+from jobinja.browser_download import (
+    BrowserResumeDownload, MEDIA_TYPES as MEDIA_TYPES, download_origin, is_recaptcha_challenge_frame,
+)
 from jobinja.employer_collection import (
     EmployerApplicant, EmployerAuthenticationRequired, EmployerPosting, EmployerResume,
     Page, ResumeTransfer,
@@ -229,6 +231,9 @@ class EmployerBrowser:
             _visible_control(self.contract.challenge, self.page)
             or _visible_control(self.contract.login_required, self.page)
             or self.page.locator(self.contract.password_css).first.is_visible()
+            or any(is_recaptcha_challenge_frame(src) for src in self.page.locator(
+                "iframe[src]:visible"
+            ).evaluate_all("frames => frames.map(frame => frame.src)"))
         )
 
     def _require_session(self, *, wait: bool = True) -> None:
