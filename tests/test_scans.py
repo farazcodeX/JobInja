@@ -4,6 +4,7 @@ import json
 from threading import Event
 import time
 
+from jobinja import scans
 from jobinja.employer_collection import EmployerAuthenticationRequired
 from jobinja.scans import ScanOutcome, ScanRuns
 
@@ -67,3 +68,39 @@ def test_second_worker_observes_running_attempt(tmp_path):
     finally:
         release.set()
     assert finish(second, run["run_id"])["status"] == "completed"
+
+
+def test_retry_waits_for_terminal_workers_lock_release(tmp_path, monkeypatch):
+    path = tmp_path / "scans.json"
+    first, second = ScanRuns(path), ScanRuns(path)
+    terminal_written, release = Event(), Event()
+    write_json = scans.write_json
+
+    def hold_terminal_write(path, runs):
+        write_json(path, runs)
+        if not terminal_written.is_set() and any(
+            row["status"] == "verification_required" for row in runs.values()
+        ):
+            terminal_written.set()
+            assert release.wait(5)
+
+    def needs_verification():
+        raise EmployerAuthenticationRequired("private response")
+
+    def allow_worker_to_release_lock(seconds):
+        release.set()
+        time.sleep(seconds)
+
+    monkeypatch.setattr(scans, "write_json", hold_terminal_write)
+    monkeypatch.setattr(scans, "sleep", allow_worker_to_release_lock)
+
+    run, _ = first.start(needs_verification)
+    try:
+        assert terminal_written.wait(5)
+        assert second.get(run["run_id"])["status"] == "verification_required"
+        retry, started = second.start(needs_verification, resume=lambda: 0)
+        assert started
+        assert retry["resumed_from"] == run["run_id"]
+        assert finish(second, retry["run_id"])["status"] == "completed"
+    finally:
+        release.set()

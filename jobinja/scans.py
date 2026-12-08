@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 import json
 from pathlib import Path
 from threading import Lock, Thread
+from time import monotonic, sleep
 from typing import TextIO
 from uuid import uuid4
 
@@ -97,15 +98,20 @@ class ScanRuns:
         *, resume: Callable[[], int | ScanOutcome] | None = None,
     ) -> tuple[dict, bool]:
         with self._gate:
-            try:
-                lock = self._acquire()
-            except RunInProgress:
-                active = next((run for run in reversed(self._read().values())
-                               if run["status"] == "running"), None)
-                if active is None:
-                    # A different process may still be recording its new run ID.
-                    raise
-                return active, False
+            deadline = monotonic() + 0.25
+            while True:
+                try:
+                    lock = self._acquire()
+                    break
+                except RunInProgress:
+                    active = next((run for run in reversed(self._read().values())
+                                   if run["status"] == "running"), None)
+                    if active is not None:
+                        return active, False
+                    # A worker may be publishing its ID or releasing its lock after completion.
+                    if monotonic() >= deadline:
+                        raise
+                    sleep(0.01)
             try:
                 runs = self._read()
                 self._recover(runs)
