@@ -31,13 +31,17 @@ Set `JOBINJA_DATA_DIR` to a private output directory and keep the API token out 
 python -m flask --app jobinja.api:create_app run --host 127.0.0.1 --port 3000
 ```
 
+### JobInja CAPTCHA and verification
+
+JobInja can challenge an automated employer session or require sign-in again. A challenge can appear while opening a posting, applicant page, or original CV. When the agent recognizes a verification page, the scan reports `verification_required` and preserves saved checkpoints. An ordinary download denial is reported separately. An authorized operator must complete verification in the normal browser associated with the configured employer profile, then start a new scan. For a run that cannot proceed through the portal, use the authorized manifest input. The [browser runner guide](docs/development/JOBINJA_BROWSER_RUNNER.md) covers the profile and navigation contract.
+
 ## n8n
 
 Import [the workflow](workflows/jobinja-daily-scan.json), set its blank API base URL to the authorized Flask origin reachable by n8n, and assign the same Header Auth credential to both HTTP nodes. Use the header `Authorization` with the value `Bearer <JOBINJA_API_TOKEN>`. The workflow polls the persisted run ID through completion, partial processing, verification, or failure. If a request times out, check the execution's run ID or the dashboard for the latest status. Run the manual trigger against a controlled sample before publishing the 09:00 Asia/Tehran schedule.
 
 ## Verified pilot
 
-The employer-browser pilot collected 15 real PDFs from one posting. Two local n8n executions finished with zero reported issues, the same 15 application keys, and 15 valid workbook links. Scores came from temporary local keyword rules. Cloud scheduling, unattended employer collection, and live Gemini scoring remain unverified.
+The employer-browser pilot collected 15 real PDFs from one posting. Two local n8n executions finished with zero reported issues, the same 15 application keys, and 15 valid workbook links. Scores came from temporary local keyword rules. Production scheduling and live Gemini scoring still require sign-off.
 
 - [Engineering report and dashboard evidence](docs/evidence/README.md)
 - [Deployment handoff](docs/PRODUCTION_HANDOFF.md)
@@ -50,4 +54,19 @@ python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-For the browser and n8n checks, use [the release verification commands](docs/PRODUCTION_HANDOFF.md#reproduction).
+Run the scheduled acceptance rehearsal with the verification requirements, Chromium, and an isolated n8n 2.50.7 installation.
+
+```bash
+python -m pip install -r requirements-verification.txt
+PYTHONPATH=. python tests/run_scheduled_acceptance.py --chromium /path/to/chromium --n8n /path/to/n8n
+```
+
+The rehearsal checks the configured 09:00 Asia/Tehran cron, then fires a near-term schedule on a temporary workflow copy. It exercises the real Gemini adapter with a fixture response, compares evidence and weighted scores with synthetic original CVs, and verifies authorized browser downloads of the workbook and both CVs. It requires no live credentials.
+
+For a separate live Gemini probe, inject `GEMINI_API_KEY` and `JOBINJA_GEMINI_MODEL` through the test environment and run:
+
+```bash
+JOBINJA_TEST_LIVE_GEMINI=1 python -m pytest -q tests/test_gemini.py -k test_live
+```
+
+The probe sends one generated Persian CV to Gemini. Production sign-off requires a review against HR-approved rubrics and the associated authorized originals, followed by observation of the first **09:00 Asia/Tehran** run on the production n8n instance. Match its workflow execution to the Flask run ID and verify authorized reviewer access to the private dashboard, Excel workbook, and original CVs. Record IDs and outcomes without including applicant data. [Deployment handoff and release checks](docs/PRODUCTION_HANDOFF.md#reproduction)

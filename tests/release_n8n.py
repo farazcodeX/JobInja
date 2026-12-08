@@ -1,6 +1,7 @@
 """Isolated n8n subprocess helpers for the release acceptance check."""
 
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from email import policy
 from email.parser import BytesParser
 import json
@@ -10,6 +11,10 @@ import socket
 from socketserver import StreamRequestHandler, TCPServer
 import subprocess
 from threading import Thread
+import time
+from urllib.error import URLError
+from urllib.request import urlopen
+from zoneinfo import ZoneInfo
 
 
 WORKFLOW = Path(__file__).resolve().parents[1] / "workflows/jobinja-daily-scan.json"
@@ -29,13 +34,18 @@ class LocalN8n:
         }]
         self.nodes = {node["name"]: node for node in self.workflow["nodes"]}
         self.set_url(url)
-        self.nodes["Wait Before Poll"]["parameters"]["amount"] = 1
+        wait = self.nodes["Wait Before Poll"]["parameters"]
+        self.stock_wait = wait["amount"]
+        wait["amount"] = 1
         for name in ("Start Scan", "Read Scan Status"):
             self.nodes[name]["credentials"] = {"httpHeaderAuth": self.header}
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             broker_port = sock.getsockname()[1]
-        self.env = os.environ | {
+        # Exercise only the isolated test runner and never inherit a deployment's DB or queue.
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith(("N8N_", "DB_", "QUEUE_", "EXECUTIONS_"))} | {
+            "DB_TYPE": "sqlite", "EXECUTIONS_MODE": "regular",
             "N8N_USER_FOLDER": str(root), "N8N_RUNNERS_BROKER_PORT": str(broker_port),
             "N8N_DIAGNOSTICS_ENABLED": "false", "N8N_VERSION_NOTIFICATIONS_ENABLED": "false",
             "N8N_TEMPLATES_ENABLED": "false", "N8N_LOG_LEVEL": "error",
@@ -72,7 +82,6 @@ class LocalN8n:
             assert f"JobInja scan: {expected}" in result.stdout + result.stderr, result.stdout + result.stderr
         return result
 
-
     def verify_schedule(self) -> None:
         schedule = self.nodes["Daily at 09:00 Tehran"]["parameters"]["rule"]["interval"][0]
         timezone = self.workflow["settings"]["timezone"]
@@ -91,6 +100,49 @@ assert.equal(next.toUTC().toISO(), '2026-12-06T05:30:00.000Z');
              schedule["expression"], timezone],
             check=True, timeout=10,
         )
+
+    @contextmanager
+    def scheduled_run(self):
+        """Publish a temporary workflow copy and fire a near-term synthetic schedule."""
+        self.verify_schedule()
+        target = datetime.now(ZoneInfo(self.workflow["settings"]["timezone"])) + timedelta(seconds=35)
+        schedule = self.nodes["Daily at 09:00 Tehran"]["parameters"]["rule"]["interval"][0]
+        schedule["expression"] = f"{target.second} {target.minute} {target.hour} * * *"
+        self.nodes["Wait Before Poll"]["parameters"]["amount"] = self.stock_wait
+        self.install()
+        self._invoke("publish:workflow", f"--id={self.workflow['id']}").check_returncode()
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        self.env.update(N8N_HOST="127.0.0.1", N8N_LISTEN_ADDRESS="127.0.0.1", N8N_PORT=str(port))
+        log = self.root / "server.log"
+        with log.open("w", encoding="utf-8") as stream:
+            server = subprocess.Popen([self.binary, "start"], env=self.env,
+                                      stdout=stream, stderr=subprocess.STDOUT)
+            try:
+                while datetime.now(target.tzinfo) < target:
+                    if server.poll() is not None:
+                        break
+                    try:
+                        with urlopen(f"http://127.0.0.1:{port}/healthz/readiness", timeout=1):
+                            break
+                    except URLError:
+                        time.sleep(0.25)
+                else:
+                    raise RuntimeError("The local n8n server missed the synthetic schedule.")
+                if server.poll() is not None:
+                    raise RuntimeError("The local n8n server exited before the scheduled run.")
+                yield target
+            except Exception:
+                print(log.read_text(encoding="utf-8", errors="replace")[-4000:])
+                raise
+            finally:
+                server.terminate()
+                try:
+                    server.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    server.kill()
+                    server.wait(timeout=5)
 
     def configure_smtp(self, port: int) -> None:
         credential = {"id": "releaseAuditSmtp", "name": "Synthetic loopback SMTP"}

@@ -4,10 +4,12 @@ import os
 from unittest.mock import Mock
 from urllib.error import HTTPError
 
+from docx import Document
 import pytest
 
 from jobinja.evaluation import Criterion, EvaluationError, JobRubric, evaluate_resume
 from jobinja.gemini import GeminiProvider
+from jobinja.resume import ExtractionStatus, extract_resume
 
 TEXT = "Built Python reports."
 RUBRIC = JobRubric(job_id="one", version="1", description="Python reporting",
@@ -47,14 +49,28 @@ def test_invalid(monkeypatch, failure):
 
 
 @pytest.mark.skipif(os.getenv("JOBINJA_TEST_LIVE_GEMINI") != "1", reason="opt-in real Gemini request")
-def test_live():
+def test_live(tmp_path):
+    original_text = "در یک پروژه آزمایشی، گزارش‌های هفتگی فروش را با پایتون ساختم."
+    original = tmp_path / "synthetic-cv.docx"
+    document = Document()
+    document.add_paragraph(original_text)
+    document.save(original)
+    extraction = extract_resume(original)
+    assert extraction.status == ExtractionStatus.EXTRACTED
+    assert extraction.text.strip() == original_text
     provider = GeminiProvider(os.environ["JOBINJA_GEMINI_MODEL"])
-    text = "در یک پروژه آزمایشی، گزارش‌های هفتگی فروش را با پایتون ساختم."
     rubric = JobRubric(
-        job_id="synthetic-reporting", version="1", description="تهیه گزارش هفتگی با پایتون",
-        criteria=(Criterion(id="reporting", requirement="تهیه گزارش هفتگی با پایتون", weight=100),),
+        job_id="synthetic-reporting", version="live-fixture-1",
+        description="تهیه گزارش هفتگی با پایتون و داشتن مدرک رسمی حسابداری",
+        criteria=(
+            Criterion(id="reporting", requirement="تهیه گزارش هفتگی با پایتون", weight=70),
+            Criterion(id="certificate", requirement="مدرک رسمی حسابداری", weight=30),
+        ),
     )
-    result = evaluate_resume(text, rubric, provider)
+    result = evaluate_resume(extraction.text, rubric, provider)
     assert result.job_id == rubric.job_id and result.provider == "gemini"
-    assert result.score == 100
-    assert result.criteria[0].evidence in text
+    assert result.rubric_version == rubric.version and result.score == 70
+    supported, missing = result.criteria
+    assert supported.status == "met" and supported.evidence in original_text
+    assert missing.status == "insufficient_evidence" and not missing.evidence
+    assert result.missing_criterion_ids == ("certificate",)
