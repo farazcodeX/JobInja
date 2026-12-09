@@ -40,6 +40,23 @@ The n8n workflow waits between short status requests, follows the exact ID, and 
 
 Keep JobInja Daily Applicant Scan inactive until the owner confirms the target instance, credentials, 09:00 Asia/Tehran and the destination if a share is configured. Run twice against approved test applications. Compare posting/application keys, row counts, original hashes, evaluation evidence and file access. Change one test CV, interrupt a download, recover and verify the existing record. Verify a real scheduled occurrence and retain redacted execution IDs. No production activation was performed.
 
+### Launch Flask on a production host
+
+Use a Linux service with Python 3.12, one replica, and a persistent writable volume. Gunicorn runs one Flask worker with concurrent HTTP handling. Start it from the repository root using the following build and start commands:
+
+```bash
+python -m pip install -r requirements-production.txt
+sh deploy/start-flask.sh
+```
+
+Set `JOBINJA_DATA_DIR` to an existing absolute path on the private volume. Mount the approved manifest and its originals privately for the first controlled scan. If the deployment will collect directly from the employer portal, also install the browser requirements and provision the authorized private browser profile and contract.
+
+Inject `JOBINJA_API_TOKEN` through the Flask host's secret store. It must match the value already configured in n8n's Header Auth credential, where the header is `Authorization` and the value is `Bearer <token>`. If deploying behind an HTTPS reverse proxy on the same host, use the default loopback bind. In a managed service whose HTTPS ingress connects to the container port, set `JOBINJA_BIND_HOST=0.0.0.0` and use the platform's injected `PORT`. Allow HTTPS access only through the approved ingress. The app's `/` route serves the dashboard login shell and `/api/*` requires the token.
+
+A Railway service with one replica and an attached volume is an option if the owner approves the workspace, usage charges, and a network-reachable, bearer-protected HTTPS endpoint. A Railway internal hostname is scoped to its private network. Use an approved HTTPS ingress reachable from n8n Cloud, with its published egress allowlist if the deployment uses IP restrictions. Keep bearer authentication in place. [Railway networking](https://docs.railway.com/networking) · [n8n Cloud outbound IPs](https://docs.n8n.io/manage-cloud/cloud-ip/)
+
+Before running the draft workflow, test the actual deployed origin from production n8n using two read-only `GET /api/scan/status` requests. Use an isolated manual test and keep redirects disabled. Expect HTTP 401 without a credential and HTTP 200 with the existing Header Auth credential. Confirm the authenticated result is JSON from JobInja. Then set the verified HTTPS base URL in `Settings → apiBaseUrl` and run the draft's **Manual Test** trigger against the controlled intake. Match the returned run ID with its polled terminal result and verify private access to the workbook and originals. Leave the schedule unpublished.
+
 ## Bontech deployment prerequisites
 
 The repository contains no Bontech n8n URL or deployment manifest. The checked-in workflow leaves its API origin blank. The controlled local harness injects its own loopback origin. The infrastructure owner must provide the following:
