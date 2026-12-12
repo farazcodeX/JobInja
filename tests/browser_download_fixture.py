@@ -181,6 +181,22 @@ class BrowserDownloadTests(unittest.TestCase):
         self.assertEqual(self.hits, [("p1", "a1")] * 2)
         self.assertEqual(len(list((self.data / "resumes").iterdir())), 1)
 
+    def test_corrupted_archive_is_restored_from_matching_original(self):
+        row, _ = self.scan()
+        saved = self.data / "resumes" / row.resume_path
+        saved.write_bytes(b"corrupted archive")
+
+        recovered, report = self.scan()
+        self.assert_original(recovered)
+        self.assertEqual(recovered, row)
+        self.assertEqual(self.hits, [("p1", "a1")] * 2)
+        book = load_workbook(report)
+        try:
+            self.assertEqual(book.active.max_row, 2)
+            self.assertTrue(book.active["C2"].hyperlink.target.endswith(row.resume_path))
+        finally:
+            book.close()
+
     def _native_button(self):
         self.config.navigation.download = self.config.navigation.download.model_copy(update={"role": "button"})
 

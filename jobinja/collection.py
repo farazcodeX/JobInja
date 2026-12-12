@@ -43,7 +43,8 @@ def _archive_name(item: CollectedApplication, digest: str | None) -> str:
     return f"{identity}-{digest}{suffix}" if digest else f"{identity}{suffix}"
 
 
-def _save_original(item: CollectedApplication, root: Path, digest: str | None) -> str:
+def _save_original(item: CollectedApplication, root: Path, digest: str | None, *,
+                   repair_existing: bool = False) -> str:
     filename = _archive_name(item, digest)
     destination = root / filename
     suffix = destination.suffix
@@ -51,9 +52,10 @@ def _save_original(item: CollectedApplication, root: Path, digest: str | None) -
     if destination.is_symlink():
         raise OSError("The archive target is a symbolic link.")
     if destination.is_file() and destination.stat().st_size:
-        if digest is not None and file_digest(destination) != digest:
+        if digest is None or file_digest(destination) == digest:
+            return filename
+        if not repair_existing:
             raise OSError("The archive target contains different bytes.")
-        return filename
 
     with NamedTemporaryFile(dir=root, suffix=suffix, delete=False) as temporary:
         path = Path(temporary.name)
@@ -131,9 +133,11 @@ def _process_items(items, run, resume_root, provider, require_current_source,
                 # An offline source can be removed after the original is archived.
                 changed = None
 
-            if (item.reuse_verified_original and active is None and digest and record.resume_path
+            if (item.reuse_verified_original and (active is None or changed is True)
+                    and digest and record.resume_path
                     and record.resume_path == _archive_name(item, digest)):
-                _save_original(item, resume_root, digest)
+                # The recorded name binds the application and original digest.
+                _save_original(item, resume_root, digest, repair_existing=True)
                 changed = False
             if changed and record.checkpoint == Checkpoint.DOWNLOADED and record.issue:
                 try:
