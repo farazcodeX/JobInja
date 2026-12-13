@@ -328,7 +328,7 @@ class EmployerBrowser:
             self._approved_url(page.url, target["action"])
             user, secret = credentials()
             if not user or not secret:
-                raise BrowserAccessError("Missing employer credentials.")
+                raise EmployerAuthenticationRequired("Sign in again using the authorized visible browser.")
             username.fill(user)
             self._approved_url(self.panel, page.url)
             password.fill(secret)
