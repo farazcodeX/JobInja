@@ -46,16 +46,19 @@ class Control(_ContractModel):
     name: str | None = None
     label: str | None = Field(default=None, min_length=1)
     test_id: str | None = Field(default=None, min_length=1)
+    css: str | None = Field(default=None, min_length=1)
 
     @model_validator(mode="after")
     def check_strategy(self):
-        if sum(value is not None for value in (self.role, self.label, self.test_id)) != 1:
+        if sum(value is not None for value in (self.role, self.label, self.test_id, self.css)) != 1:
             raise ValueError("Provide one selector strategy.")
         if self.name is not None and self.role is None:
             raise ValueError("Accessible name requires a role.")
         return self
 
     def find(self, root: BrowserPage | Locator) -> Locator:
+        if self.css is not None:
+            return root.locator(f"css={self.css}")
         if self.test_id is not None:
             return root.get_by_test_id(self.test_id)
         if self.label is not None:
@@ -68,9 +71,25 @@ class Control(_ContractModel):
 class Listing(_ContractModel):
     ready: Control
     links: Control
-    id_attribute: str = Field(min_length=1)
+    id_attribute: NonEmpty | None = None
+    id_from_link_path: bool = False
+    title: Control | None = None
     next: Control | None = None
     empty: Control | None = None
+
+    @model_validator(mode="after")
+    def check_identifier(self):
+        if (self.id_attribute is not None) == self.id_from_link_path:
+            raise ValueError("Configure a listing identifier attribute or a link path identifier.")
+        return self
+
+
+class ApplicantPreview(_ContractModel):
+    open: Control
+    dialog: Control
+    ready: Control
+    row_target_attribute: NonEmpty
+    dialog_target_attribute: NonEmpty
 
 
 class Navigation(_ContractModel):
@@ -78,6 +97,7 @@ class Navigation(_ContractModel):
     postings_link: Control
     postings: Listing
     applicants: Listing
+    applicant_preview: ApplicantPreview | None = None
     download: Control
     filename_attribute: NonEmpty | None = None
     download_origins: tuple[NonEmpty, ...] = ()
@@ -86,6 +106,8 @@ class Navigation(_ContractModel):
 
     @model_validator(mode="after")
     def check_download_scope(self):
+        if self.applicant_preview and self.applicants.id_from_link_path:
+            raise ValueError("An applicant preview requires a stable identifier on each listing row.")
         for origin in self.download_origins:
             download_origin(origin)
             parsed = urlsplit(origin)
@@ -214,6 +236,8 @@ class EmployerBrowser:
         self.downloads_completed = 0
         self._posting_links: dict[str, str] = {}
         self._applicant_references: dict[str, tuple[str, str]] = {}
+        self._preview_rows: dict[str, tuple[str, str]] = {}
+        self._preview_targets: dict[str, tuple[str, str]] = {}
         self._download_formats: dict[str, str] = {}
 
     def _approved_url(self, base: str, href: str) -> str:
@@ -332,18 +356,23 @@ class EmployerBrowser:
             raise BrowserAccessError("The observed control did not expose a navigable link.")
         return self._approved_url(self.page.url, href)
 
-    def _listing(self, listing: Listing) -> tuple[list[tuple[str, str, str]], str | None]:
+    def _listing(self, listing: Listing, *, row_preview: bool = False
+                 ) -> tuple[list[tuple[str, str, str | None]], str | None]:
         container = listing.ready.find(self.page)
         container.wait_for(state="visible")
         rows = []
         for locator in listing.links.find(container).all():
             if not locator.is_visible():
                 continue
-            identity = locator.get_attribute(listing.id_attribute)
-            title = locator.inner_text().strip()
+            href = None if row_preview else self._link(locator)
+            if listing.id_from_link_path:
+                identity = urlsplit(href).path.rstrip("/").rsplit("/", 1)[-1]
+            else:
+                identity = locator.get_attribute(listing.id_attribute)
+            title = (listing.title.find(locator) if listing.title else locator).inner_text().strip()
             if not identity or not title:
                 raise BrowserAccessError("The rendered listing lacks a verified identifier or label.")
-            rows.append((identity, title, self._link(locator)))
+            rows.append((identity, title, href))
         if not rows and listing.empty is not None:
             listing.empty.find(container).wait_for(state="visible")
         next_url = None
@@ -375,11 +404,48 @@ class EmployerBrowser:
                 result.append(EmployerPosting(identity, title, spec.job_description(identity)))
         return Page(tuple(result), next_url)
 
-    def _open_applicant_detail(self, reference: str) -> None:
+    def _open_applicant_detail(self, reference: str) -> BrowserPage | Locator:
+        if reference in self._preview_rows:
+            return self._open_applicant_preview(reference)
         self._goto(reference)
         requested, observed = urlsplit(reference), urlsplit(self.page.url)
         if (requested.query, requested.fragment) != (observed.query, observed.fragment):
             raise ResumeDownloadError("The applicant detail navigation changed its application identifier.")
+        return self.page
+
+    def _open_applicant_preview(self, reference: str) -> Locator:
+        listing_url, identity = self._preview_rows[reference]
+        spec = self.navigation
+        preview = spec.applicant_preview
+        self._goto(listing_url)
+        container = spec.applicants.ready.find(self.page)
+        container.wait_for(state="visible")
+        rows = [row for row in spec.applicants.links.find(container).all()
+                if row.is_visible() and row.get_attribute(spec.applicants.id_attribute) == identity]
+        if len(rows) != 1:
+            raise ResumeDownloadError("The approved application row is missing or ambiguous.")
+        row, = rows
+        target = row.get_attribute(preview.row_target_attribute)
+        if not target:
+            raise ResumeDownloadError("The application row lacks its verified preview target.")
+        verified_target = self._approved_url(self.page.url, target)
+        key = self._applicant_references[reference]
+        if self._preview_targets.setdefault(verified_target, key) != key:
+            raise ResumeDownloadError("An application preview target is shared by distinct records.")
+        action = preview.open.find(row).filter(visible=True)
+        if action.count() != 1:
+            raise ResumeDownloadError("The application row has no unique preview control.")
+        try:
+            action.click()
+            dialog = preview.dialog.find(self.page).filter(visible=True)
+            preview.ready.find(dialog).wait_for(state="visible")
+        except PlaywrightTimeout:
+            self._require_session(wait=False)
+            raise ResumeDownloadError("The application preview did not open.") from None
+        self._require_session(wait=False)
+        if dialog.count() != 1 or dialog.get_attribute(preview.dialog_target_attribute) != target:
+            raise ResumeDownloadError("The opened preview does not match the approved application row.")
+        return dialog
 
     def applicants(self, posting_id: str, cursor: str | None) -> Page[EmployerApplicant]:
         if self.remaining == 0:
@@ -390,7 +456,8 @@ class EmployerBrowser:
             actual = spec.description.find(self.page).inner_text()
             if actual.split() != spec.job_description(posting_id).split():
                 raise BrowserAccessError("Posting description changed. Review the rubric.")
-        rows, next_url = self._listing(spec.applicants)
+        listing_url = self.page.url
+        rows, next_url = self._listing(spec.applicants, row_preview=spec.applicant_preview is not None)
         result = []
         # Read only the number of details the operator explicitly authorized.
         for identity, name, href in rows:
@@ -400,13 +467,16 @@ class EmployerBrowser:
             if scope is not None and identity not in scope[posting_id]:
                 continue
             key = (posting_id, identity)
+            if href is None:
+                href = f"preview:{len(self._preview_rows)}"
+                self._preview_rows[href] = (listing_url, identity)
             if self._applicant_references.setdefault(href, key) != key:
                 raise BrowserAccessError("An applicant detail link is shared by distinct application IDs.")
-            self._open_applicant_detail(href)
+            detail = self._open_applicant_detail(href)
             self.observed_applicants.add(key)
             resume = None
-            if _visible_control(spec.download, self.page):
-                control = spec.download.find(self.page)
+            if _visible_control(spec.download, detail):
+                control = spec.download.find(detail)
                 filename = control.get_attribute(spec.filename_attribute) if spec.filename_attribute else None
                 if filename is not None and (PureWindowsPath(filename).name != filename or
                                              any(ord(char) < 32 for char in filename)):
@@ -426,10 +496,10 @@ class EmployerBrowser:
         suffix = self._download_formats.get(reference)
         if suffix is None:
             raise ResumeDownloadError("No permitted resume download action was observed.")
-        self._open_applicant_detail(reference)
+        detail = self._open_applicant_detail(reference)
         self._require_session(wait=False)
-        control = self.navigation.download.find(self.page)
-        if not _visible_control(self.navigation.download, self.page):
+        control = self.navigation.download.find(detail)
+        if not _visible_control(self.navigation.download, detail):
             raise ResumeDownloadError("The applicant's verified CV control is unavailable.")
         with self._downloader.open(self.page, control, suffix, self._verification_visible) as transfer:
             yield transfer
