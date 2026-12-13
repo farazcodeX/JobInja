@@ -183,6 +183,8 @@ class BrowserFixtureTests(unittest.TestCase):
             self.remote["expire"] = True
             with self.assertRaises(EmployerAuthenticationRequired):
                 agent.verify_session()
+            with self.assertRaises(EmployerAuthenticationRequired):
+                agent.sign_in(lambda: (None, None))
             self.remote["challenge"] = True
             with self.assertRaises(EmployerAuthenticationRequired):
                 agent.verify_session()
@@ -246,7 +248,8 @@ class BrowserFixtureTests(unittest.TestCase):
         data = self.state / "private"
         client = create_app(dict(API_TOKEN="fixture", DATA_DIR=data, MANIFEST=None,
                                  EMPLOYER_CONTRACT=config, BROWSER_STATE=self.state / "browser",
-                                 HR_SHARE=shared, GEMINI_MODEL=None, OPENAI_MODEL="fixture")).test_client()
+                                 HR_SHARE=shared, GEMINI_MODEL=None, OPENAI_MODEL="fixture",
+                                 BROWSER_AI_AUTHORIZED=True)).test_client()
         headers = {"Authorization": "Bearer fixture"}
         env = dict(JOBINJA_USERNAME="fixture", JOBINJA_PASSWORD="fixture-secret",
                    JOBINJA_CHROMIUM=os.getenv("JOBINJA_TEST_CHROMIUM", ""))
@@ -307,8 +310,13 @@ class BrowserFixtureTests(unittest.TestCase):
         with patch.dict(os.environ, {"JOBINJA_CHROMIUM": os.getenv("JOBINJA_TEST_CHROMIUM", "")}), patch(
             "jobinja.daily.EmployerBrowser", partial(EmployerBrowser, panel=self.panel)
         ):
-            for _ in range(2):
-                self.assertEqual(run_daily(data, path, self.state, shared=shared).applications_with_issues, 1)
+            for attempt in range(2):
+                result = run_daily(data, path, self.state, shared=shared)
+                self.assertEqual(result.applications_with_issues, 1)
+                self.assertEqual(result.collection_counts, {
+                    "discovered": 1, "transfers_completed": 1 - attempt,
+                    "reused": attempt, "download_issues": 0,
+                })
             records = JsonApplicationStore(data / "applications.json").records()
             self.assertEqual([(r.application.job_id, r.application.application_id) for r in records],
                              [("p1", "a2")])
@@ -371,7 +379,8 @@ class BrowserFixtureTests(unittest.TestCase):
         contract_path.write_text(self.config.model_dump_json(), encoding="utf-8")
         config = dict(API_TOKEN="fixture", DATA_DIR=data, EMPLOYER_ID="synthetic-employer",
                       HR_SHARE=shared, GEMINI_MODEL=None, OPENAI_MODEL="fixture")
-        browser_config = config | {"EMPLOYER_CONTRACT": contract_path, "BROWSER_STATE": self.state}
+        browser_config = config | {"EMPLOYER_CONTRACT": contract_path, "BROWSER_STATE": self.state,
+                                   "BROWSER_AI_AUTHORIZED": True}
         provider = Provider()
         self.remote["challenge_path"] = "/detail/p1/a2"
         with patch.dict(os.environ, {"JOBINJA_CHROMIUM": os.getenv("JOBINJA_TEST_CHROMIUM", "")}), patch(
