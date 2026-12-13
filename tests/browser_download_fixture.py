@@ -249,6 +249,46 @@ class BrowserDownloadTests(unittest.TestCase):
                 agent.applicants(posting.id, None)
         self.assertEqual(self.hits, [])
 
+    def test_scoped_preview_rejects_a_target_shared_with_an_unapproved_row(self):
+        self._use_row_previews(mismatch=True)
+        listing = self.app.view_functions["applicants"]
+
+        def shared_target(posting):
+            return listing(posting).replace(
+                'data-record="a1" data-target-url="/detail/p1/a1"',
+                'data-record="a1" data-target-url="/detail/p1/a2"',
+            )
+
+        self.app.view_functions["applicants"] = shared_target
+        with self.agent() as agent:
+            posting, = agent.postings(None).items
+            with self.assertRaisesRegex(ResumeDownloadError, "shared by distinct records"):
+                agent.applicants(posting.id, None)
+        self.assertEqual(self.hits, [])
+
+    def test_preview_rejects_a_changed_target_before_download(self):
+        self._use_row_previews()
+        listing = self.app.view_functions["applicants"]
+        change_target = False
+
+        def changing_listing(posting):
+            document = listing(posting)
+            if change_target:
+                return document.replace("/detail/p1/a1", "/detail/p1/a3").replace(
+                    "/cv/p1/a1", "/cv/p1/a3"
+                )
+            return document
+
+        self.app.view_functions["applicants"] = changing_listing
+        with self.agent() as agent:
+            posting, = agent.postings(None).items
+            applicant, = agent.applicants(posting.id, None).items
+            change_target = True
+            with self.assertRaisesRegex(ResumeDownloadError, "changed before download"):
+                with agent.open_resume(applicant.resume.reference):
+                    self.fail("The changed target must be rejected before requesting a CV.")
+        self.assertEqual(self.hits, [])
+
     def _native_button(self):
         self.config.navigation.download = self.config.navigation.download.model_copy(update={"role": "button"})
 
