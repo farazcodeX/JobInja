@@ -238,6 +238,7 @@ class EmployerBrowser:
         self._applicant_references: dict[str, tuple[str, str]] = {}
         self._preview_rows: dict[str, tuple[str, str]] = {}
         self._preview_targets: dict[str, tuple[str, str]] = {}
+        self._preview_row_targets: dict[str, str] = {}
         self._download_formats: dict[str, str] = {}
 
     def _approved_url(self, base: str, href: str) -> str:
@@ -420,8 +421,9 @@ class EmployerBrowser:
         self._goto(listing_url)
         container = spec.applicants.ready.find(self.page)
         container.wait_for(state="visible")
-        rows = [row for row in spec.applicants.links.find(container).all()
-                if row.is_visible() and row.get_attribute(spec.applicants.id_attribute) == identity]
+        visible = spec.applicants.links.find(container).filter(visible=True).all()
+        rows = [row for row in visible
+                if row.get_attribute(spec.applicants.id_attribute) == identity]
         if len(rows) != 1:
             raise ResumeDownloadError("The approved application row is missing or ambiguous.")
         row, = rows
@@ -429,6 +431,14 @@ class EmployerBrowser:
         if not target:
             raise ResumeDownloadError("The application row lacks its verified preview target.")
         verified_target = self._approved_url(self.page.url, target)
+        if self._preview_row_targets.setdefault(reference, verified_target) != verified_target:
+            raise ResumeDownloadError("The application preview target changed before download.")
+        for other in visible:
+            if other.get_attribute(spec.applicants.id_attribute) == identity:
+                continue
+            other_target = other.get_attribute(preview.row_target_attribute)
+            if other_target and self._approved_url(self.page.url, other_target) == verified_target:
+                raise ResumeDownloadError("An application preview target is shared by distinct records.")
         key = self._applicant_references[reference]
         if self._preview_targets.setdefault(verified_target, key) != key:
             raise ResumeDownloadError("An application preview target is shared by distinct records.")
