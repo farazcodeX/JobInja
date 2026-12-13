@@ -14,7 +14,7 @@ from openpyxl import load_workbook
 import pymupdf
 
 from browser_employer_fixture import contract, fixture_app, serve
-from jobinja.browser_agent import BrowserAccessError, EmployerBrowser, chromium
+from jobinja.browser_agent import ApplicantPreview, BrowserAccessError, EmployerBrowser, Listing, chromium
 from jobinja.employer_collection import collect_employer
 from jobinja.intake_errors import EmployerAuthenticationRequired, ResumeDownloadError
 from jobinja.scans import summarize_scan
@@ -196,6 +196,58 @@ class BrowserDownloadTests(unittest.TestCase):
             self.assertTrue(book.active["C2"].hyperlink.target.endswith(row.resume_path))
         finally:
             book.close()
+
+    def _use_row_previews(self, *, mismatch=False):
+        spec = self.config.navigation
+        self.config.approved_applicants = {"p1": {"a1"}}
+        spec.rubrics = {"p1": spec.rubrics["p1"]}
+        spec.postings = Listing.model_validate({
+            "ready": {"role": "region", "name": "Fixture postings"},
+            "links": {"role": "link"}, "id_from_link_path": True,
+        })
+        spec.applicants = Listing.model_validate({
+            "ready": {"css": "table"}, "links": {"css": "tr[data-record]"},
+            "id_attribute": "data-record", "title": {"css": ".candidate-name"},
+        })
+        spec.applicant_preview = ApplicantPreview.model_validate({
+            "open": {"css": "a.preview"}, "dialog": {"css": "section[data-endpoint]"},
+            "ready": {"css": ".preview-ready"}, "row_target_attribute": "data-target-url",
+            "dialog_target_attribute": "data-endpoint",
+        })
+
+        def listing(posting):
+            target_id = "a2" if mismatch else "a1"
+            return (
+                '<nav aria-label="Fixture authenticated"><a href="/postings">Employer</a></nav>'
+                '<table><tbody><tr data-record="a2" data-target-url="/detail/p1/a2">'
+                '<td class="candidate-name">Out-of-scope fixture</td><td><a class="preview" href="#" '
+                'onclick="throw Error(\'Out of scope\')">Open</a></td></tr>'
+                '<tr data-record="a1" data-target-url="/detail/p1/a1">'
+                '<td class="candidate-name">Approved fixture</td><td><a class="preview" href="#" '
+                'onclick="document.querySelector(\'section\').hidden=false;return false">Open</a></td>'
+                '</tr></tbody></table>'
+                f'<section hidden data-endpoint="/detail/p1/{target_id}"><div class="preview-ready">'
+                f'<a href="/cv/{posting}/{target_id}" target="_blank">Fixture resume download</a></div></section>'
+            )
+
+        self.app.view_functions["applicants"] = listing
+
+    def test_fragment_preview_download_uses_only_the_approved_row(self):
+        self._use_row_previews()
+        row, report = self.scan()
+        self.assert_original(row)
+        self.assertEqual(row.application.candidate_name, "Approved fixture")
+        self.assertEqual(self.hits, [("p1", "a1")])
+        self.assertEqual(self.scan()[0], row)
+        self.assertEqual(self.hits, [("p1", "a1")])
+
+    def test_fragment_preview_rejects_a_mismatched_dialog(self):
+        self._use_row_previews(mismatch=True)
+        with self.agent() as agent:
+            posting, = agent.postings(None).items
+            with self.assertRaisesRegex(ResumeDownloadError, "does not match"):
+                agent.applicants(posting.id, None)
+        self.assertEqual(self.hits, [])
 
     def _native_button(self):
         self.config.navigation.download = self.config.navigation.download.model_copy(update={"role": "button"})
