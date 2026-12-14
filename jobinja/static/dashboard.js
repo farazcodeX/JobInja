@@ -193,6 +193,14 @@ async function openDetails(id) {
     if (item.score != null) meta.append(element("span", `امتیاز ${displayNumber(item.score)} از ۱۰۰`));
     if (item.applied_at) meta.append(element("span", displayDate(item.applied_at)));
     body.replaceChildren(meta);
+    addDetail(body, "شناسه‌های منبع", [item.employer_id, item.job_id, item.source_application_id]
+      .filter(Boolean).join(" · "));
+    if (item.resume_metadata) {
+      const { file_type, size_bytes, archived_at } = item.resume_metadata;
+      addDetail(body, "فایل بایگانی‌شده", [
+        file_type, `${displayNumber(size_bytes)} بایت`, runTime.format(new Date(archived_at)),
+      ].join(" · "));
+    }
     addDetail(body, "شرح شغل", item.job_description || "شرح شغل هنوز ثبت نشده است.");
     const evaluation = item.evaluation;
     if (evaluation) {
@@ -302,6 +310,13 @@ function showRun(run) {
   }
   if (run.applications_with_issues != null) {
     meta.push(`${displayNumber(run.applications_with_issues)} مورد نیازمند پیگیری`);
+  }
+  if (run.collection_counts) {
+    const { discovered, transfers_completed, reused, download_issues } = run.collection_counts;
+    meta.push(`${displayNumber(discovered)} درخواست شناسایی‌شده`);
+    meta.push(`${displayNumber(transfers_completed)} انتقال کامل`);
+    meta.push(`${displayNumber(reused)} فایل بایگانی‌شدهٔ استفاده‌شده`);
+    meta.push(`${displayNumber(download_issues)} مشکل دریافت فایل`);
   }
   if (run.error && run.status !== "verification_required") meta.push(run.error);
   byId("run-meta").textContent = meta.join(" · ") || (

@@ -25,6 +25,7 @@ class ScanOutcome:
     applications_with_issues: int = 0
     reason_code: str | None = None
     error: str | None = None
+    collection_counts: dict[str, int] | None = None
 
 
 def summarize_scan(records, resume_root: Path, seen: set) -> ScanOutcome:
@@ -169,6 +170,8 @@ class ScanRuns:
             issues = outcome.applications_with_issues
             result = {"status": "partial" if issues or outcome.reason_code else "completed",
                       "applications_with_issues": issues}
+            if outcome.collection_counts is not None:
+                result["collection_counts"] = outcome.collection_counts
             if outcome.reason_code or issues:
                 result["reason_code"] = outcome.reason_code or "applications_pending"
                 result["error"] = outcome.error or "Some applications still need processing or review."

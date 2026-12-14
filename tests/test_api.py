@@ -94,6 +94,10 @@ def test_dashboard_listing_details_and_downloads(settings):
         assert details["evaluation"]["summary_fa"].startswith("متقاضی")
         assert "extracted_text" not in details
         assert "resume_path" not in details
+        assert details["resume_metadata"]["file_type"] == "DOCX"
+        assert details["resume_metadata"]["size_bytes"] > 0
+        assert details["resume_metadata"]["archived_at"].endswith("+00:00")
+        assert client.get(details["resume_url"]).status_code == 401
 
         with client.get(details["resume_url"], headers=AUTH) as resume:
             assert resume.status_code == 200
@@ -107,6 +111,29 @@ def test_dashboard_listing_details_and_downloads(settings):
                 assert workbook.active.max_row == 3
             finally:
                 workbook.close()
+
+
+def test_browser_intake_does_not_initialize_external_ai_by_default(settings, monkeypatch):
+    from jobinja.scans import ScanOutcome
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("A browser scan must not initialize an external provider by default.")
+
+    def collect(*args, **kwargs):
+        assert args[3] is None
+        assert "explicit HR authorization" in kwargs["evaluation_block"]
+        return ScanOutcome(1, "evaluation_blocked", collection_counts={"discovered": 1})
+
+    monkeypatch.delenv("JOBINJA_BROWSER_AI_AUTHORIZED", raising=False)
+    monkeypatch.setattr("jobinja.api.GeminiProvider", forbidden)
+    monkeypatch.setattr("jobinja.daily.run_daily", collect)
+    config = settings | {"EMPLOYER_CONTRACT": "private.json", "BROWSER_STATE": "profile",
+                         "GEMINI_MODEL": "synthetic"}
+    with create_app(config).test_client() as client:
+        start = client.post("/api/scan", headers=AUTH)
+        run = _wait(client, start.headers["Location"])
+        assert run["status"] == "partial"
+        assert run["collection_counts"] == {"discovered": 1}
 
 
 def test_scan_runs_bundle_and_reuses_saved_records(settings, tmp_path):

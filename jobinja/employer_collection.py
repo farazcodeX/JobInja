@@ -267,6 +267,7 @@ def collect_employer(
     hr_share: Path | None = None,
     validate_scope: Callable | None = None,
     seen: set | None = None,
+    reused: set | None = None,
     max_resume_bytes: int = 20 * _MIB,
     max_expanded_docx_bytes: int = 100 * _MIB,
 ) -> Path:
@@ -291,7 +292,7 @@ def collect_employer(
                     return collect_and_report(
                         items, provider=provider, write_csv=True, require_current_source=True,
                         skip_completed_downloads=skip_completed_downloads, evaluation_block=evaluation_block,
-                        hr_share=hr_share, validate_scope=validate_scope, seen=seen,
+                        hr_share=hr_share, validate_scope=validate_scope, seen=seen, reused=reused,
                         store=JsonApplicationStore(data_dir / "applications.json",
                                                    legacy_employer_id=legacy_employer_id),
                         resume_root=data_dir / "resumes", report_path=data_dir / "report.xlsx",

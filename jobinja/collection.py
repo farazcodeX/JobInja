@@ -88,7 +88,7 @@ def _evaluation_block(record, rubric: JobRubric | None, provider_block: str | No
 
 
 def _process_items(items, run, resume_root, provider, require_current_source,
-                   skip_completed_downloads, evaluation_block, seen):
+                   skip_completed_downloads, evaluation_block, seen, reused):
     for item in items:
         key = item.application.key
         record, _ = run.register(item.application)
@@ -102,6 +102,8 @@ def _process_items(items, run, resume_root, provider, require_current_source,
             archived_digest = active.stem.rpartition("-")[2]
             reuse = bool(re.fullmatch(r"[a-f0-9]{64}", archived_digest)
                          and file_digest(active) == archived_digest)
+            if reuse and reused is not None:
+                reused.add(key)
         if (skip_completed_downloads and not item.reuse_verified_original
                 and record.checkpoint in {Checkpoint.EVALUATED, Checkpoint.EXPORTED}
                 and record.current_evaluation is not None
@@ -197,6 +199,7 @@ def collect_and_report(
     hr_share: Path | None = None,
     validate_scope: Callable[[tuple], None] | None = None,
     seen: set | None = None,
+    reused: set | None = None,
 ) -> Path:
     """Process, export and optionally publish one consistent saved snapshot."""
     resume_root = resume_root.resolve()
@@ -205,7 +208,7 @@ def collect_and_report(
         resume_root.mkdir(parents=True, exist_ok=True)
         try:
             _process_items(items, run, resume_root, provider, require_current_source,
-                           skip_completed_downloads, evaluation_block, seen)
+                           skip_completed_downloads, evaluation_block, seen, reused)
         except EmployerAuthenticationRequired:
             if seen:
                 try:

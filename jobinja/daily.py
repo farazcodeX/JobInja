@@ -1,5 +1,6 @@
 """Run the same employer scan from the dashboard or the scheduled API."""
 import os
+from dataclasses import replace
 from pathlib import Path
 
 from jobinja.browser_agent import BrowserContract, EmployerBrowser, chromium
@@ -9,7 +10,7 @@ from jobinja.intake_errors import IncompleteIntake
 from jobinja.scans import summarize_scan
 from jobinja.private_directory import private_directory
 from jobinja.publication import publish as publish
-from jobinja.storage import JsonApplicationStore, jobinja_key
+from jobinja.storage import Checkpoint, JsonApplicationStore, jobinja_key
 
 
 def run_daily(data_dir, contract_path, state_dir, provider=None, shared=None, *,
@@ -50,6 +51,7 @@ def run_daily(data_dir, contract_path, state_dir, provider=None, shared=None, *,
             raise IncompleteIntake("Review new or missing employer postings.")
 
     seen = set()
+    reused = set()
     with chromium(state, executable_path=os.getenv("JOBINJA_CHROMIUM"), headless=True) as (context, page):
         agent = EmployerBrowser(context, page, contract)
         agent.sign_in(employer_credentials)
@@ -57,6 +59,14 @@ def run_daily(data_dir, contract_path, state_dir, provider=None, shared=None, *,
             lambda: agent, data_dir=data, rubrics=contract.navigation.approved_rubrics,
             provider=provider, employer_id=employer_id, legacy_employer_id=legacy_employer_id,
             skip_completed_downloads=resume, evaluation_block=evaluation_block,
-            hr_share=Path(shared) if shared else None, validate_scope=validate_scope, seen=seen,
+            hr_share=Path(shared) if shared else None, validate_scope=validate_scope, seen=seen, reused=reused,
         )
-    return summarize_scan(store.records(), data / "resumes", seen)
+    records = store.records()
+    counts = {
+        "discovered": len(agent.observed_applicants),
+        "transfers_completed": agent.downloads_completed,
+        "reused": len(reused),
+        "download_issues": sum(record.application.key in seen and record.issue is not None
+                               and record.checkpoint == Checkpoint.DISCOVERED for record in records),
+    }
+    return replace(summarize_scan(records, data / "resumes", seen), collection_counts=counts)

@@ -2,6 +2,7 @@
 
 from collections import Counter
 from collections.abc import Callable
+from datetime import UTC, datetime
 import hashlib
 from hmac import compare_digest
 import json
@@ -60,6 +61,7 @@ def create_app(
         LEGACY_EMPLOYER_ID=os.getenv("JOBINJA_LEGACY_EMPLOYER_ID"),
         GEMINI_MODEL=os.getenv("JOBINJA_GEMINI_MODEL"),
         OPENAI_MODEL=os.getenv("JOBINJA_OPENAI_MODEL"),
+        BROWSER_AI_AUTHORIZED=os.getenv("JOBINJA_BROWSER_AI_AUTHORIZED") == "1",
     )
     if config:
         app.config.update(config)
@@ -88,7 +90,9 @@ def create_app(
     def process_scan(*, resume: bool = False) -> ScanOutcome:
         provider = None
         block = None
-        if gemini:
+        if contract and not app.config["BROWSER_AI_AUTHORIZED"]:
+            block = "External evaluation of employer CVs awaits explicit HR authorization."
+        elif gemini:
             try:
                 provider = GeminiProvider(gemini)
             except EvaluationError:
@@ -203,11 +207,26 @@ def create_app(
     @app.get("/api/applications/<application_id>")
     def application_details(application_id):
         record = find_record(application_id)
-        available = resolve_archived_resume(resume_root, record.resume_path) is not None
+        path = resolve_archived_resume(resume_root, record.resume_path)
+        resume_metadata = None
+        if path is not None:
+            try:
+                saved = path.stat()
+            except FileNotFoundError:
+                path = None
+            else:
+                resume_metadata = {
+                    "file_type": path.suffix[1:].upper(),
+                    "size_bytes": saved.st_size,
+                    "archived_at": datetime.fromtimestamp(saved.st_mtime, UTC).isoformat(),
+                }
         issue = record.review_issue
         evaluation = record.current_evaluation
         return jsonify(
-            **_summary(record, resume_available=available),
+            **_summary(record, resume_available=path is not None),
+            employer_id=record.application.employer_id,
+            source_application_id=record.application.application_id,
+            resume_metadata=resume_metadata,
             job_description=record.application.job_description,
             evaluation=evaluation.model_dump(mode="json", exclude={"application_key", "rubric_fingerprint"})
             if evaluation else None,
@@ -215,13 +234,13 @@ def create_app(
             intake_methods=record.intake_methods,
             issue=issue.model_dump() if issue else None,
             resume_url=url_for("download_resume", application_id=application_id)
-            if available else None,
+            if path is not None else None,
         )
 
     @app.post("/api/scan")
     def start_scan():
         if scan is None and not manifest and not contract:
-            abort(503, "Configure JOBINJA_MANIFEST before starting a scan.")
+            abort(503, "Configure a manifest or an approved employer browser contract before starting a scan.")
         try:
             run, started = runs.start(
                 scan if scan is not None else process_scan,
