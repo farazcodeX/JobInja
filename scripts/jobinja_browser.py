@@ -16,6 +16,7 @@ try:
 
     from jobinja.browser_agent import BrowserAccessError, BrowserContract, EmployerBrowser, PANEL, chromium, open_page
     from jobinja.credentials import CredentialError, employer_credentials
+    from jobinja.evaluation import NO_PROVIDER_EVALUATION_BLOCK
     from jobinja.browser_pilot import PilotInput, collect_clicked_resume
     from jobinja.employer_collection import (
         EmployerAuthenticationRequired, EmployerCollectionError, collect_employer,
@@ -169,6 +170,7 @@ def run() -> int:
                     lambda: agent, data_dir=data_dir, rubrics=contract.navigation.approved_rubrics,
                     employer_id=contract.employer_id or employer_id,
                     legacy_employer_id=os.getenv("JOBINJA_LEGACY_EMPLOYER_ID"),
+                    evaluation_block=NO_PROVIDER_EVALUATION_BLOCK,
                 )
                 records = JsonApplicationStore(
                     data_dir / "applications.json",
