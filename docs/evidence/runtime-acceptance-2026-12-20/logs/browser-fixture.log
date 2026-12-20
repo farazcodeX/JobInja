@@ -1,0 +1,5 @@
+PASS 1440x900: modules, applicant and scan detail dialogs, report action, and no overflow
+PASS 1280x800: modules, applicant and scan detail dialogs, report action, and no overflow
+PASS 768x1024: modules, applicant and scan detail dialogs, report action, and no overflow
+PASS 375x812: modules, applicant and scan detail dialogs, report action, and no overflow
+All synthetic browser product-shell checks passed.
