@@ -1,0 +1,39 @@
+{
+  "kind": "synthetic_frontend_fixture_only",
+  "production_api_benchmark": false,
+  "synthetic_total_rows": 5000,
+  "page_limit": 50,
+  "repeats": 5,
+  "results": [
+    {
+      "viewport": "1440x900",
+      "dashboard_ready_ms_median": 392.17,
+      "dashboard_ready_ms_samples": [660.15, 392.17, 402.14, 371.1, 374.29],
+      "api_request_count": 5,
+      "api_payload_bytes": {"/api/dashboard": 153, "/api/applications": 11944, "/api/export": 0, "/api/scan/status": 17, "/api/scans": 12},
+      "horizontal_overflow_px": 0,
+      "rendered_rows": 50,
+      "scan_start_requests": 0
+    },
+    {
+      "viewport": "768x1024",
+      "dashboard_ready_ms_median": 344.45,
+      "dashboard_ready_ms_samples": [329.28, 333.13, 400.54, 364.07, 344.45],
+      "api_request_count": 5,
+      "api_payload_bytes": {"/api/dashboard": 153, "/api/applications": 11944, "/api/export": 0, "/api/scan/status": 17, "/api/scans": 12},
+      "horizontal_overflow_px": 0,
+      "rendered_rows": 50,
+      "scan_start_requests": 0
+    },
+    {
+      "viewport": "390x844",
+      "dashboard_ready_ms_median": 322.15,
+      "dashboard_ready_ms_samples": [308.49, 315.3, 398.4, 327.75, 322.15],
+      "api_request_count": 5,
+      "api_payload_bytes": {"/api/dashboard": 153, "/api/applications": 11944, "/api/export": 0, "/api/scan/status": 17, "/api/scans": 12},
+      "horizontal_overflow_px": 0,
+      "rendered_rows": 50,
+      "scan_start_requests": 0
+    }
+  ]
+}
