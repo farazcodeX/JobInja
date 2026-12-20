@@ -1,0 +1,213 @@
+{
+  "date": "2026-12-20",
+  "source_archive": {
+    "name": "JobInja-Final-Acceptance-Source-2026-12-19.zip",
+    "sha256": "229052f4a6493d50f7ace10012dc1d10cf785c1c41d55e02d7781a11bf6d57ee",
+    "bytes": 487943,
+    "entries": 120,
+    "zip_test": null
+  },
+  "evidence_archive": {
+    "name": "JobInja-Final-Acceptance-Evidence-2026-12-19.zip",
+    "sha256": "462002a0ccb6e3a0f47eba8600a0e42a08993e66a2a1c692b0cee79a47969c73",
+    "bytes": 70934,
+    "entries": 23,
+    "zip_test": null
+  },
+  "git": {
+    "branch": "feat/jobinja-full-product-completion",
+    "head_before_acceptance_commit": "76e8e68325d5e348856786e11fda1e29d2ebb6ff",
+    "remote_configured": false,
+    "initial_worktree_clean": true
+  },
+  "runtime": {
+    "platform": "Linux x86_64 glibc 2.41",
+    "python": "3.13.5",
+    "packages": {
+      "Flask": null,
+      "Werkzeug": null,
+      "blinker": null,
+      "pydantic": "2.13.5",
+      "PyMuPDF": "1.26.7",
+      "python-docx": "1.2.0",
+      "openpyxl": "3.1.5",
+      "pytest": "9.0.2",
+      "playwright": "1.57.0",
+      "coverage": "7.13.3",
+      "openai": null,
+      "gunicorn": null,
+      "Jinja2": "3.1.6",
+      "itsdangerous": "2.2.0",
+      "click": "8.1.8"
+    },
+    "flask_startup": "blocked",
+    "startup_error": "ModuleNotFoundError: No module named flask",
+    "http_server_started": false,
+    "http_200_verified": false,
+    "http_check": {
+      "url": "http://127.0.0.1:3000/",
+      "status": "000",
+      "curl_error": "connection refused; no server listening"
+    }
+  },
+  "dependency_recovery": {
+    "wheelhouse_found": false,
+    "wheel_files_found": 0,
+    "pip_cache_usable": false,
+    "apt_package_indexes_available": false,
+    "pypi_dns": "failed: temporary failure in name resolution",
+    "direct_download": "container.download request to pypi.org failed",
+    "alternate_python_interpreters": [
+      "/opt/pyvenv/bin/python",
+      "/opt/pyvenv-python-tool/bin/python",
+      "/opt/terminal-server/pyvenv/bin/python",
+      "/usr/bin/python3.13"
+    ],
+    "all_alternates_lacked_flask_and_werkzeug": true
+  },
+  "remote_environment_check": {
+    "railway_project": "JobInja",
+    "environments": [
+      "production"
+    ],
+    "services": [
+      "jobinja-flask"
+    ],
+    "development_environment_available": false,
+    "changes_made": false
+  },
+  "tests": {
+    "full_collection": {
+      "collected": 198,
+      "collection_errors": 1,
+      "error": "tests/test_api.py import fails because Flask is missing",
+      "api_test_functions_blocked": 32
+    },
+    "dependency_independent": {
+      "passed": 196,
+      "failed": 0,
+      "skipped": 1,
+      "deselected": 1
+    },
+    "browser_fixture": {
+      "passed": true,
+      "viewports": [
+        "1440x900",
+        "1280x800",
+        "768x1024",
+        "375x812"
+      ],
+      "playwright": "1.57.0",
+      "chromium": "/usr/bin/chromium",
+      "api_mode": "stubbed synthetic fixture"
+    },
+    "static": {
+      "compileall": "passed",
+      "node_check": "passed",
+      "bash_syntax": "passed"
+    },
+    "full_pytest": {
+      "exit_code": 2,
+      "reason": "collection stopped at tests/test_api.py import failure; no full-suite pass claimed"
+    },
+    "launcher_static": {
+      "passed": 3,
+      "failed": 0,
+      "native_windows_executed": false
+    }
+  },
+  "browser_fixture_fix": {
+    "issue": "tablet viewport assertion raced asynchronous scan-detail response",
+    "fix": "wait for run ID to appear in detail body before asserting",
+    "all_viewports_pass_after_fix": true
+  },
+  "demo_pipeline": {
+    "invocations": 2,
+    "persisted_records": 2,
+    "record_sources": [
+      "fixture"
+    ],
+    "resume_files": [
+      {
+        "name": "0a13c5e59773d6af55e66d0c89bdd6cf2461bdbd9e7a9067da37beb415e2f0ab.docx",
+        "bytes": 36621,
+        "sha256": "9f5c9e32ee537eb67e51cea62ffd1ad8f22dad2c03e660781111bab121885976"
+      },
+      {
+        "name": "13f31a564a7575f4190db99005f2cb5d2821f5512b8084d111845f6a7e13c47b.pdf",
+        "bytes": 829,
+        "sha256": "4e6538deaeb0c343f140798e5a8a0278e855f082cd4673cdcdace43e6d64688b"
+      }
+    ],
+    "workbook": {
+      "sheet": "درخواست‌ها",
+      "rows_including_header": 3,
+      "columns": 11,
+      "hyperlinks": [
+        {
+          "cell": "C2",
+          "target": "resumes/13f31a564a7575f4190db99005f2cb5d2821f5512b8084d111845f6a7e13c47b.pdf"
+        },
+        {
+          "cell": "C3",
+          "target": "resumes/0a13c5e59773d6af55e66d0c89bdd6cf2461bdbd9e7a9067da37beb415e2f0ab.docx"
+        }
+      ],
+      "sha256": "8d478858ad775cb822db1ed66b109703ef73b3efcea6203267cb8f4d1c44c31e"
+    },
+    "all_hyperlinks_resolve_inside_demo_archive": true,
+    "duplicate_records_after_second_run": 0,
+    "flask_restart_persistence": "not tested because Flask unavailable"
+  },
+  "screenshots": {
+    "live_screenshots": 0,
+    "requested": 11,
+    "reason": "actual Flask server unavailable; fixture output is not counted"
+  },
+  "production_safety": {
+    "jobinja_real_session_accessed": false,
+    "real_cvs_processed": false,
+    "gemini_calls": 0,
+    "railway_modified": false,
+    "n8n_workflow_active": false,
+    "production_schedule_enabled": false,
+    "production_scans_started": false,
+    "production_data_modified": false
+  },
+  "clean_room_release_candidate": {
+    "fresh_extraction": true,
+    "python_compileall": "passed",
+    "javascript_check": "passed",
+    "posix_launcher_syntax": "passed",
+    "dependency_independent_pytest": {
+      "passed": 196,
+      "skipped": 1,
+      "deselected": 1,
+      "failed": 0
+    },
+    "browser_fixture": {
+      "passed": true,
+      "viewports": [
+        "1440x900",
+        "1280x800",
+        "768x1024",
+        "375x812"
+      ],
+      "api_mode": "stubbed synthetic fixture"
+    },
+    "demo_cli_pipeline": {
+      "first_run_exit": 0,
+      "second_run_exit": 0,
+      "fixture_records": 2,
+      "resume_files": 2,
+      "workbook_rows_including_header": 3,
+      "workbook_columns": 11,
+      "relative_hyperlinks": 2,
+      "duplicates_after_repeat": 0
+    },
+    "limitations": [
+      "Flask-backed server and HTTP endpoints remain blocked by missing Flask/Werkzeug and Pydantic mismatch.",
+      "No live screenshots or Flask process-restart acceptance."
+    ]
+  }
+}
