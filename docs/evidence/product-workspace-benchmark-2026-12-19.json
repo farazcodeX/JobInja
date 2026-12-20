@@ -1,0 +1,113 @@
+{
+  "kind": "synthetic_frontend_fixture_only",
+  "date": "2026-12-19",
+  "production_api_benchmark": false,
+  "environment": {
+    "python": "3.13.5",
+    "playwright": "1.57.0",
+    "browser": "/usr/bin/chromium"
+  },
+  "dataset": {
+    "synthetic_applications": 5000,
+    "page_limit": 50,
+    "repeats_per_viewport": 5
+  },
+  "results": [
+    {
+      "viewport": "1440x900",
+      "repeats": 5,
+      "dashboard_ready_ms_median": 408.05,
+      "dashboard_ready_ms_samples": [
+        703.39,
+        408.05,
+        362.18,
+        435.93,
+        376.89
+      ],
+      "api_request_count": 5,
+      "api_payload_bytes": {
+        "/api/dashboard": 153,
+        "/api/applications": 11944,
+        "/api/export": 0,
+        "/api/scan/status": 17,
+        "/api/scans": 12
+      },
+      "api_fixture_handler_ms_median": {
+        "/api/dashboard": 0.3,
+        "/api/applications": 2.3,
+        "/api/export": 0,
+        "/api/scan/status": 0.1,
+        "/api/scans": 0.1
+      },
+      "horizontal_overflow_px": 0,
+      "rendered_rows": 50,
+      "scan_start_requests": 0
+    },
+    {
+      "viewport": "768x1024",
+      "repeats": 5,
+      "dashboard_ready_ms_median": 330.56,
+      "dashboard_ready_ms_samples": [
+        391.1,
+        330.56,
+        331.19,
+        296.36,
+        301.47
+      ],
+      "api_request_count": 5,
+      "api_payload_bytes": {
+        "/api/dashboard": 153,
+        "/api/applications": 11944,
+        "/api/export": 0,
+        "/api/scan/status": 17,
+        "/api/scans": 12
+      },
+      "api_fixture_handler_ms_median": {
+        "/api/dashboard": 0.3,
+        "/api/applications": 1.8,
+        "/api/export": 0,
+        "/api/scan/status": 0,
+        "/api/scans": 0
+      },
+      "horizontal_overflow_px": 0,
+      "rendered_rows": 50,
+      "scan_start_requests": 0
+    },
+    {
+      "viewport": "390x844",
+      "repeats": 5,
+      "dashboard_ready_ms_median": 327.82,
+      "dashboard_ready_ms_samples": [
+        298.13,
+        337.18,
+        327.82,
+        319.26,
+        407.04
+      ],
+      "api_request_count": 5,
+      "api_payload_bytes": {
+        "/api/dashboard": 153,
+        "/api/applications": 11944,
+        "/api/export": 0,
+        "/api/scan/status": 17,
+        "/api/scans": 12
+      },
+      "api_fixture_handler_ms_median": {
+        "/api/dashboard": 0.2,
+        "/api/applications": 1.4,
+        "/api/export": 0,
+        "/api/scan/status": 0,
+        "/api/scans": 0
+      },
+      "horizontal_overflow_px": 0,
+      "rendered_rows": 50,
+      "scan_start_requests": 0
+    }
+  ],
+  "limitations": [
+    "The frontend was loaded into a local browser fixture with stubbed API responses.",
+    "No Flask request latency or persistence performance was measured.",
+    "No production, Railway, employer account, or real applicant data was used.",
+    "The scan-start endpoint was intentionally never called."
+  ]
+}
