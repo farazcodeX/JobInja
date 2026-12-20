@@ -74,7 +74,7 @@ before enabling evaluation of real resumes.
 
 ## Reproduce the offline verification
 
-From the repository root with Python 3.12 and an activated virtual environment:
+From the repository root with Python 3.13 and an activated virtual environment:
 
 ```sh
 python -m pip install -r requirements-verification.txt

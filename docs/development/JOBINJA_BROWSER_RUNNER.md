@@ -4,7 +4,7 @@ Run the browser on an approved workstation that can reach the employer panel. Au
 
 ## Operator setup
 
-On Linux, use Python 3.12 and run these commands from the repository root:
+On Linux, use Python 3.13 and run these commands from the repository root:
 
 ```sh
 python -m venv .venv
