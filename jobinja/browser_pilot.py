@@ -13,7 +13,7 @@ from jobinja.collection import file_digest
 from jobinja.employer_collection import (
     EmployerApplicant, EmployerPosting, EmployerResume, Page, ResumeTransfer, collect_employer,
 )
-from jobinja.evaluation import JobRubric
+from jobinja.evaluation import JobRubric, NO_PROVIDER_EVALUATION_BLOCK
 from jobinja.resume import resolve_archived_resume
 from jobinja.storage import JsonApplicationStore, jobinja_key
 
@@ -91,6 +91,7 @@ def collect_clicked_resume(
         report = collect_employer(
             lambda: session, data_dir=data_dir, rubrics={selection.rubric.job_id: selection.rubric},
             employer_id=selection.employer_id,
+            evaluation_block=NO_PROVIDER_EVALUATION_BLOCK,
         )
         records = JsonApplicationStore(data_dir / "applications.json").records()
         record = next(

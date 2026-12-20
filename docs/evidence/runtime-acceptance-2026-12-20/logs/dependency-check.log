@@ -1,0 +1,4 @@
+Demo Mode dependency validation failed:
+ - Flask: missing (required 3.1.3)
+ - Werkzeug: missing (required 3.1.9)
+ - pydantic: installed 2.13.5, required 2.14.4

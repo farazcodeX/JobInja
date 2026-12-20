@@ -1,5 +1,7 @@
 # Daily employer pipeline deployment and evidence
 
+> Historical handoff context. The recovered project archive contains no `.git` metadata, so its branch, PR, and commit references below are not independently verifiable against the current local source snapshot. Do not infer current production deployment state from this document.
+
 > [The December 7 pilot evidence](evidence/README.md) records the later successful browser-assisted collection and local replay of 15 real résumés. The deployment requirements below still apply to cloud and unattended runs.
 
 ## Baseline and release decision
@@ -14,7 +16,7 @@ On December 7 both public roots returned CONNECT 200, TLS 1.3 and HTTP 200 HTML.
 
 No public official employer API contract was verified. Ask Jobinja support about authorized API access, permissions, pagination, stable IDs, read-status side effects, download limits and repeated access. No private endpoint is assumed.
 
-Use Python 3.12 and install requirements-browser.txt plus python -m playwright install chromium. Use the same service identity throughout. Follow [the browser guide](development/JOBINJA_BROWSER_RUNNER.md). Complete challenges visibly. Confirm the protected route and a unique signed-in marker. The login fields, posting links, IDs, next controls, description, applicant lists, download actions and filenames remain unverified on the real site. Keep the contract outside Git. The adapter keeps employer navigation on the panel origin and supports PDF/DOCX downloads from the panel and explicitly verified download origins. Its automatic sign-in uses a single same-origin POST form. Use manual login for multi-step flows. Inspect a permitted test posting before any broad scan. Stop if opening a CV changes application state unexpectedly.
+Use Python 3.13 and install requirements-browser.txt plus python -m playwright install chromium. Use the same service identity throughout. Follow [the browser guide](development/JOBINJA_BROWSER_RUNNER.md). Complete challenges visibly. Confirm the protected route and a unique signed-in marker. The login fields, posting links, IDs, next controls, description, applicant lists, download actions and filenames remain unverified on the real site. Keep the contract outside Git. The adapter keeps employer navigation on the panel origin and supports PDF/DOCX downloads from the panel and explicitly verified download origins. Its automatic sign-in uses a single same-origin POST form. Use manual login for multi-step flows. Inspect a permitted test posting before any broad scan. Stop if opening a CV changes application state unexpectedly.
 
 Use the README environment table. Set a private 0700 data directory and separate browser state. Leave JOBINJA_MANIFEST unset. Match each approved posting ID to HR's description and weights. Configure the optional description marker to detect changes. Unmatched posting sets leave the run partial and the shared workbook unchanged. Review outputs even on failure. Browser retries reuse a digest-verified archive when the application record is clear of review issues. Authorize and verify any request to refresh a previously archived original. Unverified or invalid originals may require a new transfer. Restore or correct it and rerun. Historical scores need explicit review when rubrics change.
 
@@ -42,7 +44,7 @@ Keep JobInja Daily Applicant Scan inactive until the owner confirms the target i
 
 ### Launch Flask on a production host
 
-Use a Linux service with Python 3.12, one replica, and a persistent writable volume. Gunicorn runs one Flask worker with concurrent HTTP handling. Start it from the repository root using the following build and start commands:
+Use a Linux service with Python 3.13, one replica, and a persistent writable volume. Gunicorn runs one Flask worker with concurrent HTTP handling. Start it from the repository root using the following build and start commands:
 
 ```bash
 python -m pip install -r requirements-production.txt
@@ -85,7 +87,7 @@ python scripts/jobinja_browser.py status --contract $env:JOBINJA_EMPLOYER_CONTRA
 
 The first visible sign-in can save a profile before the protected route and marker are known. With no contract this command reports that authentication is unverified. In the visible browser inspect the protected page, postings and applicants controls on the approved account. Save the verified private contract. Role with accessible name, exact label and test ID are supported. Add the observed empty-state marker if available. Current pagination requires a navigable link. Adapt the portal adapter if the observed controls use another mechanism.
 
-Automatic sign-in can read JOBINJA_USERNAME and JOBINJA_PASSWORD from the runtime. To use the authorized brief, point JOBINJA_CREDENTIAL_DOCX to a private copy outside Git. Environment credentials take precedence as a pair. The browser only requests them when it finds the expected same-origin login form. The visible login path remains available after session expiration or a verification prompt. Never share the profile or brief.
+Automatic sign-in can read JOBINJA_USERNAME and JOBINJA_PASSWORD only from secure runtime environment injection. Document-based credential loading is disabled; remove any legacy document-source setting. Interactive operator sign-in uses a visible browser and a password prompt. The browser only requests environment credentials when it finds the expected same-origin login form. The visible login path remains available after session expiration or a verification prompt. Never share the browser profile or credentials.
 
 For the first scheduled trial, use an isolated JOBINJA_DATA_DIR. Configure approved_applicants in the private contract as a map from each configured posting ID to its exact allowed applicant IDs. Include matching posting rubrics. This scope is enforced on every scan, including the schedule. A scan reports a partial outcome when an approved record is missing and leaves any optional shared workbook untouched. Use an approved test CV for the Gemini probe before authorizing a real CV evaluation. An opt-in probe uses synthetic Persian text and checks the actual structured response.
 
@@ -142,3 +144,45 @@ Phase 2 verification on December 8, 2026 in Tehran:
 | Release and dashboard | Manifest-to-Excel acceptance, n8n 2.50.7 polling and timeout handling, and dashboard/download checks at 1440 × 900, 768 × 1024, and 375 × 812 passed with synthetic data. |
 | Public Jobinja connectivity | The credential-free proxy probe reached the public panel with CONNECT 200, TLS 1.3, and HTTP 200 HTML. Chromium's separate public navigation probe stopped at a network error before authentication. |
 | Authorized live CV acceptance | Blocked. This environment had no authorized saved employer profile, private UI contract, or approved posting/application scope. No authenticated Jobinja request or original CV validation was performed for Phase 2. |
+
+## Optimization sprint: backup, cache, paging and acceptance
+
+### Verified backup and isolated restore
+
+Set `JOBINJA_BACKUP_DIR` to a mounted directory **outside** `JOBINJA_DATA_DIR`. Run from the repository root:
+
+```bash
+python scripts/jobinja_backup.py backup --data-dir "$JOBINJA_DATA_DIR" --destination "$JOBINJA_BACKUP_DIR"
+python scripts/jobinja_backup.py verify /path/to/jobinja-backup/backup.zip
+python scripts/jobinja_backup.py restore /path/to/jobinja-backup/backup.zip /tmp/jobinja-restore-check
+```
+
+The backup process obtains the same application and scan locks used by the writers; if either writer is active, it exits without publishing a partial archive. It snapshots regular persistent files, detects source changes while copying, writes an internal per-file SHA-256 manifest, checks ZIP CRCs and every file digest, and publishes a unique backup directory without replacing an earlier backup. `.env*`, credential/token/secret/browser/session/contract paths, temporary download suffixes, log/temp directories and lock files are excluded. Do not place API keys or browser profiles in the persistent data directory. `metadata.json` records the archive size, SHA-256, file count, verification status, commit/version where available, and whether the destination device differs from the application-data device.
+
+`verify` requires the adjacent `backup.zip.sha256` sidecar. `restore` rejects unsafe paths, symlinks, duplicate entries, checksum failures and existing destinations; it writes to a new isolated directory and verifies the restored tree before publishing that directory. Inspect the restored JSON state, CV count, workbook and file hashes before planning any recovery. A verified backup on the same filesystem/volume is not off-volume disaster recovery. The utility does not upload data; an operator must provision and mount an independent destination. The current Railway workspace previously reported no volume backups and does not permit Railway manual backup/schedules on its current plan, so this application-level utility must be executed and its destination independently checked before any production-backup claim is made.
+
+### Gemini cache and usage
+
+The API requires `JOBINJA_RUBRIC_APPROVALS` to identify a private JSON registry that binds the exact job ID, rubric version, `JobRubric.fingerprint`, provider and model to an HR approver and timezone-aware approval timestamp. A missing, invalid or stale approval blocks external evaluation while preserving intake and saved checkpoints. Browser-mode evaluation also requires the separate `JOBINJA_BROWSER_AI_AUTHORIZED=1` real-CV transfer gate. See [HR approval](HR_EVALUATION_APPROVAL.md) for the registry schema and fingerprint calculation. The API wraps the Gemini provider with a bounded private SQLite cache at `JOBINJA_DATA_DIR/gemini-evaluation-cache.sqlite3`. Cache identity includes employer scope, provider/model, a hash of the complete redacted CV-plus-rubric payload, and the instruction-prompt hash. A different employer, CV, rubric version/content, model or prompt cannot reuse the result. Unscoped calls bypass the cache. Only schema-valid provider assessments are cached; failures and malformed responses are not. The cache stores output evidence and is therefore sensitive HR data even though it does not store raw CV request text. Protect it with the same filesystem permissions and retention controls as application records. `JOBINJA_GEMINI_CACHE_MAX_ENTRIES` bounds entry count (default 1000). When Gemini supplies `usageMetadata`, the service logs model, duration and prompt/output/total token counts without logging CV content or credentials. No before/after production token reduction is claimed until comparable authorized measurements exist.
+
+### Dashboard and API
+
+`GET /api/applications` accepts `limit` from 1 to 100 (default 50) and non-negative `offset`; response fields include filtered `total`, `has_more`, and the distinct `job_titles` list. Filtering and score ordering are applied before slicing; only the current page checks archived-file availability. The dashboard requests one page at a time and reuses the first page fetched during initial refresh. All `/api/*` routes, including application metadata, report and CV downloads, continue to require the exact `Authorization: Bearer <JOBINJA_API_TOKEN>` header. Responses remain `Cache-Control: no-store`.
+
+### n8n authentication and polling
+
+In n8n, use a Header Auth credential with header name `Authorization` and value `Bearer <JOBINJA_API_TOKEN>` on both **Start Scan** and **Read Scan Status**. Store the token only in Railway Variables and n8n Credentials. Start expects HTTP 202 for a new run or HTTP 409 with the existing active `run_id`; polling must send that exact ID as `run_id` and verify the returned ID matches. `running` is polled, while `completed`, `partial`, `verification_required`, and `failed` are terminal for that attempt. Treat 401/400 as permanent credential/request issues and 408/429/5xx as transient only where the workflow's retry policy allows. The checked-in workflow remains inactive and its 09:00 Asia/Tehran trigger must not be enabled without explicit release approval.
+
+### Browser verification and recovery
+
+The existing browser adapter requires an authorized private browser profile and a verified employer navigation contract. It validates posting/application identity, guards preview-row and dialog targets against shared or changing targets, restricts navigation/download origins, validates PDF/DOCX content and size, and records failures separately from operator verification. When the run becomes `verification_required`, an authorized operator completes the challenge in the normal browser; then start a new scan. Saved checkpoints and digest-verified originals are reused where the identity record is clear. Never bypass CAPTCHA, MFA or access controls, and never report a download as successful until the original has passed document validation and its digest has been archived.
+
+### Production acceptance checklist
+
+- [ ] Execute `backup` to a separately mounted destination; retain the output metadata and confirm `independent_destination: true`.
+- [ ] Run `verify` and `restore` to a new isolated directory; inspect restored records, report and original-file hashes.
+- [ ] Confirm the Gemini cache directory is private and the HR approval flag/rubrics remain unchanged; keep real-CV evaluation opt-in.
+- [ ] Confirm pagination and dashboard layout in supported desktop, tablet and mobile browsers.
+- [ ] From the actual n8n runtime, verify read-only `GET /api/scan/status` returns 401 without auth and 200 with its Header Auth credential; do not start a scan for this check.
+- [ ] For browser acceptance, use only a controlled authorized test posting and operator-assisted verification; confirm canonical identity, original-file signature, size, SHA-256 and repeat-scan reuse.
+- [ ] Keep the n8n workflow inactive and do not deploy, restart, run a real scan, or enable the 09:00 schedule without separate approval.

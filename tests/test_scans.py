@@ -4,6 +4,8 @@ import json
 from threading import Event
 import time
 
+import pytest
+
 from jobinja import scans
 from jobinja.employer_collection import EmployerAuthenticationRequired
 from jobinja.scans import ScanOutcome, ScanRuns
@@ -104,3 +106,55 @@ def test_retry_waits_for_terminal_workers_lock_release(tmp_path, monkeypatch):
         assert finish(second, retry["run_id"])["status"] == "completed"
     finally:
         release.set()
+
+
+def test_history_returns_newest_runs_first_and_bounds_limit(tmp_path):
+    runs = ScanRuns(tmp_path / "scans.json")
+    first, _ = runs.start(lambda: 0)
+    assert finish(runs, first["run_id"])["status"] == "completed"
+    second, _ = runs.start(lambda: ScanOutcome(1, "synthetic_issue"))
+    assert finish(runs, second["run_id"])["status"] == "partial"
+    history = runs.history(limit=2)
+    assert [row["run_id"] for row in history] == [second["run_id"], first["run_id"]]
+    assert runs.history(limit=1)[0]["run_id"] == second["run_id"]
+
+
+def test_history_recovers_orphaned_running_attempt_when_lock_is_free(tmp_path):
+    path = tmp_path / "scans.json"
+    path.write_text(json.dumps({
+        "orphan": {"run_id": "orphan", "status": "running", "started_at": "2026-12-01T10:00:00Z"}
+    }))
+    history = ScanRuns(path).history()
+    assert history[0]["status"] == "partial"
+    assert history[0]["reason_code"] == "worker_interrupted"
+
+
+def test_demo_scan_history_is_source_marked_and_mode_isolated(tmp_path):
+    from jobinja.storage import InvalidStore
+
+    path = tmp_path / "demo-scans.json"
+    demo_runs = ScanRuns(path, source="demo")
+    run, started = demo_runs.start(lambda: 0)
+    assert started
+    completed = finish(demo_runs, run["run_id"])
+    assert completed["source"] == "demo"
+    assert ScanRuns(path, source="demo").history(limit=1)[0]["source"] == "demo"
+    with pytest.raises(InvalidStore, match="synthetic Demo Mode"):
+        ScanRuns(path, source="real").history(limit=1)
+
+
+def test_demo_scan_history_rejects_unmarked_or_real_records(tmp_path):
+    from jobinja.storage import InvalidStore
+
+    path = tmp_path / "scans.json"
+    path.write_text(json.dumps({
+        "real-run": {"run_id": "real-run", "status": "completed", "source": "real"},
+    }), encoding="utf-8")
+    with pytest.raises(InvalidStore, match="synthetic source marker"):
+        ScanRuns(path, source="demo").history(limit=1)
+
+    path.write_text(json.dumps({
+        "legacy-run": {"run_id": "legacy-run", "status": "completed"},
+    }), encoding="utf-8")
+    with pytest.raises(InvalidStore, match="synthetic source marker"):
+        ScanRuns(path, source="demo").history(limit=1)

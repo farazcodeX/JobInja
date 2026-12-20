@@ -1,72 +1,231 @@
 # JobInja
 
-JobInja turns authorized employer CVs into a reviewable hiring worklist. It archives the original files, extracts text, evaluates evidence against a job rubric, and exposes the results in a protected Persian dashboard and an Excel workbook.
+> Start with [local release instructions and verification](docs/LOCAL_ACCEPTANCE.md). Earlier runtime reports and screenshots below describe previous builds.
 
-![JobInja dashboard with synthetic applications](docs/evidence/live-dashboard.png)
+JobInja is a Persian-first HR workspace for collecting authorized Jobinja applications, archiving original CVs, reviewing evidence-based evaluations, and preparing Excel reports for human recruiters.
 
-## Run the demo
+The application keeps its existing Flask, Playwright, JSON storage, Gemini/OpenAI provider, Excel, and n8n architecture. The web workspace is a lightweight HTML/CSS/vanilla-JavaScript frontend. The supplied NOCTA guide is applied only as transferable design/accessibility standards; the supplied Resume Agent specification is mapped to the existing intake, evaluation, and reporting pipeline.
 
-Use Python 3.12 or later. These shell commands start the local dashboard with synthetic applications and no external model calls.
+## Product and runtime documentation
+
+- [Product documentation and walkthrough](docs/product/README.md)
+- [Live screenshot catalog](docs/product/SCREENSHOT_CATALOG.md)
+- [Dependency recovery report](docs/development/DEPENDENCY_RECOVERY_REPORT.md)
+- [Runtime recovery and acceptance report](docs/product/RUNTIME_ACCEPTANCE_REPORT.md)
+- [Historical machine-readable acceptance evidence](docs/evidence/runtime-acceptance-2026-12-20/README.md)
+- [Adopted UI/UX and accessibility standard](docs/design/JOBINJA_UI_UX_STANDARD.md)
+- [Resume Agent requirements traceability](docs/requirements/RESUME_AGENT_TRACEABILITY.md)
+
+## What the application provides
+
+- **Overview:** applicant and evaluation counts, latest scan status, and workflow shortcuts.
+- **Applicants:** search, job/processing/recruitment-stage filters, pagination, applicant details, CV metadata, evidence, internal HR notes, and private CV downloads.
+- **Recruitment postings:** a posting list derived from imported job identities, with applicant counts and latest application dates. Active/closed state is explicitly shown as unavailable when the source does not provide it.
+- **Recruitment pipeline:** a persistent HR-owned stage per applicant (new, reviewing, shortlisted, rejected, hired, on hold, or needs HR review), separate from the technical CV-processing checkpoint.
+- **Scan history:** persisted scan attempts, partial results, verification requirements, and failure reasons.
+- **Evaluation review:** evaluation status and rubric version/fingerprint, with HR approval status. Approval registry schema v2 binds each approval to the exact employer ID as well as posting, rubric fingerprint/version, provider, and model.
+- **Reports:** generate and download the Excel worklist. Scores whose current approval is missing, expired, revoked, or mismatched are omitted.
+- **System status:** safe configuration indicators for storage, archive, evaluation provider, HR rubric, browser contract, backup destination, and n8n. A configured indicator does not imply a live connectivity test.
+
+All real applicant data and original CVs remain in the configured private data directory. Evaluation summaries and scores support human review; they are not automatic hiring decisions.
+
+See [the 20 December 2026 product-extension release-candidate report](docs/RELEASE_CANDIDATE_2026-12-20.md) for implemented scope, verification evidence, and remaining runtime acceptance blockers.
+
+## Start the isolated Demo Mode
+
+Demo Mode is the recommended first run and presentation path. It uses synthetic applicants and locally generated PDF/DOCX examples. It does not call Jobinja, Gemini, OpenAI, or n8n and cannot access real-mode application records. It binds only to `127.0.0.1`.
+
+### Windows
+
+1. Install Python 3.13 and enable the Python Launcher.
+2. Double-click `start.bat`.
+3. Wait for the startup message.
+4. Open <http://127.0.0.1:3000>.
+5. Use the sidebar to explore applicants, recruitment postings, the HR pipeline, scan history, evaluations, reports, and system status.
+6. Press `Ctrl+C` in the terminal window to stop the server.
+
+The launcher creates `.venv` only when it does not exist. It checks every exact Demo Mode package pin, reports missing or mismatched distributions by name, and installs only when validation fails. It does not reinstall packages on every launch. The launcher also refuses to start a second local server when port 3000 is occupied. If a local `wheelhouse/` directory exists, it installs from that directory without contacting the network.
+
+### Linux / macOS
+
+```bash
+chmod +x start.sh
+./start.sh
+```
+
+Open <http://127.0.0.1:3000> and stop the process with `Ctrl+C`.
+
+### Demo isolation
+
+The default demo data directory is `data/demo`. It is created with per-user private permissions; redirected path components are rejected. The demo runner refuses to start if it detects real-mode application stores, scan history, browser session material, or unrecognized existing files in that directory. Use a new dedicated directory if the safety check refuses startup.
+
+Demo applicants, documents, scores, and workbook content are synthetic. The UI displays a persistent Demo Mode banner. The scan button reruns the synthetic fixture pipeline only. Demo scan history is source-marked and rejects unmarked or real-mode scan records; use a new dedicated demo directory if an older unmarked scan store is present.
+
+## Dependencies
+
+- Python 3.13 is the pinned development target.
+- Demo Mode: `requirements-demo.txt`.
+- Real API runtime: `requirements.txt`.
+- Browser collection: `requirements-browser.txt`.
+- Verification suite: `requirements-verification.txt`.
+
+Install manually:
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-export JOBINJA_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-python -m jobinja.demo --serve --output-dir data/demo
+# Windows PowerShell:
+# .\.venv\Scripts\Activate.ps1
+# Linux/macOS:
+# source .venv/bin/activate
+
+python -m pip install -r requirements-demo.txt
+python scripts/check_demo_environment.py
 ```
 
-Open [the dashboard](http://127.0.0.1:3000), enter the value of `JOBINJA_API_TOKEN` from your shell, and select the scan button. The dashboard shows the latest processing status, application counts, job and status filters, evaluation evidence, and downloads for the workbook and original CVs.
-
-## Use real inputs
-
-| Mode | Setup |
-| --- | --- |
-| Authorized files | Set `JOBINJA_MANIFEST` to a [manifest](docs/IMPORT_MANIFEST.md) with stable posting and application IDs, the approved rubric, and relative résumé paths. |
-| Employer portal | Install `requirements-browser.txt`, then follow the [browser runner guide](docs/development/JOBINJA_BROWSER_RUNNER.md) for Chromium, an authorized browser profile, and a verified employer navigation contract. |
-
-Set `JOBINJA_DATA_DIR` to a private output directory and keep the API token out of Git. The [environment template](.env.example) lists provider and storage settings. Enable a model only after approval for candidate data. Without a configured provider or approved rubric, the scan preserves the CV and extracted text, leaves its score blank, and reports a partial outcome with the reason. An optional `JOBINJA_HR_SHARE` must point to an existing authorized folder and applies to either intake method. Without it, the workbook and originals stay private.
+For an offline workstation, download the exact pinned wheels on a connected machine using the same Python minor version and operating-system/architecture:
 
 ```bash
-python -m flask --app jobinja.api:create_app run --host 127.0.0.1 --port 3000
+python -m pip download --only-binary=:all: --dest wheelhouse -r requirements-demo.txt
 ```
 
-### JobInja CAPTCHA and verification
-
-JobInja can challenge an automated employer session or require sign-in again. A challenge can appear while opening a posting, applicant page, or original CV. When the agent recognizes a verification page, the scan reports `verification_required` and preserves saved checkpoints. An ordinary download denial is reported separately. An authorized operator must complete verification in the normal browser associated with the configured employer profile, then start a new scan. For a run that cannot proceed through the portal, use the authorized manifest input. The [browser runner guide](docs/development/JOBINJA_BROWSER_RUNNER.md) covers the profile and navigation contract.
-
-## n8n
-
-Import [the workflow](workflows/jobinja-daily-scan.json), set its blank API base URL to the authorized Flask origin reachable by n8n, and assign the same Header Auth credential to both HTTP nodes. Use the header `Authorization` with the value `Bearer <JOBINJA_API_TOKEN>`. The workflow polls the persisted run ID through completion, partial processing, verification, or failure. If a request times out, check the execution's run ID or the dashboard for the latest status. Run the manual trigger against a controlled sample before publishing the 09:00 Asia/Tehran schedule.
-
-## Verified pilot
-
-The employer-browser pilot collected 15 real PDFs from one posting. Two local n8n executions finished with zero reported issues, the same 15 application keys, and 15 valid workbook links. Scores came from temporary local keyword rules. Production scheduling and live Gemini scoring still require sign-off.
-
-- [Engineering report and dashboard evidence](docs/evidence/README.md)
-- [Deployment handoff](docs/PRODUCTION_HANDOFF.md)
-- [Architecture](docs/ARCHITECTURE.md)
-
-## Tests
+Transfer `wheelhouse/` to the offline workstation and install without contacting a package index:
 
 ```bash
-python -m pip install -r requirements-dev.txt
-python -m pytest -q
+python -m pip install --no-index --find-links wheelhouse -r requirements-demo.txt
 ```
 
-Run the scheduled acceptance rehearsal with the verification requirements, Chromium, and an isolated n8n 2.50.7 installation.
+For real API and evaluation tests, use the complete pinned sets rather than the Demo Mode subset:
 
 ```bash
 python -m pip install -r requirements-verification.txt
-PYTHONPATH=. python tests/run_scheduled_acceptance.py --chromium /path/to/chromium --n8n /path/to/n8n
+python -m playwright install chromium
 ```
 
-The rehearsal checks the configured 09:00 Asia/Tehran cron, then fires a near-term schedule on a temporary workflow copy. It exercises the real Gemini adapter with a fixture response, compares evidence and weighted scores with synthetic original CVs, and verifies authorized browser downloads of the workbook and both CVs. It requires no live credentials.
+Do not substitute package versions or remove declared dependencies to make tests collect.
 
-For a separate live Gemini probe, inject `GEMINI_API_KEY` and `JOBINJA_GEMINI_MODEL` through the test environment and run:
+## Real mode: authorized configuration only
+
+Real mode is separate from Demo Mode. It requires a private API token and an explicitly configured intake source. Do not copy real applicant data into `data/demo`.
+
+Set environment variables through the local operating system or an approved secret manager. `.env.example` documents variable names; the application does not automatically load `.env` files.
+
+Required for the protected Flask API:
+
+- `JOBINJA_API_TOKEN`: private bearer token.
+- `JOBINJA_DATA_DIR`: private application data directory.
+- `JOBINJA_MANIFEST` **or** `JOBINJA_EMPLOYER_CONTRACT` plus `JOBINJA_BROWSER_STATE`.
+
+For example, PowerShell:
+
+```powershell
+$env:JOBINJA_DEMO_MODE = "0"
+$env:JOBINJA_API_TOKEN = "<generate-a-private-random-token>"
+$env:JOBINJA_DATA_DIR = "data/jobinja"
+$env:JOBINJA_MANIFEST = "private-export/manifest.json"
+python -m flask --app jobinja.api:create_app run --host 127.0.0.1 --port 3000
+```
+
+Linux/macOS:
 
 ```bash
-JOBINJA_TEST_LIVE_GEMINI=1 python -m pytest -q tests/test_gemini.py -k test_live
+export JOBINJA_DEMO_MODE=0
+export JOBINJA_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export JOBINJA_DATA_DIR="data/jobinja"
+export JOBINJA_MANIFEST="private-export/manifest.json"
+python -m flask --app jobinja.api:create_app run --host 127.0.0.1 --port 3000
 ```
 
-The probe sends one generated Persian CV to Gemini. Production sign-off requires a review against HR-approved rubrics and the associated authorized originals, followed by observation of the first **09:00 Asia/Tehran** run on the production n8n instance. Match its workflow execution to the Flask run ID and verify authorized reviewer access to the private dashboard, Excel workbook, and original CVs. Record IDs and outcomes without including applicant data. [Deployment handoff and release checks](docs/PRODUCTION_HANDOFF.md#reproduction)
+The dashboard sends `Authorization: Bearer <JOBINJA_API_TOKEN>` in memory only. It does not persist the token in browser storage.
+
+### Jobinja employer browser
+
+Employer credentials must never be loaded from a DOCX or other project document. `JOBINJA_CREDENTIAL_DOCX` is rejected. Use a visible operator sign-in or secure runtime environment injection; rotate any password previously disclosed in the supplied employer brief before future live access. Install `requirements-browser.txt` and follow [the browser runner runbook](docs/development/JOBINJA_BROWSER_RUNNER.md). Use only an authorized employer account and private browser state. CAPTCHA, MFA, and anti-bot verification must be completed by the operator. JobInja must not bypass these controls.
+
+### Gemini / OpenAI and HR approval
+
+External evaluation of real CV text is disabled unless the relevant provider, model, privacy authorization, and exact HR approval are configured.
+
+- `JOBINJA_BROWSER_AI_AUTHORIZED=0` is the safe default for browser-collected CVs.
+- `GEMINI_API_KEY` / `OPENAI_API_KEY` are private provider credentials.
+- `JOBINJA_GEMINI_MODEL` / `JOBINJA_OPENAI_MODEL` select one provider/model.
+- `JOBINJA_RUBRIC_APPROVALS` points to a private approval registry.
+- Every official score must match the current posting ID, rubric version and SHA-256 fingerprint, provider, model, approval timestamp, expiry, and revocation state.
+
+The API revalidates saved evaluations before returning applicant scores/details, evaluation listings, rubric status, dashboard metrics, or Excel exports. Invalidated scores are withheld. A missing or invalid rubric/approval blocks official evaluation. Do not send real CVs to an external provider without explicit organizational approval.
+
+See [HR evaluation approval](docs/HR_EVALUATION_APPROVAL.md).
+
+## API modules
+
+All `/api/*` endpoints require bearer authentication in real mode.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/dashboard` | Real-time aggregate counts from the application store |
+| `GET /api/applications` | Search, filter, sort, and bounded pagination |
+| `GET /api/applications/<id>` | Applicant details and only currently approved evaluation |
+| `PATCH /api/applications/<id>/workflow` | Persist an HR-owned recruitment stage and optional internal note |
+| `GET /api/jobs` | Aggregate imported posting identities and applicant counts; does not invent active/closed state |
+| `GET /api/pipeline` | Return persisted HR-stage counts and applicant lists |
+| `POST /api/employer/intake` | Trusted completed original handoff into the same scan pipeline; see [M1 acceptance](docs/RESUME_PIPELINE_M1.md) |
+| `POST /api/scan` | Start or resume the configured intake process |
+| `GET /api/scan/status` | Read the latest or selected scan state |
+| `GET /api/scans` | Recent persisted scan history |
+| `GET /api/scans/<run_id>` | Details for one persisted scan attempt |
+| `GET /api/evaluations` | Evaluation status with invalid scores withheld |
+| `GET /api/rubric` | Current rubric and HR approval status |
+| `GET /api/reports` | Current report metadata |
+| `POST /api/reports/generate` | Rebuild Excel using currently valid evaluations |
+| `GET /api/export` | Download the protected Excel report |
+| `GET /api/resumes/<id>` | Download the original CV for that application |
+| `GET /api/system/health` | Safe configuration status; no secret values |
+
+Pagination uses `limit` (1–100) and `offset`. Applicant sorting supports `date_asc`, `date_desc`, `score_asc`, and `score_desc`; records without dates or valid scores remain at the end of the relevant ordering. The `review_stage` filter applies to HR workflow state, not the technical processing status. HR workflow state is stored in the separate `workflow.json` sidecar so source re-imports cannot overwrite recruiter decisions. Scan execution is asynchronous; an HTTP timeout is not proof of failure. Retain the returned run ID and poll its status.
+
+## Reports and private storage
+
+Original CVs and generated workbooks are stored under `JOBINJA_DATA_DIR`. The API does not expose filesystem paths. Resume access is tied to a canonical application ID and protected by bearer authentication.
+
+Generate and verify backups:
+
+```bash
+python scripts/jobinja_backup.py backup --data-dir "$JOBINJA_DATA_DIR" --destination "$JOBINJA_BACKUP_DIR"
+python scripts/jobinja_backup.py verify /path/to/backup.zip
+python scripts/jobinja_backup.py restore /path/to/backup.zip /tmp/jobinja-restore-check
+```
+
+Restore always targets a new isolated directory. A second folder on the same filesystem is not an independent disaster-recovery backup.
+
+## n8n
+
+The checked-in workflow uses the Flask API's asynchronous start/status contract. Configure its API origin and the existing Header Auth credential with header name `Authorization` and value `Bearer <JOBINJA_API_TOKEN>`. Never put tokens in workflow JSON or notes. Keep the production schedule disabled until live acceptance and explicit release approval.
+
+## Tests and verification
+
+```bash
+python -m pytest -q
+```
+
+Run the local synthetic dashboard browser benchmark:
+
+```bash
+python scripts/benchmark_dashboard_fixture.py --rows 5000 --repeats 5 --chromium /path/to/chromium
+```
+
+The browser benchmark uses synthetic API fixtures; it is not a production Flask/Railway measurement. Live Jobinja, Gemini, and n8n acceptance must be reported separately.
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Dashboard redesign](docs/DASHBOARD_REDESIGN.md)
+- [Product workspace and API map](docs/PRODUCT_WORKSPACE.md)
+- [Local product build and verification report](docs/development/PRODUCT_BUILD_REPORT.md)
+- [HR evaluation approval](docs/HR_EVALUATION_APPROVAL.md)
+- [Browser runner](docs/development/JOBINJA_BROWSER_RUNNER.md)
+- [Optimization operations](docs/OPTIMIZATION_OPERATIONS.md)
+- [Resume pipeline M1: acceptance and handoff](docs/RESUME_PIPELINE_M1.md)
+- [Production handoff](docs/PRODUCTION_HANDOFF.md)
+
+## Security and production safety
+
+Never commit `.env`, provider keys, bearer tokens, browser profiles, CV files, or private manifests. Do not disable TLS verification or bypass CAPTCHA/MFA. Do not activate production n8n scheduling or deploy without explicit authorization.

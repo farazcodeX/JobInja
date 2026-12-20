@@ -5,6 +5,7 @@ from enum import StrEnum
 import os
 from pathlib import Path, PureWindowsPath
 import re
+import stat
 import unicodedata
 from zipfile import BadZipFile
 
@@ -98,16 +99,41 @@ def extract_resume(path: str | Path, *, min_text_characters: int = 40) -> Extrac
 
 
 def resolve_archived_resume(root: Path, resume_path: str | None) -> Path | None:
-    """Resolve a readable, archive-relative regular file."""
-    if not resume_path:
+    """Resolve a readable archive-relative regular file without following links."""
+    if not isinstance(resume_path, str) or not resume_path or "\\\\" in resume_path or "\\x00" in resume_path:
         return None
     relative = PureWindowsPath(resume_path)
-    if relative.anchor or ".." in relative.parts:
+    raw_parts = resume_path.split("/")
+    if (
+        relative.anchor or relative.drive or not relative.parts
+        or any(part in {"", ".", ".."} for part in raw_parts)
+        or any(":" in part for part in raw_parts)
+    ):
         return None
     try:
-        root = root.resolve()
-        path = (root / resume_path).resolve(strict=True)
-        if path.is_relative_to(root) and path.is_file() and os.access(path, os.R_OK):
+        root_path = Path(root).absolute()
+        # Reject redirected ancestors as well as a redirected archive root.
+        cursor = Path(root_path.anchor)
+        for part in root_path.parts[1:]:
+            cursor = cursor / part
+            if cursor.is_symlink() or cursor.is_junction():
+                return None
+        root = root_path.resolve(strict=True)
+        if not root.is_dir():
+            return None
+
+        candidate = root
+        for part in raw_parts:
+            candidate = candidate / part
+            if candidate.is_symlink() or candidate.is_junction():
+                return None
+
+        path = candidate.resolve(strict=True)
+        if (
+            path.is_relative_to(root)
+            and stat.S_ISREG(path.stat(follow_symlinks=False).st_mode)
+            and os.access(path, os.R_OK)
+        ):
             return path
     except (OSError, RuntimeError, ValueError):
         return None

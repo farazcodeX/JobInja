@@ -2,6 +2,9 @@
 
 import hashlib
 import json
+from datetime import UTC, datetime
+import os
+from pathlib import Path
 import re
 from typing import Annotated, Literal, Protocol
 
@@ -10,6 +13,25 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 class EvaluationError(RuntimeError):
     """The provider failed or returned an evaluation that requires review."""
+
+
+class ProviderRequestError(EvaluationError):
+    """Expose only fixed diagnostic messages to the scan history."""
+
+    def __init__(self, provider, status=None):
+        reason = {
+            400: "request or model rejected",
+            401: "authentication rejected",
+            403: "access denied",
+            404: "model or endpoint unavailable",
+            429: "rate or quota limit reached",
+        }.get(status, "service or connection unavailable")
+        super().__init__(f"{provider} assessment request failed: {reason}.")
+
+
+NO_PROVIDER_EVALUATION_BLOCK = (
+    "No evaluation provider/model is active; official evaluation remains blocked."
+)
 
 
 class _Model(BaseModel):
@@ -42,6 +64,95 @@ class JobRubric(_Model):
         if len({item.id for item in self.criteria}) != len(self.criteria):
             raise ValueError("Criterion IDs must be unique.")
         return self
+
+
+
+
+class RubricApproval(_Model):
+    """An HR approval for one exact employer, rubric version, and external model."""
+
+    employer_id: NonEmpty
+    job_id: NonEmpty
+    version: NonEmpty
+    fingerprint: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+    provider: Literal["gemini", "openai"]
+    model: NonEmpty
+    approved_by: NonEmpty
+    approved_at: datetime
+    expires_at: datetime | None = None
+    revoked_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def check_approval_timestamps(self) -> "RubricApproval":
+        timestamps = (self.approved_at, self.expires_at, self.revoked_at)
+        if any(value is not None and (value.tzinfo is None or value.utcoffset() is None)
+               for value in timestamps):
+            raise ValueError("Rubric approval timestamps must include a timezone.")
+        if self.expires_at is not None and self.expires_at <= self.approved_at:
+            raise ValueError("Rubric approval expiry must follow its approval time.")
+        if self.revoked_at is not None and self.revoked_at < self.approved_at:
+            raise ValueError("Rubric approval revocation cannot precede approval.")
+        return self
+
+
+def load_rubric_approvals(path: str | Path | None) -> dict[tuple[str, str, str, str, str, str], RubricApproval]:
+    """Load a private, versioned registry of exact HR-approved rubric fingerprints."""
+    if not path:
+        return {}
+    registry_path = Path(os.path.abspath(os.fspath(path)))
+    cursor = Path(registry_path.anchor)
+    for part in registry_path.parts[1:]:
+        cursor = cursor / part
+        if cursor.is_symlink() or cursor.is_junction():
+            raise EvaluationError("The HR rubric approval registry is missing or redirected.")
+    if not registry_path.is_file():
+        raise EvaluationError("The HR rubric approval registry is missing or redirected.")
+    if os.name == "posix" and registry_path.stat().st_mode & 0o077:
+        raise EvaluationError("The HR rubric approval registry must have private file permissions.")
+    try:
+        document = json.loads(registry_path.read_text(encoding="utf-8"))
+        if (not isinstance(document, dict) or document.get("schema_version") != 2
+                or not isinstance(document.get("approvals"), list)):
+            raise ValueError("Unsupported approval registry schema.")
+        approvals = {}
+        for row in document["approvals"]:
+            approval = RubricApproval.model_validate(row)
+            key = (approval.employer_id, approval.job_id, approval.version, approval.fingerprint,
+                   approval.provider, approval.model)
+            if key in approvals:
+                raise ValueError("Duplicate rubric approval.")
+            approvals[key] = approval
+        return approvals
+    except (OSError, UnicodeError, ValueError, TypeError, ValidationError):
+        raise EvaluationError("The HR rubric approval registry is invalid.") from None
+
+
+def rubric_approval_reason(
+    rubrics: tuple[JobRubric, ...] | list[JobRubric], *, employer_id: str | None,
+    provider: str, model: str,
+    approvals: dict[tuple[str, str, str, str, str, str], RubricApproval],
+    now: datetime | None = None,
+) -> str | None:
+    """Require an exact employer-scoped, currently effective HR approval."""
+    if not rubrics:
+        return "No versioned HR-approved rubric is configured; evaluation remains blocked."
+    if not isinstance(employer_id, str) or not employer_id.strip():
+        return "The employer identity is unavailable; the HR approval cannot be validated and evaluation remains blocked."
+    current_time = now or datetime.now(UTC)
+    if current_time.tzinfo is None or current_time.utcoffset() is None:
+        raise ValueError("Approval validation time must include a timezone.")
+    for rubric in rubrics:
+        key = (employer_id, rubric.job_id, rubric.version, rubric.fingerprint, provider, model)
+        approval = approvals.get(key)
+        if approval is None:
+            return "The exact employer-scoped HR rubric version and provider/model approval is missing; evaluation remains blocked."
+        if approval.revoked_at is not None:
+            return "The HR rubric approval has been revoked; evaluation remains blocked."
+        if approval.approved_at > current_time:
+            return "The HR rubric approval is not yet effective; evaluation remains blocked."
+        if approval.expires_at is not None and approval.expires_at <= current_time:
+            return "The HR rubric approval has expired; evaluation remains blocked."
+    return None
 
 
 class CriterionAssessment(_Model):
@@ -101,6 +212,15 @@ class EvaluationResult(_Model):
     missing_criterion_ids: tuple[str, ...]
     criteria: tuple[CriterionResult, ...]
 
+    @property
+    def strengths(self) -> tuple[CriterionResult, ...]:
+        return tuple(item for item in self.criteria if item.status == "met")
+
+    @property
+    def weaknesses(self) -> tuple[CriterionResult, ...]:
+        # Unavailable evidence is not a proven weakness; it is reported separately.
+        return tuple(item for item in self.criteria if item.status in {"partial", "not_met"})
+
 
 class EvaluationProvider(Protocol):
     @property
@@ -129,7 +249,8 @@ _IRAN_MOBILE = re.compile(r"(?<!\w)(?:\+۹۸|\+98|0098|۰۰۹۸|[0۰])[ -]*[9۹]
 
 
 def evaluate_resume(
-    resume_text: str, rubric: JobRubric, provider: EvaluationProvider
+    resume_text: str, rubric: JobRubric, provider: EvaluationProvider, *,
+    cache_scope: str | None = None,
 ) -> EvaluationResult:
     """Validate provider output and score evidence against the supplied rubric."""
     if not resume_text.strip():
@@ -141,7 +262,10 @@ def evaluate_resume(
         ensure_ascii=False,
     )
     try:
-        assessment = ProviderAssessment.model_validate_json(provider.assess(_INSTRUCTIONS, payload))
+        cached_assess = getattr(provider, "assess_for_scope", None)
+        response = (cached_assess(_INSTRUCTIONS, payload, cache_scope=cache_scope)
+                    if callable(cached_assess) else provider.assess(_INSTRUCTIONS, payload))
+        assessment = ProviderAssessment.model_validate_json(response)
     except ValidationError:
         raise EvaluationError("Invalid assessment response. Review or retry the evaluation.") from None
 

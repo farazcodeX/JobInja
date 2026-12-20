@@ -1,38 +1,72 @@
-# Persian hiring dashboard redesign
+# Dashboard redesign
 
-The redesign covers the access gate, the hiring overview, scan status, filters, application results, and application details. The previous stylesheet defined competing palettes, and the narrow table hid information reviewers needed. The revised hierarchy groups totals in one overview, gives the scan a distinct primary action, and keeps the job title, score, status, date, and details action in the mobile list.
+## Status
 
-[Editable Figma frames for desktop and iPhone](https://www.figma.com/design/XUt5zo9akdWBWW9tqFU2tV)
+The redesigned Persian RTL dashboard is implemented in the application source:
 
-## Design system
+- `jobinja/templates/dashboard.html`
+- `jobinja/static/dashboard.css`
+- `jobinja/static/dashboard.js`
 
-| Element | Implementation |
-| --- | --- |
-| Typography | Self-hosted variable Vazirmatn for Persian, followed by system, Noto Sans Arabic, Tahoma, and generic sans-serif fallbacks. Page headings scale from 1.7 to 2.25 rem, section headings use 1.2 rem, and small text uses 0.85 rem. |
-| Palette | Paper #f4f4f8, white surfaces, ink #222138, navy overview #25223f, and indigo primary action #5146b7. Status labels pair text with green, amber, red, or neutral styling. |
-| Spacing and shape | 16–36 px page gutters, 16 px panel radius, 10 px form-control radius, and 44 px minimum control height. |
-| Responsive layout | Filters switch to two columns at 850 px. At 600 px the table becomes a compact list and details open as a bottom-aligned sheet. |
-| Interaction | Visible keyboard focus, reduced-motion support, a disabled sign-in state during submission, and wrapping for long applicant names. |
+Design reference: [JobInja · Persian HR workspace in Figma](https://www.figma.com/design/XUt5zo9akdWBWW9tqFU2tV/).
 
-## Implementation and verification
+## Design direction
 
-The tested implementation modifies jobinja/templates/dashboard.html and jobinja/static/dashboard.css and adds the Vazirmatn WOFF2 font and its OFL license. Flask routes, dashboard JavaScript, and scan behavior are inherited from the acceptance branch.
+The interface uses a restrained Apple-inspired product sensibility without copying Apple's interface: clear hierarchy, calm surfaces, consistent spacing, restrained indigo accents, readable typography, subtle depth, and responsive controls.
 
-The full Python suite reported **154 passed and 1 skipped**. Chromium passed dashboard checks with synthetic applications at **1440 × 900**, **1024 × 768**, **768 × 1024**, **390 × 844**, and **360 × 800**. The checks covered sign-in, filters, sorting, details, authorized downloads, scan feedback, and logout. Failure and partial-run fixtures preserved saved applications, and blocked evaluation displayed a blank score. Visual inspection led to refinements for long names and sign-in feedback. Safari and physical iPhone coverage remains open.
+- Canvas: warm near-white lavender (`#f5f5fa`).
+- Primary text: deep navy/indigo (`#24213f`).
+- Primary action: indigo (`#5146b7`).
+- Primary metric: dark navy surface.
+- Cards: white with subtle borders and low-elevation shadows.
+- RTL: Persian content and labels remain right-to-left; technical eyebrow labels use left-to-right text direction.
 
-Run the checked-in acceptance fixture with Playwright Chromium and project test dependencies installed.
+No remote font or analytics dependency is loaded by the dashboard. The font stack prefers Vazirmatn if installed locally, then system UI fonts and Tahoma.
 
-    PYTHONPATH=. python tests/run_release_acceptance.py
+## Functional behavior retained
 
-The checked-in runner has its own viewport matrix. The five sizes listed above were verified in an extended local run.
+The redesign preserves the existing DOM hooks and Flask API contract:
 
-## Release status
+- Bearer-token login and logout.
+- Dashboard metrics and latest scan status.
+- Start scan and poll the persisted run ID.
+- Job, status, candidate-name, and score-order filters.
+- Applicant detail dialog with evaluation summary, evidence, missing criteria, and evaluation status.
+- Protected Excel and original CV downloads.
+- Explicit messaging for partial, failed, and verification-required runs.
 
-| Item | Evidence |
-| --- | --- |
-| Integration base | feat/jobinja-live-dashboard-acceptance at 37a4c6bb0496127af9cb3934bfed1c321158a7ed |
-| Design branch | feat/jobinja-dashboard-visual-redesign |
-| Tested local implementation commit | 2935759da13e0229d430dceebd3161e4a69ac5de |
-| Production acceptance | Pending Railway deployment approval and live checks. See the [production handoff](PRODUCTION_HANDOFF.md). |
+The token remains in page memory only. It is not written to local storage, cookies, or URL parameters.
 
-The implementation commit is available locally. Publication of the implementation was blocked by missing terminal write credentials and a stalled browser upload. These test results establish local behavior with synthetic data. Employer login, live CV collection, Railway persistence, and authenticated production n8n remain separate acceptance checks.
+## Responsive behavior
+
+- Desktop: full applicant table and five metric cards.
+- Tablet: three metric columns and two-column filter layout.
+- Phone: metric cards become a two-column grid; the applicant table transforms into individual readable cards. Applicant name and job title remain visible, score/status/date labels are explicit, and the details action remains accessible.
+- Very narrow phones: filters and primary actions stack vertically.
+- The detail dialog becomes a bottom sheet on phone layouts and respects the device safe-area inset.
+- Reduced-motion preferences are respected.
+
+## Evaluation and privacy cues
+
+The dashboard displays missing/blocked/failed evaluation states without converting missing scores to zero. A note reminds reviewers that scores and summaries support human review and are not an automatic hiring decision.
+
+## Validation
+
+The source-level dashboard hooks are covered by `tests/test_dashboard_assets.py`. The JavaScript syntax can be checked with:
+
+```bash
+node --check jobinja/static/dashboard.js
+```
+
+The complete project suite should be run with:
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+```
+
+A successful fixture suite does not establish a live Railway deployment or real Jobinja access. Verify the deployed revision and perform a controlled, authorized acceptance test separately.
+
+## Release notes
+
+This redesign replaces the prior duplicated green/blue CSS overrides and the narrow-screen behavior that hid job-title and date columns. The mobile view now presents each application as a card instead of hiding important fields. README instructions distinguish the local synthetic demo from production.

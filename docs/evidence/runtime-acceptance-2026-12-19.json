@@ -1,0 +1,189 @@
+{
+  "audit_date": "2026-12-19",
+  "source_provenance": {
+    "baseline_archive_name": "JobInja-Full-Product-Completion-2026-12-19.zip",
+    "baseline_archive_sha256": "909df7716e5cda8555305dcc43c2bc121d488ae4894dc9cf1da6f25e49c44a2a",
+    "baseline_archive_file_count": 119,
+    "baseline_archive_contains_git": false,
+    "workspace_git_metadata_present": true,
+    "workspace_matches_archive_byte_for_byte": true,
+    "workspace_extra_or_missing_files": 0,
+    "branch": "feat/jobinja-full-product-completion",
+    "initial_snapshot_commit": "b3559b0285fee438f285f74302f488a70cb9edd5",
+    "remote_configured": false,
+    "working_tree_clean_before_acceptance_documentation": true,
+    "note": "The ZIP has no .git directory. The existing writable workspace does have Git metadata and its two-commit local history was preserved.",
+    "baseline_head_before_acceptance_documentation_commit": "2c53c8183b317bd0c1b7da349a615e207ac7585d",
+    "documentation_commit_parent": "2c53c8183b317bd0c1b7da349a615e207ac7585d"
+  },
+  "runtime": {
+    "python": "3.13.5",
+    "flask_required": "3.1.3",
+    "flask_installed": "missing",
+    "werkzeug_required": "3.1.9",
+    "werkzeug_installed": "missing",
+    "pydantic_required": "2.14.4",
+    "pydantic_installed": "2.13.5",
+    "pymupdf": "1.26.7",
+    "python_docx": "1.2.0",
+    "openpyxl": "3.1.5",
+    "openai_installed": "missing",
+    "gunicorn_installed": "missing",
+    "pytest_installed": "9.0.2",
+    "coverage_installed": "7.13.3",
+    "playwright_installed": "1.57.0",
+    "pypi_dns": "failed",
+    "pip_wheel_cache": "no locally built wheels",
+    "actual_server_command": "python -m jobinja.demo --serve --output-dir /mnt/data/jobinja-final-acceptance-demo --port 3000",
+    "actual_server_exit": 1,
+    "actual_server_error": "ModuleNotFoundError: No module named 'flask'",
+    "http_200_verified": false,
+    "platform": "Linux x86_64, glibc 2.41",
+    "python_interpreters_checked": [
+      "/opt/pyvenv/bin/python (3.13.5)",
+      "/opt/pyvenv-python-tool/bin/python (3.13.5)",
+      "/opt/terminal-server/pyvenv/bin/python (3.13.5)",
+      "/usr/bin/python3.13 (3.13.5)"
+    ],
+    "flask_transitive_blinker": "missing",
+    "pydantic_core_installed_for_current_pydantic": "2.46.5",
+    "package_index_dns": "failed",
+    "direct_pypi_ip_https": "failed to connect",
+    "package_mirror_configured": false,
+    "apt_package_metadata_available": false,
+    "local_wheelhouse_found": false,
+    "pip_cache_usable": false,
+    "pip_cache_reason": "cache directory is not writable by the execution user",
+    "pip_check_unrelated_conflict": "moviepy 2.2.1 requires Pillow <12.0; installed Pillow is 12.3.0; no unrelated packages changed",
+    "n8n_installed": false,
+    "native_windows_tools_available": false
+  },
+  "implementation": {
+    "werkzeug_pin_updated_from": "3.1.3",
+    "werkzeug_pin_updated_to": "3.1.9",
+    "werkzeug_security_reason": "3.1.3 PyPI release lists Windows safe_join advisories; 3.1.9 is the latest stable PyPI release shown on audit date.",
+    "scan_detail_api": "GET /api/scans/<run_id> added; API test added but not executed because Flask is missing.",
+    "scan_detail_ui": "Added per-run details dialog and action.",
+    "credentials_from_resume_spec_used": false,
+    "real_jobinja_accessed": false,
+    "real_cv_downloads": 0,
+    "real_external_ai_calls": 0,
+    "production_railway_modified": false,
+    "production_n8n_modified": false,
+    "daily_workflow_active": false,
+    "applicant_sorting": "date_asc/date_desc/score_asc/score_desc; date sort normalizes timezone and leaves undated records last",
+    "new_settings_page": "not added; not required by the documented six-module product scope; environment-managed configuration remains explicit",
+    "generic_audit_log": "not added; scan history is the documented operational run history; no broader audit-log requirement was found in the current product specification"
+  },
+  "demo_pipeline": {
+    "first_run_exit": 0,
+    "second_run_exit": 0,
+    "persisted_records": 2,
+    "record_sources": [
+      "fixture"
+    ],
+    "resume_files": 2,
+    "workbook_sheet": "درخواست‌ها",
+    "workbook_rows_including_header": 3,
+    "workbook_columns": 11,
+    "workbook_hyperlinks": 2,
+    "hyperlinks_relative": true,
+    "directory_permissions": "0700",
+    "duplicates_after_repeat": 0,
+    "same_store_sha256_after_rerun": true,
+    "same_resume_hashes_after_rerun": true,
+    "same_workbook_cell_values_and_hyperlinks_after_rerun": true,
+    "workbook_binary_sha256_same_after_rerun": false,
+    "workbook_binary_difference_explanation": "XLSX ZIP container metadata can change between writes; semantic workbook content and links remained identical",
+    "pdf_extracted_text_characters": 68,
+    "docx_extracted_text_characters": 67,
+    "flask_process_restart_test": "not possible; Flask unavailable"
+  },
+  "tests": {
+    "full_collection": {
+      "collected": 195,
+      "collection_errors": 1,
+      "blocked_module": "tests/test_api.py",
+      "blocked_module_test_functions": 32,
+      "reason": "ModuleNotFoundError: No module named 'flask'"
+    },
+    "dependency_independent_regression": {
+      "passed": 193,
+      "failed": 0,
+      "skipped": 1,
+      "deselected": 1
+    },
+    "browser_product_shell_fixture": {
+      "passed": true,
+      "viewports": [
+        "1440x900",
+        "1280x800",
+        "768x1024",
+        "375x812"
+      ],
+      "covered": [
+        "navigation",
+        "applicant detail dialog",
+        "scan detail dialog",
+        "report action",
+        "system status",
+        "no horizontal overflow"
+      ],
+      "api": "stubbed synthetic fixture responses"
+    },
+    "python_compileall": "passed",
+    "javascript_node_check": "passed",
+    "bash_syntax": "passed",
+    "native_windows": "not executed",
+    "browser_live_server_acceptance": {
+      "status": "blocked",
+      "reason": "Flask is missing; the standalone application server cannot start"
+    }
+  },
+  "dashboard_fixture_benchmark": {
+    "production_api_benchmark": false,
+    "synthetic_rows": 5000,
+    "page_limit": 50,
+    "repeats_per_viewport": 5,
+    "results": {
+      "1440x900": {
+        "median_ready_ms": 408.05,
+        "payload_bytes": 11944,
+        "horizontal_overflow_px": 0,
+        "scan_start_requests": 0
+      },
+      "768x1024": {
+        "median_ready_ms": 330.56,
+        "payload_bytes": 11944,
+        "horizontal_overflow_px": 0,
+        "scan_start_requests": 0
+      },
+      "390x844": {
+        "median_ready_ms": 327.82,
+        "payload_bytes": 11944,
+        "horizontal_overflow_px": 0,
+        "scan_start_requests": 0
+      }
+    },
+    "limitations": [
+      "stubbed APIs",
+      "no Flask latency",
+      "no persistent-storage benchmark",
+      "no production/Railway data"
+    ]
+  },
+  "screenshots": {
+    "live_screenshots_captured": 0,
+    "requested_views": 11,
+    "reason": "Flask application did not start",
+    "historical_images_in_docs_evidence": 2,
+    "historical_images_counted_as_current_acceptance": 0
+  },
+  "workflow": {
+    "file": "workflows/jobinja-daily-scan.json",
+    "active": false,
+    "timezone": "Asia/Tehran",
+    "n8n_cli_available": false,
+    "workflow_execution": "not run; local Flask server and n8n CLI unavailable"
+  }
+}

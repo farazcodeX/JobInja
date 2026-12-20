@@ -33,8 +33,8 @@ def check_viewport(browser: Browser, url: str, archive: Path, width: int, height
     held = archive.with_suffix(".held")
 
     def sign_in():
-        page.get_by_label("توکن دسترسی").fill(TOKEN)
-        page.get_by_role("button", name="ورود").click()
+        expect(page.locator("#demo-banner")).to_be_visible()
+        page.locator('[data-page="applicants"]').click()
         expect(page.locator("#applicant-rows tr")).to_have_count(2)
         assert page.locator("html").get_attribute("dir") == "rtl"
         assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
@@ -73,7 +73,8 @@ def check_viewport(browser: Browser, url: str, archive: Path, width: int, height
         page.keyboard.press("Escape")
         expect(dialog).not_to_be_visible()
 
-        page.get_by_role("button", name="بررسی درخواست‌های جدید").click()
+        page.locator('[data-page="overview"]').click()
+        page.locator("#scan").click()
         expect(page.locator("#notice")).to_contain_text("پایان یافت")
         expect(page.locator("#applicant-rows tr")).to_have_count(2)
         assert not errors, errors

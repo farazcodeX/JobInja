@@ -306,3 +306,38 @@ def collect_employer(
     except Exception:
         # Adapter exceptions may carry request/response data. Keep it out of scan errors.
         raise EmployerCollectionError("Employer collection stopped. Check authorization, source contract, or storage.") from None
+
+
+def collect_received_resume(
+    application: Application, rubric: JobRubric | None, suffix: str, content: bytes, *,
+    data_dir: Path, provider: EvaluationProvider | None = None,
+    evaluation_block: str | None = None, store: JsonApplicationStore,
+    seen: set | None = None, report_records: Callable | None = None,
+) -> Path:
+    """Feed an already completed employer download through the normal checkpoints."""
+    if suffix not in _TYPES or not 0 < len(content) <= 20 * _MIB:
+        raise ResumeDownloadError("The original CV is empty, unsupported or too large.")
+    data_dir = private_directory(data_dir)
+    with TemporaryDirectory(prefix=".employer-", dir=data_dir) as directory:
+        original = Path(directory) / ("original" + suffix)
+        original.touch(mode=0o600, exist_ok=False)
+        original.write_bytes(content)
+        digest = hashlib.sha256(content).hexdigest()
+
+        def validate_digest():
+            try:
+                _validate_original(original, suffix, 100 * _MIB)
+            except ValueError:
+                raise ResumeDownloadError("The original CV failed document validation.") from None
+            return digest
+
+        item = CollectedApplication(
+            application, rubric, original.name, lambda destination: shutil.copyfile(original, destination),
+            resume_digest=validate_digest,
+        )
+        return collect_and_report(
+            [item], store=store,
+            resume_root=data_dir / "resumes", report_path=data_dir / "report.xlsx",
+            provider=provider, evaluation_block=evaluation_block, write_csv=True,
+            require_current_source=True, seen=seen, report_records=report_records,
+        )

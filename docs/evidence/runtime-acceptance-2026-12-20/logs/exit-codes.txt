@@ -1,0 +1,10 @@
+collection_rc=2
+full_pytest_rc=2
+independent_pytest_rc=0
+launcher_tests_rc=0
+browser_fixture_rc=0
+compileall_rc=0
+node_check_rc=0
+bash_check_rc=0
+ss_rc=0
+curl_rc=7

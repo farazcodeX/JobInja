@@ -2,7 +2,7 @@
 
 On 7 December 2026, the pilot collected 15 original JobInja PDFs from one posting and processed them through two local n8n executions. Both runs completed with zero reported application issues. The rerun retained the same 15 application keys, and all 15 workbook links resolved to originals in the output package.
 
-[Open the offline evidence dashboard](JobInja-Evidence-Dashboard.html) by downloading the HTML and opening it in a browser. It contains aggregate counts and score distribution. The screenshots below show the live Flask dashboard with synthetic applications.
+[Open the offline evidence dashboard](JobInja-Evidence-Dashboard.html) by downloading the HTML and opening it in a browser. It contains aggregate counts and score distribution. The two images embedded below are historical synthetic-dashboard captures included in an earlier handoff. Their original runtime provenance cannot be independently reverified from this archive, so they are not current live-application acceptance evidence. The current screenshot catalog records 0 of 13 requested live views captured.
 
 ## 1. Collection in the employer portal
 
@@ -54,15 +54,15 @@ A keyword may refer to a skill, project, course or incidental mention. These sco
 
 The authorized operational delivery included the original PDFs, a right-to-left Persian Excel workbook, and a test notes file. The workbook includes a label, posting, summary, score, reason, missing evidence, processing state and relative attachment link per application. The complete package must stay together after extraction so that Excel can resolve its links.
 
-The live Flask dashboard reads the application state behind a bearer-token login. Reviewers can see the most recent processing outcome, reload run status, filter and sort records, open evaluation details, download the source CV, or download the workbook. The screenshots use demo applications so the branch can be reviewed without applicant data.
+The earlier handoff described a Flask dashboard for reviewing application state behind a bearer-token login. The two retained images show synthetic content, but their exact capture environment cannot be re-established from this archive. They are retained as historical context only, not as evidence that the current release was started or accepted.
 
-### Dashboard overview
+### Historical dashboard image (not current acceptance evidence)
 
-![Synthetic application worklist and last run panel](live-dashboard.png)
+![Historical synthetic dashboard capture](live-dashboard.png)
 
-### Applicant evidence and download
+### Historical applicant-detail image (not current acceptance evidence)
 
-![Synthetic application details with evidence and original-file action](live-application-detail.png)
+![Historical synthetic applicant-detail capture](live-application-detail.png)
 
 The separate English evidence dashboard is static and includes aggregate results from the real pilot. It runs offline and has no access to the operating dashboard or its credentials.
 

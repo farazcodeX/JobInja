@@ -186,11 +186,15 @@ def test_saved_result_rejects_invalid_scores(score):
         )
 
 
-def test_provider_timeout_becomes_retryable_evaluation_error():
-    from openai import APITimeoutError
+def test_provider_api_error_becomes_retryable_evaluation_error():
+    from jobinja.openai_provider import APIError
+
+    class SyntheticAPIError(APIError):
+        def __init__(self):
+            Exception.__init__(self, "synthetic provider timeout")
 
     client = Mock()
-    client.responses.create.side_effect = APITimeoutError(request=Mock(headers={}))
+    client.responses.create.side_effect = SyntheticAPIError()
     adapter = OpenAIEvaluationProvider("synthetic", client=client)
     with pytest.raises(EvaluationError, match="OpenAI assessment request failed"):
         adapter.assess("synthetic instructions", "{}")
@@ -206,3 +210,11 @@ def test_evaluation_preserves_explicit_rubric_versions():
     updated = evaluate_resume(RESUME, updated_rubric, provider)
     assert (baseline.rubric_version, updated.rubric_version) == ("1", "2")
     assert baseline.score == updated.score == 75
+
+
+def test_openai_provider_fails_closed_when_sdk_is_unavailable(monkeypatch):
+    import jobinja.openai_provider as provider_module
+
+    monkeypatch.setattr(provider_module, "OpenAI", None)
+    with pytest.raises(EvaluationError, match="pinned OpenAI SDK"):
+        OpenAIEvaluationProvider("approved-model")

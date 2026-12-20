@@ -15,6 +15,7 @@ fi
 umask 077
 export FLASK_DEBUG=0
 exec python -m gunicorn \
+    --no-control-socket \
     --bind "${JOBINJA_BIND_HOST:-127.0.0.1}:${PORT:-8000}" \
     --workers 1 --threads 4 \
     'jobinja.api:create_app()'

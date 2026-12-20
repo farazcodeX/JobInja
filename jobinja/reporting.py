@@ -22,9 +22,10 @@ _INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff
 _HEADERS = (
     "نام متقاضی", "عنوان شغل", "فایل رزومه", "خلاصه", "امتیاز",
     "دلیل امتیاز", "اطلاعات نامشخص", "تاریخ درخواست", "وضعیت پردازش",
-    "وضعیت ارزیابی", "دلیل وضعیت ارزیابی",
+    "وضعیت ارزیابی", "دلیل وضعیت ارزیابی", "شناسه آگهی", "شناسه درخواست", "کارفرما",
+    "نقاط قوت مستند", "موارد نیازمند بهبود",
 )
-_WIDTHS = (24, 28, 18, 54, 12, 48, 30, 26, 22, 24, 56)
+_WIDTHS = (24, 28, 18, 54, 12, 48, 30, 26, 22, 24, 56, 32, 32, 30, 48, 48)
 _STATUS_FA = {
     "discovered": "ثبت‌شده",
     "downloaded": "دانلودشده",
@@ -64,6 +65,9 @@ def _add_row(
     if status == Checkpoint.EVALUATED.value:
         status = Checkpoint.EXPORTED.value
     link = _resume_link(record.resume_path, resume_root, workbook_dir)
+    def evidence_text(items):
+        return "\n".join(f"{item.requirement or item.criterion_id}: {item.evidence}" for item in items) or None
+
     values = (
         application.candidate_name,
         application.job_title,
@@ -75,7 +79,9 @@ def _add_row(
         application.applied_at.isoformat() if application.applied_at else None,
         _STATUS_FA[status],
         _EVALUATION_FA[record.evaluation_status],
-        record.evaluation_reason,
+        record.evaluation_reason, application.job_id, application.application_id, application.employer_id,
+        evidence_text(evaluation.strengths) if evaluation else None,
+        evidence_text(evaluation.weaknesses) if evaluation else None,
     )
     sheet.append(_INVALID_XML.sub("", value) if isinstance(value, str) else value for value in values)
     for cell in sheet[sheet.max_row]:
@@ -94,7 +100,12 @@ def export_report(
     records: Iterable[ApplicationRecord], output_path: str | Path, *, resume_root: str | Path
 ) -> Path:
     """Replace an XLSX report after all rows and resume links are ready."""
-    output = Path(output_path).resolve()
+    output = Path(os.path.abspath(os.fspath(output_path)))
+    cursor = Path(output.anchor)
+    for part in output.parts[1:]:
+        cursor = cursor / part
+        if cursor.is_symlink() or cursor.is_junction():
+            raise ValueError("The report destination must not contain redirected path components.")
     if output.suffix.lower() != ".xlsx":
         raise ValueError("The report path must use the .xlsx extension.")
     root = Path(resume_root)
@@ -122,6 +133,11 @@ def export_report(
         )
 
     output.parent.mkdir(parents=True, exist_ok=True)
+    cursor = Path(output.anchor)
+    for part in output.parts[1:]:
+        cursor = cursor / part
+        if cursor.is_symlink() or cursor.is_junction():
+            raise ValueError("The report destination changed to a redirected path.")
     with NamedTemporaryFile(dir=output.parent, suffix=".xlsx", delete=False) as temp:
         temp_path = Path(temp.name)
     try:
