@@ -283,11 +283,16 @@ def test_existing_symlink_archive_is_rejected_before_authorization(tmp_path):
     assert not list(elsewhere.iterdir())
 
 
-def test_secret_files_are_excluded_from_git():
+def test_secret_files_are_excluded_from_git(tmp_path):
     root = Path(__file__).resolve().parents[1]
+    # The recovered source ZIP intentionally has no .git metadata. Validate the
+    # actual ignore rules in an isolated temporary repository rather than
+    # requiring or creating Git history in the delivered project.
+    (tmp_path / ".gitignore").write_text((root / ".gitignore").read_text(encoding="utf-8"), encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     for name in (".env", ".env.employer", "data/employer/secrets.json"):
         result = subprocess.run(
-            ["git", "check-ignore", "--no-index", name], cwd=root, capture_output=True, check=True,
+            ["git", "check-ignore", "--no-index", name], cwd=tmp_path, capture_output=True, check=True,
         )
         assert name in result.stdout.decode()
 

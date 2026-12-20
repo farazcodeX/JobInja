@@ -125,3 +125,34 @@ def test_unreadable_file_has_generic_error(monkeypatch, tmp_path):
     result = extract_resume(path)
     assert result.status == ExtractionStatus.FAILED
     assert result.reason == "Could not read the document."
+
+
+def test_archived_resume_resolver_rejects_root_and_nested_symlinks(tmp_path):
+    from jobinja.resume import resolve_archived_resume
+
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "private.pdf"
+    secret.write_bytes(b"synthetic private file")
+    try:
+        (archive / "redirect").symlink_to(outside, target_is_directory=True)
+        (tmp_path / "archive-link").symlink_to(archive, target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlink creation is unavailable on this platform.")
+
+    assert resolve_archived_resume(archive, "redirect/private.pdf") is None
+    assert resolve_archived_resume(tmp_path / "archive-link", "private.pdf") is None
+
+
+def test_archived_resume_resolver_accepts_only_regular_archive_files(tmp_path):
+    from jobinja.resume import resolve_archived_resume
+
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    resume = archive / "candidate.pdf"
+    resume.write_bytes(b"synthetic resume")
+    assert resolve_archived_resume(archive, "candidate.pdf") == resume.resolve()
+    for unsafe in ("../outside.pdf", "/etc/passwd", r"C:\\private.pdf", "folder//resume.pdf"):
+        assert resolve_archived_resume(archive, unsafe) is None

@@ -1,0 +1,41 @@
+import os
+import stat
+
+import pytest
+
+from jobinja.private_directory import PrivateDirectoryError, private_directory
+
+
+def test_private_directory_is_created_with_restricted_permissions(tmp_path):
+    target = private_directory(tmp_path / "private")
+    assert target.is_dir()
+    if os.name == "posix":
+        assert stat.S_IMODE(target.stat().st_mode) == 0o700
+
+
+def test_private_directory_rejects_redirected_parent(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    redirected = tmp_path / "redirected"
+    try:
+        redirected.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlink creation is unavailable on this platform.")
+    with pytest.raises(PrivateDirectoryError, match="redirected path components"):
+        private_directory(redirected / "employer")
+    assert list(outside.iterdir()) == []
+
+
+def test_directory_writable_performs_a_temporary_write_probe(tmp_path, monkeypatch):
+    from jobinja.private_directory import directory_writable
+
+    target = private_directory(tmp_path / "writable")
+    assert directory_writable(target)
+    assert list(target.iterdir()) == []
+
+    def denied(*args, **kwargs):
+        raise PermissionError("synthetic read-only directory")
+
+    monkeypatch.setattr("jobinja.private_directory.NamedTemporaryFile", denied)
+    assert not directory_writable(target)
+    assert list(target.iterdir()) == []

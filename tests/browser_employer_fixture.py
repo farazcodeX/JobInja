@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from io import BytesIO
+import json
 import logging
 import os
 from pathlib import Path
@@ -144,6 +145,15 @@ def serve(app):
         server.server_close()
 
 
+def approved(path, rubrics, model, provider="openai"):
+    path.write_text(json.dumps({"schema_version": 2, "approvals": [
+        dict(employer_id="synthetic-employer", job_id=r.job_id, version=r.version,
+             fingerprint=r.fingerprint, provider=provider, model=model,
+             approved_by="Synthetic HR", approved_at="2026-01-01T10:00:00Z")
+        for r in rubrics]}))
+    path.chmod(0o600)
+    return path
+
 class BrowserFixtureTests(unittest.TestCase):
     def setUp(self):
         logging.getLogger("werkzeug").setLevel(logging.ERROR)
@@ -231,7 +241,7 @@ class BrowserFixtureTests(unittest.TestCase):
         from jobinja.api import create_app
 
         class Provider:
-            name = model = "fixture"
+            name, model = "openai", "fixture"
 
             def assess(self, instructions, input_json):
                 return json.dumps({
@@ -247,15 +257,15 @@ class BrowserFixtureTests(unittest.TestCase):
         shared.mkdir()
         data = self.state / "private"
         client = create_app(dict(API_TOKEN="fixture", DATA_DIR=data, MANIFEST=None,
-                                 EMPLOYER_CONTRACT=config, BROWSER_STATE=self.state / "browser",
-                                 HR_SHARE=shared, GEMINI_MODEL=None, OPENAI_MODEL="fixture",
+                                 EMPLOYER_ID="synthetic-employer", EMPLOYER_CONTRACT=config, BROWSER_STATE=self.state / "browser",
+                                 HR_SHARE=shared, GEMINI_MODEL=None, RUBRIC_APPROVALS=approved(self.state / "approval.json", self.config.navigation.rubrics.values(), "fixture"), OPENAI_MODEL="fixture",
                                  BROWSER_AI_AUTHORIZED=True)).test_client()
         headers = {"Authorization": "Bearer fixture"}
         env = dict(JOBINJA_USERNAME="fixture", JOBINJA_PASSWORD="fixture-secret",
                    JOBINJA_CHROMIUM=os.getenv("JOBINJA_TEST_CHROMIUM", ""))
         with patch.dict(os.environ, env), patch("jobinja.daily.EmployerBrowser",
                 partial(EmployerBrowser, panel=self.panel)), patch(
-                "jobinja.api.OpenAIEvaluationProvider", return_value=Provider()):
+                "jobinja.openai_provider.OpenAIEvaluationProvider", return_value=Provider()):
             binary = os.getenv("JOBINJA_TEST_N8N")
             if binary:
                 from release_n8n import LocalN8n
@@ -347,7 +357,7 @@ class BrowserFixtureTests(unittest.TestCase):
         from jobinja.api import create_app
 
         class Provider:
-            name = model = "synthetic"
+            name, model = "openai", "fixture"
             calls = 0
 
             def assess(self, instructions, input_json):
@@ -378,14 +388,14 @@ class BrowserFixtureTests(unittest.TestCase):
         contract_path = self.state / "resume-contract.json"
         contract_path.write_text(self.config.model_dump_json(), encoding="utf-8")
         config = dict(API_TOKEN="fixture", DATA_DIR=data, EMPLOYER_ID="synthetic-employer",
-                      HR_SHARE=shared, GEMINI_MODEL=None, OPENAI_MODEL="fixture")
+                      HR_SHARE=shared, GEMINI_MODEL=None, RUBRIC_APPROVALS=approved(self.state / "approval.json", self.config.navigation.rubrics.values(), "fixture"), OPENAI_MODEL="fixture")
         browser_config = config | {"EMPLOYER_CONTRACT": contract_path, "BROWSER_STATE": self.state,
                                    "BROWSER_AI_AUTHORIZED": True}
         provider = Provider()
         self.remote["challenge_path"] = "/detail/p1/a2"
         with patch.dict(os.environ, {"JOBINJA_CHROMIUM": os.getenv("JOBINJA_TEST_CHROMIUM", "")}), patch(
             "jobinja.daily.EmployerBrowser", partial(EmployerBrowser, panel=self.panel)
-        ), patch("jobinja.api.OpenAIEvaluationProvider", return_value=provider):
+        ), patch("jobinja.openai_provider.OpenAIEvaluationProvider", return_value=provider):
             interrupted = scan(create_app(browser_config).test_client())
             self.assertEqual(interrupted["status"], "verification_required")
             self.assertEqual(provider.calls, 1)

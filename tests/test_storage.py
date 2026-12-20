@@ -200,3 +200,47 @@ def test_jobinja_identity_separates_employers_postings_and_applications(store):
         for update in ({"employer_id": "two"}, {"job_id": "another"}, {"application_id": "another"}):
             assert run.register(base.model_copy(update=update))[1]
     assert len(store.records()) == 4
+
+
+def test_application_store_rejects_redirected_store_and_lock_paths(tmp_path):
+    target = tmp_path / "outside.json"
+    target.write_text('{"version":2,"records":[]}', encoding="utf-8")
+    store_link = tmp_path / "applications.json"
+    lock_link = tmp_path / "applications.json.lock"
+    try:
+        store_link.symlink_to(target)
+    except OSError:
+        pytest.skip("Symlink creation is unavailable on this platform.")
+
+    redirected = JsonApplicationStore(store_link)
+    with pytest.raises(InvalidStore, match="redirected"):
+        redirected.records()
+    with pytest.raises(InvalidStore, match="redirected"):
+        with redirected.run():
+            pytest.fail("A redirected store must not be opened.")
+    assert target.read_text(encoding="utf-8") == '{"version":2,"records":[]}'
+
+    store_link.unlink()
+    lock_link.symlink_to(target)
+    store = JsonApplicationStore(store_link)
+    with pytest.raises(InvalidStore, match="redirected"):
+        with store.run():
+            pytest.fail("A redirected lock must not be opened.")
+    assert target.read_text(encoding="utf-8") == '{"version":2,"records":[]}'
+
+
+def test_application_store_rejects_redirected_parent_directory(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link = tmp_path / "redirected"
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlink creation is unavailable on this platform.")
+    store = JsonApplicationStore(link / "applications.json")
+    with pytest.raises(InvalidStore, match="redirected"):
+        store.records()
+    with pytest.raises(InvalidStore, match="redirected"):
+        with store.run():
+            pytest.fail("A redirected parent directory must not be used.")
+    assert list(outside.iterdir()) == []

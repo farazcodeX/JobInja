@@ -32,11 +32,12 @@ def test_export_preserves_persian_and_literal_excel_text(tmp_path):
         sheet = workbook.active
         assert sheet.sheet_view.rightToLeft
         assert sheet.freeze_panes == "A2"
-        assert sheet.auto_filter.ref == "A1:K2"
+        assert sheet.auto_filter.ref == "A1:P2"
         assert tuple(cell.value for cell in sheet[1]) == (
             "نام متقاضی", "عنوان شغل", "فایل رزومه", "خلاصه", "امتیاز",
             "دلیل امتیاز", "اطلاعات نامشخص", "تاریخ درخواست", "وضعیت پردازش",
-            "وضعیت ارزیابی", "دلیل وضعیت ارزیابی",
+            "وضعیت ارزیابی", "دلیل وضعیت ارزیابی", "شناسه آگهی", "شناسه درخواست", "کارفرما",
+            "نقاط قوت مستند", "موارد نیازمند بهبود",
         )
         assert sheet["A2"].value == "=1+1"
         assert sheet["A2"].data_type == "s"
@@ -237,7 +238,7 @@ def test_collection_report_preserves_evaluations_with_unavailable_archives(tmp_p
             current_rows = list(sheet.values)
             assert len(current_rows) == 3 and current_rows[0] == baseline_rows[0]
             assert sheet.sheet_view.rightToLeft and sheet.freeze_panes == "A2"
-            assert sheet.auto_filter.ref == "A1:K3"
+            assert sheet.auto_filter.ref == "A1:P3"
             rules, = sheet.conditional_formatting
             assert str(rules.sqref) == "E2:E3"
             for index, original in enumerate(originals, start=2):
@@ -269,3 +270,24 @@ def test_report_keeps_candidate_row_with_xml_control_characters(tmp_path):
         assert cell.data_type == "s"
     finally:
         workbook.close()
+
+
+def test_report_export_refuses_symlinked_destination_and_parent(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    target = outside / "private.xlsx"
+    target.write_bytes(b"synthetic existing file")
+    output_link = tmp_path / "report.xlsx"
+    parent_link = tmp_path / "reports"
+    try:
+        output_link.symlink_to(target)
+        parent_link.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlink creation is unavailable on this platform.")
+
+    record = _record("missing.pdf")
+    with pytest.raises(ValueError, match="redirected path components"):
+        export_report([record], output_link, resume_root=tmp_path)
+    with pytest.raises(ValueError, match="redirected path components"):
+        export_report([record], parent_link / "report.xlsx", resume_root=tmp_path)
+    assert target.read_bytes() == b"synthetic existing file"

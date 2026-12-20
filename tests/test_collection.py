@@ -490,8 +490,8 @@ def test_evaluation_bound_to_a_different_application_is_rejected(tmp_path, outpu
     first, *_ = load_bundle(_manifest(tmp_path))
     provider = FixtureProvider()
 
-    def wrongly_bound(text, rubric, provider):
-        return evaluate_resume(text, rubric, provider).model_copy(update={
+    def wrongly_bound(text, rubric, provider, **kwargs):
+        return evaluate_resume(text, rubric, provider, **kwargs).model_copy(update={
             "application_key": ("jobinja:synthetic-other-employer", first.application.job_id,
                                 first.application.application_id),
         })
@@ -501,3 +501,46 @@ def test_evaluation_bound_to_a_different_application_is_rejected(tmp_path, outpu
     record, = output["store"].records()
     assert record.evaluation_status == "failed"
     assert record.evaluation is None and record.checkpoint == Checkpoint.EXTRACTED
+
+
+def test_revoked_provider_approval_hides_previously_saved_score():
+    from types import SimpleNamespace
+    from jobinja.collection import _evaluation_block
+    from jobinja.evaluation import Criterion, JobRubric
+
+    rubric = JobRubric(
+        job_id="synthetic-posting", version="v1", description="Synthetic description",
+        criteria=(Criterion(id="skill", requirement="Synthetic skill", weight=100),),
+    )
+    record = SimpleNamespace(
+        application=SimpleNamespace(job_description=rubric.description),
+        evaluation=SimpleNamespace(rubric_version=rubric.version,
+                                   rubric_fingerprint=rubric.fingerprint),
+    )
+    assert _evaluation_block(record, rubric, "The exact HR approval is missing.") == (
+        "The exact HR approval is missing."
+    )
+    assert _evaluation_block(record, rubric, None) is None
+
+    # Legacy results without a stored content fingerprint cannot prove which exact
+    # rubric was scored, even if the human-readable version string is unchanged.
+    legacy_record = SimpleNamespace(
+        application=SimpleNamespace(job_description=rubric.description),
+        evaluation=SimpleNamespace(rubric_version=rubric.version, rubric_fingerprint=None),
+    )
+    assert "rubric changed" in _evaluation_block(legacy_record, rubric, None).lower()
+
+
+def test_manifest_import_without_hr_approval_records_blocked_without_score(tmp_path, output):
+    from jobinja.jobinja_export import manifest_evaluation_block
+
+    _pdf(tmp_path / "original.pdf")
+    items = load_bundle(_manifest(tmp_path, jobs=("reporting",)))
+    block = manifest_evaluation_block(items, "synthetic-model", None)
+    assert block and "approval" in block.lower()
+
+    collect_and_report(items, **output, provider=None, evaluation_block=block)
+    record, = output["store"].records()
+    assert record.evaluation_status == "blocked"
+    assert record.current_evaluation is None
+    assert record.evaluation is None
