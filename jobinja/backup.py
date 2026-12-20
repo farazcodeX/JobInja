@@ -1,0 +1,461 @@
+"""Verified application-data backups and safe, isolated restore operations.
+
+Backups are deliberately offline: this module never uploads data. Configure
+JOBINJA_BACKUP_DIR to a separately mounted destination for off-volume copies.
+"""
+
+from __future__ import annotations
+
+from contextlib import ExitStack, contextmanager
+from datetime import UTC, datetime
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath, PureWindowsPath
+import shutil
+import stat
+import tempfile
+from typing import Iterator
+from uuid import uuid4
+import zipfile
+
+from jobinja.scans import scan_lock_path
+from jobinja.storage import RunInProgress, _lock_file
+
+
+class BackupError(RuntimeError):
+    """A backup or restore could not be completed safely."""
+
+
+_MANIFEST = "backup-manifest.json"
+_ARCHIVE_METADATA = "backup-metadata.json"
+_MAX_FILES = 100_000
+_MAX_RESTORE_BYTES = 10 * 1024**3
+_EXCLUDED_DIRS = {
+    "__pycache__", ".pytest_cache", ".git", "tmp", "temp", "temporary",
+    "logs", "log", "browser-state", "browser_state", "browser-profile",
+    "browser_profile", "playwright", "sessions", "session", "cookies",
+}
+_EXCLUDED_NAME_PARTS = (
+    ".env", "credential", "secret", "token", "browser-state", "browser_state",
+    "browser-profile", "browser_profile", "playwright", "cookie", "session",
+    "auth-state", "auth_state", "employer-contract", "employer_contract",
+)
+_EXCLUDED_SUFFIXES = {".tmp", ".part", ".crdownload", ".download"}
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _fsync_directory(path: Path) -> None:
+    if os.name == "posix":
+        descriptor = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+
+def _excluded(relative: Path, *, is_dir: bool) -> bool:
+    parts = [part.casefold() for part in relative.parts]
+    name = parts[-1] if parts else ""
+    if is_dir and name in _EXCLUDED_DIRS:
+        return True
+    if name in {".env", ".env.local", ".env.production"} or name.startswith(".env."):
+        return True
+    if any(part == ".git" for part in parts):
+        return True
+    if any(token in name for token in _EXCLUDED_NAME_PARTS):
+        return True
+    if not is_dir and Path(name).suffix in _EXCLUDED_SUFFIXES:
+        return True
+    if not is_dir and name.endswith(".lock"):
+        return True
+    return False
+
+
+def _safe_member(name: str) -> PurePosixPath:
+    if not isinstance(name, str) or not name or "\\" in name or "\x00" in name:
+        raise BackupError("Backup contains an unsafe archive path.")
+    posix = PurePosixPath(name)
+    windows = PureWindowsPath(name)
+    if posix.is_absolute() or windows.is_absolute() or windows.drive:
+        raise BackupError("Backup contains an absolute archive path.")
+    if any(part in {"", ".", ".."} for part in posix.parts):
+        raise BackupError("Backup contains a path traversal entry.")
+    if any(":" in part or part.rstrip(" .") != part for part in posix.parts):
+        raise BackupError("Backup contains a platform-unsafe archive path.")
+    reserved = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
+                *(f"LPT{i}" for i in range(1, 10))}
+    if any(part.split(".", 1)[0].upper() in reserved for part in posix.parts):
+        raise BackupError("Backup contains a reserved platform filename.")
+    if posix.as_posix() != name.rstrip("/"):
+        raise BackupError("Backup contains a non-canonical archive path.")
+    return posix
+
+
+def _is_symlink(info: zipfile.ZipInfo) -> bool:
+    mode = (info.external_attr >> 16) & 0xFFFF
+    return stat.S_ISLNK(mode)
+
+
+@contextmanager
+def _consistent_snapshot_locks(data_dir: Path) -> Iterator[None]:
+    """Block the application and scan writers while the data tree is snapshotted."""
+    workflow_name = os.getenv("JOBINJA_WORKFLOW_STORE_NAME", "workflow.json")
+    if (not isinstance(workflow_name, str) or Path(workflow_name).name != workflow_name
+            or "/" in workflow_name or "\\" in workflow_name or not workflow_name.endswith(".json")
+            or workflow_name in {"applications.json", "scans.json"}):
+        raise BackupError("The configured workflow store name is invalid; refusing an inconsistent backup.")
+    scan_name = os.getenv("JOBINJA_SCAN_STORE_NAME", "scans.json")
+    if (not isinstance(scan_name, str) or Path(scan_name).name != scan_name
+            or "/" in scan_name or "\\" in scan_name or not scan_name.endswith(".json")
+            or scan_name in {"applications.json", workflow_name}):
+        raise BackupError("The configured scan store name is invalid; refusing an inconsistent backup.")
+    workflow_lock_names = {f"{workflow_name}.lock", "workflow.json.lock"}
+    scan_lock_names = {scan_lock_path(Path(scan_name)).name, "scans.lock"}
+    lock_paths = sorted((
+        data_dir / "applications.json.lock",
+        *(data_dir / name for name in scan_lock_names),
+        *(data_dir / name for name in workflow_lock_names),
+    ), key=str)
+    if (data_dir / "demo-applications.json").exists():
+        if (data_dir / "applications.json").exists():
+            raise BackupError("Mixed demo and real stores are not supported.")
+        lock_paths = [data_dir / name for name in sorted((
+            "demo-applications.json.lock", "demo-workflow.json.lock", scan_lock_path(Path("demo-scans.json")).name, "demo-jobs.json.lock"
+        ))]
+    else:
+        lock_paths = sorted([*lock_paths, data_dir / "jobs.json.lock"])
+    with ExitStack() as stack:
+        for path in lock_paths:
+            if path.is_symlink() or path.is_junction():
+                raise BackupError("A persistent-data lock path is redirected.")
+            lock = stack.enter_context(path.open("a+", encoding="utf-8"))
+            try:
+                _lock_file(lock)
+            except RunInProgress:
+                raise BackupError("A scan or application writer is active; retry the backup when it finishes.") from None
+        yield
+
+
+def _copy_stable(source: Path, destination: Path) -> tuple[str, int]:
+    before = source.stat(follow_symlinks=False)
+    if not stat.S_ISREG(before.st_mode):
+        raise BackupError("Persistent data contains a non-regular file.")
+    digest = hashlib.sha256()
+    size = 0
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with source.open("rb") as incoming, destination.open("xb") as outgoing:
+        for chunk in iter(lambda: incoming.read(1024 * 1024), b""):
+            outgoing.write(chunk)
+            digest.update(chunk)
+            size += len(chunk)
+        outgoing.flush()
+        os.fsync(outgoing.fileno())
+    after = source.stat(follow_symlinks=False)
+    copied_hash = digest.hexdigest()
+    if (before.st_size, before.st_mtime_ns, before.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
+        raise BackupError("A persistent file changed during backup; no backup was published.")
+    if size != before.st_size or _sha256(source) != copied_hash:
+        raise BackupError("A persistent file changed while being copied; no backup was published.")
+    return copied_hash, size
+
+
+def _collect_files(data_dir: Path) -> list[Path]:
+    selected: list[Path] = []
+    for current, dirs, files in os.walk(data_dir, topdown=True, followlinks=False):
+        current_path = Path(current)
+        relative_dir = current_path.relative_to(data_dir)
+        kept_dirs = []
+        for name in sorted(dirs):
+            child = current_path / name
+            relative = relative_dir / name
+            if _excluded(relative, is_dir=True):
+                continue
+            if child.is_symlink() or child.is_junction():
+                raise BackupError("Persistent data contains a redirected directory.")
+            kept_dirs.append(name)
+        dirs[:] = kept_dirs
+        for name in sorted(files):
+            source = current_path / name
+            relative = relative_dir / name
+            if _excluded(relative, is_dir=False):
+                continue
+            if source.is_symlink() or source.is_junction():
+                raise BackupError("Persistent data contains a redirected file.")
+            if not stat.S_ISREG(source.stat(follow_symlinks=False).st_mode):
+                raise BackupError("Persistent data contains a non-regular file.")
+            selected.append(source)
+            if len(selected) > _MAX_FILES:
+                raise BackupError("Persistent data contains too many files for one backup.")
+    return selected
+
+
+def create_backup(data_dir: str | Path, destination: str | Path) -> dict:
+    """Create and verify an immutable backup directory; never replace an existing one."""
+    source_root = Path(data_dir)
+    if source_root.is_symlink() or source_root.is_junction():
+        raise BackupError("The persistent-data directory must not be redirected.")
+    try:
+        source_root = source_root.resolve(strict=True)
+    except OSError:
+        raise BackupError("The persistent-data directory does not exist.") from None
+    if not source_root.is_dir():
+        raise BackupError("The persistent-data path must be a directory.")
+
+    destination_root = Path(destination)
+    if destination_root.is_symlink() or destination_root.is_junction():
+        raise BackupError("The backup destination must not be redirected.")
+    try:
+        destination_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        destination_root = destination_root.resolve(strict=True)
+    except OSError:
+        raise BackupError("The backup destination is unavailable or not writable.") from None
+    if not destination_root.is_dir() or destination_root.is_relative_to(source_root) or source_root.is_relative_to(destination_root):
+        raise BackupError("Keep the backup destination outside the persistent-data tree.")
+    if os.name == "posix":
+        destination_root.chmod(0o700)
+
+    created_at = datetime.now(UTC).isoformat()
+    identifier = uuid4().hex[:10]
+    folder_name = "jobinja-backup-" + datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + identifier
+    final_dir = destination_root / folder_name
+    if final_dir.exists():
+        raise BackupError("A backup with this identifier already exists; refusing to replace it.")
+
+    try:
+        temp_dir = Path(tempfile.mkdtemp(prefix=".jobinja-backup-", dir=destination_root))
+    except OSError:
+        raise BackupError("Could not create a temporary backup directory on the destination.") from None
+    if os.name == "posix":
+        temp_dir.chmod(0o700)
+    try:
+        payload_dir = temp_dir / "payload"
+        payload_dir.mkdir(mode=0o700)
+        entries = []
+        with _consistent_snapshot_locks(source_root):
+            for source in _collect_files(source_root):
+                relative = source.relative_to(source_root)
+                digest, size = _copy_stable(source, payload_dir / relative)
+                entries.append({"path": relative.as_posix(), "sha256": digest, "size_bytes": size})
+
+        manifest = {"schema_version": 1, "files": entries}
+        archive_metadata = {
+            "schema_version": 1,
+            "created_at": created_at,
+            "application": "JobInja",
+            "application_version": os.getenv("JOBINJA_APP_VERSION", "unknown"),
+            "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA") or os.getenv("GIT_COMMIT") or "unknown",
+            "file_count": len(entries),
+            "verification_status": "pending",
+        }
+        archive = temp_dir / "backup.zip"
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as bundle:
+            for entry in entries:
+                path = payload_dir / Path(entry["path"])
+                info = zipfile.ZipInfo(entry["path"])
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.external_attr = (stat.S_IFREG | 0o600) << 16
+                with path.open("rb") as stream, bundle.open(info, "w", force_zip64=True) as output:
+                    shutil.copyfileobj(stream, output, length=1024 * 1024)
+            bundle.writestr(_MANIFEST, json.dumps(manifest, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+            bundle.writestr(_ARCHIVE_METADATA, json.dumps(archive_metadata, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+
+        verify_archive(archive)
+        archive_digest = _sha256(archive)
+        sidecar = temp_dir / "backup.zip.sha256"
+        sidecar.write_text(f"{archive_digest}  backup.zip\n", encoding="ascii")
+        verify_backup(archive)
+        metadata = archive_metadata | {
+            "archive": "backup.zip",
+            "archive_size_bytes": archive.stat().st_size,
+            "archive_sha256": archive_digest,
+            "verification_status": "verified",
+            "independent_destination": os.stat(destination_root).st_dev != os.stat(source_root).st_dev,
+            "destination_device_matches_data": os.stat(destination_root).st_dev == os.stat(source_root).st_dev,
+        }
+        (temp_dir / "metadata.json").write_text(
+            json.dumps(metadata, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        if os.name == "posix":
+            for path in (archive, sidecar, temp_dir / "metadata.json"):
+                path.chmod(0o600)
+        shutil.rmtree(payload_dir)
+        if final_dir.exists() or final_dir.is_symlink() or final_dir.is_junction():
+            raise BackupError("A backup with this identifier already exists; refusing to replace it.")
+        os.rename(temp_dir, final_dir)
+        _fsync_directory(destination_root)
+        return metadata | {"backup_directory": str(final_dir), "archive_path": str(final_dir / "backup.zip")}
+    except BackupError:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise
+    except (OSError, ValueError, zipfile.BadZipFile, RuntimeError) as error:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise BackupError("Backup failed before publication. Review storage capacity and permissions, then retry.") from error
+
+
+def verify_archive(archive_path: str | Path, *, expected_sha256: str | None = None) -> dict:
+    """Verify archive CRCs, safe paths, file manifest, and every payload digest."""
+    archive = Path(archive_path)
+    if archive.is_symlink() or archive.is_junction() or not archive.is_file():
+        raise BackupError("The backup archive is missing or redirected.")
+    actual_archive_hash = _sha256(archive)
+    if expected_sha256 is not None and actual_archive_hash != expected_sha256:
+        raise BackupError("The backup archive checksum does not match its sidecar.")
+    try:
+        with zipfile.ZipFile(archive, "r") as bundle:
+            infos = bundle.infolist()
+            if len(infos) > _MAX_FILES + 2:
+                raise BackupError("The backup archive contains too many entries.")
+            names = [info.filename for info in infos]
+            if len(names) != len(set(names)):
+                raise BackupError("The backup archive contains duplicate paths.")
+            for info in infos:
+                if info.is_dir():
+                    raise BackupError("The backup archive contains unexpected directory entries.")
+                _safe_member(info.filename)
+                if _is_symlink(info):
+                    raise BackupError("The backup archive contains a symbolic link.")
+            declared_size = sum(info.file_size for info in infos)
+            if declared_size > _MAX_RESTORE_BYTES:
+                raise BackupError("The backup exceeds the configured restore size limit.")
+            bad = bundle.testzip()
+            if bad is not None:
+                raise BackupError("The backup archive failed its CRC integrity check.")
+            if _MANIFEST not in names or _ARCHIVE_METADATA not in names:
+                raise BackupError("The backup archive is incomplete; its manifest or metadata is missing.")
+            manifest = json.loads(bundle.read(_MANIFEST))
+            metadata = json.loads(bundle.read(_ARCHIVE_METADATA))
+            if not isinstance(manifest, dict) or not isinstance(metadata, dict):
+                raise BackupError("The backup manifest or metadata is malformed.")
+            if manifest.get("schema_version") != 1 or not isinstance(manifest.get("files"), list):
+                raise BackupError("The backup manifest has an unsupported schema.")
+            expected = {}
+            for row in manifest["files"]:
+                if not isinstance(row, dict) or set(row) != {"path", "sha256", "size_bytes"}:
+                    raise BackupError("The backup manifest contains an invalid file record.")
+                path = _safe_member(row["path"]).as_posix()
+                if path in expected or not isinstance(row["size_bytes"], int) or row["size_bytes"] < 0:
+                    raise BackupError("The backup manifest contains a duplicate or invalid file record.")
+                if not isinstance(row["sha256"], str) or len(row["sha256"]) != 64:
+                    raise BackupError("The backup manifest contains an invalid checksum.")
+                expected[path] = row
+            payload_names = set(names) - {_MANIFEST, _ARCHIVE_METADATA}
+            if payload_names != set(expected):
+                raise BackupError("The archive contents do not match the backup manifest.")
+            total_bytes = 0
+            for name, row in expected.items():
+                info = bundle.getinfo(name)
+                total_bytes += info.file_size
+                if info.file_size != row["size_bytes"]:
+                    raise BackupError("A backed-up file has an unexpected size.")
+                digest = hashlib.sha256()
+                size = 0
+                with bundle.open(info, "r") as stream:
+                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                        digest.update(chunk)
+                        size += len(chunk)
+                if size != row["size_bytes"] or digest.hexdigest() != row["sha256"]:
+                    raise BackupError("A backed-up file failed SHA-256 verification.")
+            if total_bytes > _MAX_RESTORE_BYTES:
+                raise BackupError("The backup exceeds the configured restore size limit.")
+            if metadata.get("file_count") != len(expected):
+                raise BackupError("Backup metadata and manifest file counts disagree.")
+            return {
+                "verified": True,
+                "file_count": len(expected),
+                "uncompressed_size_bytes": total_bytes,
+                "archive_size_bytes": archive.stat().st_size,
+                "archive_sha256": actual_archive_hash,
+                "metadata": metadata,
+            }
+    except BackupError:
+        raise
+    except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile, json.JSONDecodeError) as error:
+        raise BackupError("The backup is corrupted or incomplete and cannot be restored.") from error
+
+
+def verify_backup(archive_path: str | Path) -> dict:
+    """Verify a backup archive against its adjacent SHA-256 sidecar."""
+    archive = Path(archive_path)
+    sidecar = archive.with_name(archive.name + ".sha256")
+    if sidecar.is_symlink() or sidecar.is_junction() or not sidecar.is_file():
+        raise BackupError("The backup SHA-256 sidecar is missing or redirected.")
+    try:
+        digest = sidecar.read_text(encoding="ascii").strip().split()[0]
+    except (OSError, UnicodeError, IndexError):
+        raise BackupError("The backup SHA-256 sidecar is invalid.") from None
+    if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+        raise BackupError("The backup SHA-256 sidecar is invalid.")
+    return verify_archive(archive, expected_sha256=digest)
+
+
+def restore_backup(archive_path: str | Path, destination: str | Path) -> dict:
+    """Restore only into a new isolated directory; never merge or overwrite data."""
+    archive = Path(archive_path)
+    verification = verify_backup(archive)
+    target = Path(destination)
+    if target.exists() or target.is_symlink() or target.is_junction():
+        raise BackupError("Restore destination already exists; choose a new empty path.")
+    parent = target.parent
+    for ancestor in (parent, *parent.parents):
+        if ancestor.is_symlink() or ancestor.is_junction():
+            raise BackupError("Restore parent directory must not be redirected.")
+    try:
+        parent.mkdir(parents=True, exist_ok=True)
+        parent = parent.resolve(strict=True)
+    except OSError:
+        raise BackupError("Restore parent directory is unavailable or not writable.") from None
+    target = parent / target.name
+    if target.exists() or target.is_symlink() or target.is_junction():
+        raise BackupError("Restore destination already exists; choose a new empty path.")
+    try:
+        staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.restore-", dir=parent))
+    except OSError:
+        raise BackupError("Could not create an isolated restore staging directory.") from None
+    if os.name == "posix":
+        staging.chmod(0o700)
+    try:
+        with zipfile.ZipFile(archive, "r") as bundle:
+            for info in bundle.infolist():
+                if info.filename in {_MANIFEST, _ARCHIVE_METADATA}:
+                    continue
+                relative = _safe_member(info.filename)
+                output_path = staging.joinpath(*relative.parts)
+                output_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                if output_path.exists() or output_path.is_symlink():
+                    raise BackupError("The backup contains a conflicting restore path.")
+                with bundle.open(info, "r") as incoming, output_path.open("xb") as outgoing:
+                    for chunk in iter(lambda: incoming.read(1024 * 1024), b""):
+                        outgoing.write(chunk)
+                    outgoing.flush()
+                    os.fsync(outgoing.fileno())
+                if os.name == "posix":
+                    output_path.chmod(0o600)
+        # Detect replacement of the archive between initial verification and extraction.
+        if _sha256(archive) != verification["archive_sha256"]:
+            raise BackupError("The backup archive changed during restore.")
+        # verify the staged tree against the manifest before publishing it
+        with zipfile.ZipFile(archive, "r") as bundle:
+            manifest = json.loads(bundle.read(_MANIFEST))
+        for row in manifest["files"]:
+            restored = staging.joinpath(*_safe_member(row["path"]).parts)
+            if not restored.is_file() or restored.stat().st_size != row["size_bytes"] or _sha256(restored) != row["sha256"]:
+                raise BackupError("The restored directory failed checksum verification.")
+        if target.exists() or target.is_symlink() or target.is_junction():
+            raise BackupError("Restore destination appeared during extraction; refusing to replace it.")
+        os.rename(staging, target)
+        _fsync_directory(parent)
+        return verification | {"restore_destination": str(target), "restore_status": "verified"}
+    except BackupError:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    except (OSError, ValueError, zipfile.BadZipFile) as error:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise BackupError("Restore failed. The target directory was not published.") from error

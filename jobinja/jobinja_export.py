@@ -1,18 +1,21 @@
 """Import a local, normalized bundle prepared from an authorized export."""
 
 import argparse
+import errno
 from datetime import datetime
 from functools import partial
 import os
 from pathlib import Path
 import shutil
 
-from openai import OpenAIError
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from jobinja.collection import CollectedApplication, collect_and_report, file_digest
-from jobinja.evaluation import JobRubric, NonEmpty
-from jobinja.openai_provider import OpenAIEvaluationProvider
+from jobinja.evaluation import (
+    EvaluationError, JobRubric, NO_PROVIDER_EVALUATION_BLOCK, NonEmpty,
+    load_rubric_approvals, rubric_approval_reason,
+)
+from jobinja.private_directory import private_directory
 from jobinja.storage import Application, InvalidStore, JsonApplicationStore, RunInProgress
 
 
@@ -76,11 +79,21 @@ def load_bundle(manifest: Path, *, employer_id: str | None = None) -> tuple[Coll
     for posting in bundle.postings:
         for entry in posting.applications:
             relative = Path(entry.resume_path)
+            if relative.is_absolute():
+                raise ValueError("Resume paths must stay inside the export bundle directory.")
+            candidate = root / relative
             try:
-                original = (root / relative).resolve()
+                candidate.stat()
+            except OSError as error:
+                # Missing originals remain a recoverable intake state; loops and other
+                # filesystem errors are invalid manifest paths.
+                if error.errno != errno.ENOENT:
+                    raise ValueError("Invalid resume path in export bundle.") from None
+            try:
+                original = candidate.resolve()
             except (OSError, RuntimeError, ValueError):
                 raise ValueError("Invalid resume path in export bundle.") from None
-            if relative.is_absolute() or not original.is_relative_to(root):
+            if not original.is_relative_to(root):
                 raise ValueError("Resume paths must stay inside the export bundle directory.")
 
             application = Application(
@@ -97,6 +110,25 @@ def load_bundle(manifest: Path, *, employer_id: str | None = None) -> tuple[Coll
     return tuple(results)
 
 
+def manifest_evaluation_block(
+    items, model: str | None, approvals_path: str | None, *, employer_id: str | None = None,
+) -> str | None:
+    """Require an active provider and exact employer-scoped HR approval."""
+    if not model:
+        return NO_PROVIDER_EVALUATION_BLOCK
+    try:
+        approvals = load_rubric_approvals(approvals_path)
+    except EvaluationError as error:
+        return str(error)
+    rubrics = tuple(item.rubric for item in items if item.rubric is not None)
+    if employer_id is None:
+        identities = {item.application.employer_id for item in items}
+        employer_id = next(iter(identities)) if len(identities) == 1 else None
+    return rubric_approval_reason(
+        rubrics, employer_id=employer_id, provider="openai", model=model, approvals=approvals,
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
@@ -107,22 +139,34 @@ def main() -> None:
     args = parser.parse_args()
 
     try:
+        data_dir = private_directory(args.output_dir)
+    except ValueError:
+        parser.error("The output directory must be a private per-user directory without redirected paths.")
+
+    try:
         items = load_bundle(args.manifest, employer_id=args.employer_id)
     except (OSError, ValueError):
         parser.error("Could not read the bundle. Check its schema and local resume paths.")
 
     provider = None
-    block = None
-    if args.openai_model:
+    block = manifest_evaluation_block(
+        items, args.openai_model, os.getenv("JOBINJA_RUBRIC_APPROVALS"),
+        employer_id=args.employer_id,
+    )
+    if args.openai_model and block is None:
         try:
+            from openai import OpenAIError
+            from jobinja.openai_provider import OpenAIEvaluationProvider
             provider = OpenAIEvaluationProvider(args.openai_model)
+        except ImportError:
+            block = "Install the pinned OpenAI SDK and configure the approved model before evaluation."
         except OpenAIError:
             block = "Configure OPENAI_API_KEY and the approved OpenAI model, then rerun the import."
     try:
         report = collect_and_report(
-            items, store=JsonApplicationStore(args.output_dir / "applications.json",
+            items, store=JsonApplicationStore(data_dir / "applications.json",
                                        legacy_employer_id=os.getenv("JOBINJA_LEGACY_EMPLOYER_ID")),
-            resume_root=args.output_dir / "resumes", report_path=args.output_dir / "report.xlsx",
+            resume_root=data_dir / "resumes", report_path=data_dir / "report.xlsx",
             provider=provider, evaluation_block=block, hr_share=args.hr_share,
         )
     except RunInProgress:

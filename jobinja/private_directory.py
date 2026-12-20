@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import stat
 import subprocess
+from tempfile import NamedTemporaryFile
 
 
 class PrivateDirectoryError(ValueError):
@@ -33,9 +34,13 @@ if (!$allowed.Count -or @($allowed | Where-Object {
 
 
 def private_directory(path: Path) -> Path:
-    if path.is_symlink() or path.is_junction():
-        raise PrivateDirectoryError("Use a private directory without a symbolic link or junction.")
     try:
+        path = Path(os.path.abspath(os.fspath(path)))
+        cursor = Path(path.anchor)
+        for part in path.parts[1:]:
+            cursor = cursor / part
+            if cursor.is_symlink() or cursor.is_junction():
+                raise PrivateDirectoryError("Use a private directory without redirected path components.")
         try:
             path.mkdir(mode=0o700, parents=True)
             created = True
@@ -57,3 +62,19 @@ def private_directory(path: Path) -> Path:
     except (OSError, RuntimeError, subprocess.SubprocessError):
         raise PrivateDirectoryError("Could not verify a private per-user directory.") from None
     return path
+
+
+
+def directory_writable(path: Path) -> bool:
+    """Perform a short private write probe without retaining application data."""
+    path = Path(path)
+    if path.is_symlink() or path.is_junction() or not path.is_dir():
+        return False
+    try:
+        with NamedTemporaryFile(dir=path, prefix=".jobinja-health-", delete=True) as probe:
+            probe.write(b"jobinja-health-check")
+            probe.flush()
+            os.fsync(probe.fileno())
+        return True
+    except OSError:
+        return False

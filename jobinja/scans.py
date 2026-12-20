@@ -16,6 +16,11 @@ from jobinja.resume import resolve_archived_resume
 from jobinja.storage import Checkpoint, InvalidStore, RunInProgress, _lock_file, write_json
 
 
+def scan_lock_path(path: Path) -> Path:
+    """Scan workers and backup readers must contend on the same persistent inode."""
+    return path.with_suffix(".lock")
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -51,9 +56,12 @@ def summarize_scan(records, resume_root: Path, seen: set) -> ScanOutcome:
 class ScanRuns:
     """Retain the latest 100 attempts, with one active worker per data directory."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, source: str | None = None) -> None:
+        if source not in {None, "real", "demo"}:
+            raise ValueError("Scan history source must be real or demo.")
         self._path = path
-        self._lock_path = path.with_suffix(".lock")
+        self._lock_path = scan_lock_path(path)
+        self._source = source
         self._gate = Lock()
 
     def _read(self) -> dict[str, dict]:
@@ -66,6 +74,10 @@ class ScanRuns:
                 for run_id, run in runs.items()
             ):
                 raise ValueError("Invalid run history.")
+            if self._source == "demo" and any(run.get("source") != "demo" for run in runs.values()):
+                raise InvalidStore("Demo Mode refuses scan history without a synthetic source marker.")
+            if self._source == "real" and any(run.get("source") == "demo" for run in runs.values()):
+                raise InvalidStore("Real mode refuses synthetic Demo Mode scan history.")
             return runs
         except FileNotFoundError:
             return {}
@@ -83,6 +95,10 @@ class ScanRuns:
             lock.close()
             raise
         return lock
+
+    def exclusive(self):
+        """Hold the same cross-process lock as a scan during HR policy changes."""
+        return self._acquire()
 
     def _recover(self, runs: dict[str, dict]) -> None:
         # The caller owns the worker lock. A persisted running row therefore
@@ -119,6 +135,8 @@ class ScanRuns:
                 previous = next(reversed(runs.values()), None)
                 run_id = uuid4().hex
                 run = {"run_id": run_id, "status": "running", "started_at": _now()}
+                if self._source is not None:
+                    run["source"] = self._source
                 if previous and (
                     previous["status"] in {"partial", "verification_required"}
                     or previous.get("reason_code") == "publication_failed"
@@ -142,6 +160,26 @@ class ScanRuns:
             except BaseException:
                 lock.close()
                 raise
+
+    def history(self, *, limit: int = 50) -> list[dict]:
+        """Return newest runs and reconcile orphaned workers when the writer lock is free."""
+        if not 1 <= limit <= 100:
+            raise ValueError("History limit must be between 1 and 100.")
+        with self._gate:
+            runs = self._read()
+            if any(row["status"] == "running" for row in runs.values()):
+                try:
+                    lock = self._acquire()
+                except RunInProgress:
+                    pass
+                else:
+                    with lock:
+                        runs = self._read()
+                        before = json.dumps(runs, sort_keys=True)
+                        self._recover(runs)
+                        if json.dumps(runs, sort_keys=True) != before:
+                            write_json(self._path, runs)
+            return list(reversed(list(runs.values())[-limit:]))
 
     def get(self, run_id: str | None = None) -> dict | None:
         with self._gate:

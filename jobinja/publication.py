@@ -61,5 +61,11 @@ def publish(data, destination, records):
             if os.name == "posix":
                 temp.chmod(0o640)
             temp.replace(target)
+            if os.name == "posix":
+                directory_fd = os.open(target.parent, os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
         finally:
             temp.unlink(missing_ok=True)

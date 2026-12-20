@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from jobinja.evaluation import EvaluationError, EvaluationProvider, JobRubric, evaluate_resume
+from jobinja.evaluation import EvaluationError, ProviderRequestError, EvaluationProvider, JobRubric, evaluate_resume
 from jobinja.intake_errors import EmployerAuthenticationRequired, ResumeDownloadError
 from jobinja.publication import PublicationError, file_digest, publish
 from jobinja.reporting import export_cv_csv, export_report
@@ -68,21 +68,33 @@ def _save_original(item: CollectedApplication, root: Path, digest: str | None, *
                 raise OSError("The source changed during collection.")
             os.fsync(downloaded.fileno())
         os.replace(path, destination)
+        if os.name == "posix":
+            directory_fd = os.open(root, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
     finally:
         path.unlink(missing_ok=True)
     return filename
 
 
-def _evaluation_block(record, rubric: JobRubric | None, provider_block: str | None) -> str | None:
+def _evaluation_block(record, rubric: JobRubric | None, provider_block: str | None, provider: EvaluationProvider | None = None) -> str | None:
     if rubric is None:
         return "Configure the HR-approved rubric and job description for this posting."
     if record.application.job_description != rubric.description:
         return "The configured job description differs from the saved one. Review the posting."
+    # Approval revocation or a provider/model change must also hide a previously
+    # stored score; otherwise a stale result could remain visible as current.
+    if provider_block is not None:
+        return provider_block
     existing = record.evaluation
     if existing is not None:
         if (existing.rubric_version != rubric.version
-                or existing.rubric_fingerprint not in (None, rubric.fingerprint)):
+                or existing.rubric_fingerprint != rubric.fingerprint):
             return "The rubric changed. Review the previous evaluation against the new rubric."
+        if provider is not None and (existing.provider != provider.name or existing.model != provider.model):
+            return "The evaluation provider or model changed. Review the previous evaluation."
         return None
     return provider_block
 
@@ -93,7 +105,7 @@ def _process_items(items, run, resume_root, provider, require_current_source,
         key = item.application.key
         record, _ = run.register(item.application)
         seen.add(key)
-        record = run.set_evaluation_block(key, _evaluation_block(record, item.rubric, evaluation_block))
+        record = run.set_evaluation_block(key, _evaluation_block(record, item.rubric, evaluation_block, provider))
         if record.migration_conflict:
             continue
         active = resolve_archived_resume(resume_root, record.resume_path)
@@ -135,7 +147,7 @@ def _process_items(items, run, resume_root, provider, require_current_source,
                 # An offline source can be removed after the original is archived.
                 changed = None
 
-            if (item.reuse_verified_original and (active is None or changed is True)
+            if ((active is None or changed is True)
                     and digest and record.resume_path
                     and record.resume_path == _archive_name(item, digest)):
                 # The recorded name binds the application and original digest.
@@ -171,13 +183,15 @@ def _process_items(items, run, resume_root, provider, require_current_source,
                 and provider is not None and record.evaluation_blocked_reason is None):
             try:
                 rubric = item.rubric
-                evaluation = evaluate_resume(record.extracted_text, rubric, provider)
+                evaluation = evaluate_resume(record.extracted_text, rubric, provider, cache_scope=key[0])
                 if (evaluation.job_id != rubric.job_id or evaluation.rubric_version != rubric.version
                         or evaluation.application_key not in (None, key)):
                     raise EvaluationError("Evaluation does not match the application and approved rubric.")
-            except EvaluationError:
+            except EvaluationError as error:
+                reason = (str(error) if isinstance(error, ProviderRequestError)
+                          else "Evaluation failed. Review the provider and retry.")
                 run.flag(key, ProcessingIssue(
-                    status="failed", reason="Evaluation failed. Review the provider and retry.",
+                    status="failed", reason=reason,
                 ))
                 continue
             run.advance(key, Checkpoint.EVALUATED, evaluation=evaluation.model_copy(update={
@@ -200,6 +214,7 @@ def collect_and_report(
     validate_scope: Callable[[tuple], None] | None = None,
     seen: set | None = None,
     reused: set | None = None,
+    report_records: Callable[[], tuple] | None = None,
 ) -> Path:
     """Process, export and optionally publish one consistent saved snapshot."""
     resume_root = resume_root.resolve()
@@ -212,13 +227,13 @@ def collect_and_report(
         except EmployerAuthenticationRequired:
             if seen:
                 try:
-                    export_report(store.records(), report_path, resume_root=resume_root)
+                    export_report(report_records() if report_records else store.records(), report_path, resume_root=resume_root)
                 except (OSError, ValueError):
                     # Keep verification as the run outcome. The saved checkpoints
                     # are sufficient to rebuild the workbook on the next attempt.
                     pass
             raise
-        records = store.records()
+        records = report_records() if report_records else store.records()
         report = export_report(records, report_path, resume_root=resume_root)
         if validate_scope is not None:
             validate_scope(records)
@@ -232,5 +247,5 @@ def collect_and_report(
                     and record.current_evaluation is not None):
                 run.advance(record.application.key, Checkpoint.EXPORTED)
         if write_csv:
-            export_cv_csv(store.records(), report.parent)
+            export_cv_csv(report_records() if report_records else store.records(), report.parent)
         return report

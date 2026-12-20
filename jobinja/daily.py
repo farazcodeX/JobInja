@@ -14,7 +14,7 @@ from jobinja.storage import Checkpoint, JsonApplicationStore, jobinja_key
 
 
 def run_daily(data_dir, contract_path, state_dir, provider=None, shared=None, *,
-              employer_id=None, legacy_employer_id=None, resume=False, evaluation_block=None):
+              employer_id=None, legacy_employer_id=None, resume=False, evaluation_block=None, rubric_snapshot=None):
     if os.getenv("DEBUG") or os.getenv("PWDEBUG"):
         raise ValueError("Disable browser debugging.")
     contract = BrowserContract.model_validate_json(Path(contract_path).read_text(encoding="utf-8"))
@@ -38,7 +38,12 @@ def run_daily(data_dir, contract_path, state_dir, provider=None, shared=None, *,
         for r in store.records()
     ):
         raise ValueError("Use a separate private data directory for the approved acceptance scope.")
-    configured_postings = set(contract.navigation.approved_rubrics)
+    rubrics = contract.navigation.approved_rubrics
+    if rubric_snapshot is not None:
+        if set(rubric_snapshot) != set(contract.navigation.rubrics):
+            raise ValueError("Posting scope changed during approval.")
+        rubrics = rubrics | rubric_snapshot
+    configured_postings = set(rubrics)
 
     def validate_scope(records):
         if expected is not None and (
@@ -56,7 +61,7 @@ def run_daily(data_dir, contract_path, state_dir, provider=None, shared=None, *,
         agent = EmployerBrowser(context, page, contract)
         agent.sign_in(employer_credentials)
         collect_employer(
-            lambda: agent, data_dir=data, rubrics=contract.navigation.approved_rubrics,
+            lambda: agent, data_dir=data, rubrics=rubrics,
             provider=provider, employer_id=employer_id, legacy_employer_id=legacy_employer_id,
             skip_completed_downloads=resume, evaluation_block=evaluation_block,
             hr_share=Path(shared) if shared else None, validate_scope=validate_scope, seen=seen, reused=reused,

@@ -8,12 +8,17 @@ from pathlib import Path
 
 from docx import Document
 import pymupdf
-from flask import Flask
+from typing import TYPE_CHECKING
 
-from jobinja.api import create_app
 from jobinja.collection import CollectedApplication, collect_and_report
 from jobinja.evaluation import Criterion, JobRubric
+from jobinja.private_directory import private_directory
+from jobinja.scans import scan_lock_path
+from jobinja.resume import resolve_archived_resume
 from jobinja.storage import Application, JsonApplicationStore
+
+if TYPE_CHECKING:
+    from flask import Flask
 
 
 class _FixtureProvider:
@@ -49,7 +54,9 @@ def _write_resume(path: Path, text: str) -> None:
 
 def run_demo(output_dir: Path) -> Path:
     """Generate fixture files, resume any unfinished records, and rebuild the report."""
+    output_dir = Path(output_dir).expanduser()
     _check_demo_directory(output_dir)
+    output_dir = private_directory(output_dir)
     fixtures = (
         (
             "reporting", "کارشناس گزارش‌گیری", "نمونه یک", "sample-reporting.pdf",
@@ -89,14 +96,62 @@ def run_demo(output_dir: Path) -> Path:
 
 
 def _check_demo_directory(output_dir: Path) -> None:
-    if (output_dir / "applications.json").exists():
-        raise ValueError("Choose a dedicated demo directory outside the bundle import output.")
+    """Refuse to mix synthetic fixtures with any recognizable real-mode data."""
+    output_dir = output_dir.expanduser()
+    if output_dir.is_symlink() or output_dir.is_junction():
+        raise ValueError("The demo directory must not be a symbolic link or junction.")
+    if output_dir.exists() and not output_dir.is_dir():
+        raise ValueError("The demo output path must be a dedicated directory.")
+    for name in ("applications.json", "applications.json.lock", "scans.json", "scans.json.lock",
+                 "workflow.json", "workflow.json.lock",
+                 "gemini-evaluation-cache.sqlite3", ".env", "browser-state", "employer-profile"):
+        candidate = output_dir / name
+        if candidate.exists() or candidate.is_symlink() or candidate.is_junction():
+            raise ValueError("Choose an isolated demo directory; real-mode data or session material was found.")
+    for name in ("demo-applications.json", "resumes", "report.xlsx"):
+        candidate = output_dir / name
+        if candidate.is_symlink() or candidate.is_junction():
+            raise ValueError("Demo Mode refuses redirected storage paths.")
+    if output_dir.exists():
+        allowed = {
+            "demo-applications.json", "demo-applications.json.lock",
+            "demo-scans.json", "demo-scans.json.lock", scan_lock_path(Path("demo-scans.json")).name, "demo-jobs.json", "demo-jobs.json.lock",
+            "demo-workflow.json", "demo-workflow.json.lock", "resumes", "report.xlsx",
+        }
+        unexpected = {child.name for child in output_dir.iterdir()} - allowed
+        if unexpected:
+            raise ValueError("Unrecognized files exist in the demo directory; choose a new isolated directory.")
+    fixture_store = output_dir / "demo-applications.json"
+    if fixture_store.exists():
+        records = JsonApplicationStore(fixture_store).records()
+        if any(record.application.source != "fixture" for record in records):
+            raise ValueError("Demo Mode refuses a store containing non-fixture application records.")
+        archive = output_dir / "resumes"
+        expected = {
+            resolved for record in records
+            if (resolved := resolve_archived_resume(archive, record.resume_path)) is not None
+        }
+        if archive.exists():
+            for child in archive.rglob("*"):
+                if child.is_symlink() or child.is_junction():
+                    raise ValueError("Demo Mode refuses redirected resume files.")
+                if child.is_file() and child.resolve() not in expected:
+                    raise ValueError("Demo Mode found an unreferenced file in the synthetic CV archive.")
+    elif (output_dir / "resumes").exists() or (output_dir / "report.xlsx").exists():
+        raise ValueError("Unrecognized files exist in the demo directory; choose a new isolated directory.")
+    if (output_dir / "resumes").exists() and not (output_dir / "resumes").is_dir():
+        raise ValueError("The demo resume archive must be a directory.")
 
 
-def create_demo_app(output_dir: Path) -> Flask:
-    """Serve the synthetic pipeline behind the same protected routes."""
-    output_dir = output_dir.resolve()
+def create_demo_app(output_dir: Path) -> "Flask":
+    """Serve isolated synthetic records on loopback without external services or secrets."""
+    from flask import Flask
+    from jobinja.api import create_app
+
+    output_dir = Path(output_dir).expanduser()
     _check_demo_directory(output_dir)
+    output_dir = private_directory(output_dir)
+    run_demo(output_dir)
     store = JsonApplicationStore(output_dir / "demo-applications.json")
 
     def scan_demo() -> int:
@@ -104,7 +159,15 @@ def create_demo_app(output_dir: Path) -> Flask:
         return sum(record.review_issue is not None for record in store.records())
 
     return create_app(
-        {"DATA_DIR": output_dir, "MANIFEST": None, "OPENAI_MODEL": None},
+        {
+            "DATA_DIR": output_dir, "SCAN_STORE_NAME": "demo-scans.json",
+            "WORKFLOW_STORE_NAME": "demo-workflow.json",
+            "API_TOKEN": None, "DEMO_MODE": True,
+            "MANIFEST": None, "EMPLOYER_CONTRACT": None, "BROWSER_STATE": None,
+            "HR_SHARE": None, "EMPLOYER_ID": None, "LEGACY_EMPLOYER_ID": None,
+            "OPENAI_MODEL": None, "GEMINI_MODEL": None,
+            "BROWSER_AI_AUTHORIZED": False, "RUBRIC_APPROVALS": None,
+        },
         store=store, scan=scan_demo,
     )
 
@@ -117,6 +180,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.serve:
         app = create_demo_app(args.output_dir)
+        print(f"JobInja Demo Mode is ready at http://127.0.0.1:{args.port}")
+        print("Synthetic records only. No Jobinja, Gemini, or n8n requests will be made.")
         app.run(host="127.0.0.1", port=args.port, debug=False, use_reloader=False)
     else:
         print(run_demo(args.output_dir))
