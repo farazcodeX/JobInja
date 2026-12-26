@@ -1,5 +1,7 @@
 # JobInja Product Walkthrough
 
+> Historical build evidence. For the latest verified local runtime and limitations, see [current acceptance](../LOCAL_ACCEPTANCE.md).
+
 ## 1. Entry point and navigation
 
 The application is a single-page Flask/Jinja workspace. The main navigation is Persian and RTL. The sidebar exposes eight modules: Overview, Applicants, Recruitment Postings, Recruitment Pipeline, Scan Runs, Evaluation and Rubric, Reports, and System Status. The page content is switched by the `data-page` navigation controls in `jobinja/templates/dashboard.html`, with behavior in `jobinja/static/dashboard.js`.

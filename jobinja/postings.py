@@ -85,10 +85,11 @@ class Catalog:
             row.pop("scope", None)
         return sorted(result.values(), key=lambda row: (row["archived"], row["job_title"].casefold(), row["posting_key"]))
 
-    def register(self, app, store):
+    def register(self, app, store, scoped_records=None):
+        records = scoped_records or store.records
         @app.get("/api/jobs")
         def job_postings():
-            rows = self.listing(store.records())
+            rows = self.listing(records())
             return jsonify(jobs=rows, total=len(rows))
 
         @app.post("/api/jobs")
@@ -106,7 +107,7 @@ class Catalog:
                     key = posting_key(scope, identifier)
                     item = dict(scope=scope, job_id=identifier, local=True)
                 else:
-                    record = next((r for r in store.records() if identity(r) == key), None)
+                    record = next((r for r in records() if identity(r) == key), None)
                     item = rows.get(key)
                     if not item and record:
                         a = record.application

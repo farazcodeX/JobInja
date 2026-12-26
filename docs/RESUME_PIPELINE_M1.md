@@ -22,13 +22,19 @@ The existing PDF/DOCX validators confirm signatures, completeness, ZIP integrity
 
 The previously downloaded real CV was validated locally before this milestone, but its scratch copy is no longer available and the Jobinja session returned to browser verification. The authoritative original must be restored into a private workspace for this release's real-file test. The Railway connector confirmed `GEMINI_API_KEY` and `JOBINJA_GEMINI_MODEL` are configured by name but with values withheld. The local Railway CLI device authorization was requested; the environment has not received credentials. Therefore no real Gemini model invocation or complete milestone acceptance is claimed.
 
-After authorized Railway CLI sign-in, run the *existing application's actual browser acceptance test* with only its Gemini variables injected (no real applicant data or production storage):
+After authorized Railway CLI sign-in, run the *existing application's actual browser acceptance test* with only its Gemini variables injected (no real applicant data or production storage). The employer panel remains a local fixture; only the Gemini request is live. A human-authorized **synthetic test rubric** approval is required, not the production registry or a copied fixture grant. Use the existing approval procedure in [HR_EVALUATION_APPROVAL.md](HR_EVALUATION_APPROVAL.md) for the synthetic employer `synthetic-employer`, posting `p1`, provider `gemini` and configured model. Inspect the exact rubric from the checkout (no private data):
+
+```bash
+PYTHONPATH="$PWD:$PWD/tests" python -c 'from test_download_pipeline import synthetic_live_rubric; r=synthetic_live_rubric(); print(r.model_dump_json()); print(r.fingerprint)'
+```
+
+Set `JOBINJA_TEST_LIVE_APPROVALS` to the authorized private registry on the test host. The test validates that matching approval before it starts a scan. Do not copy production credentials or approval files into Git.
 
 ```bash
 # Run in the source checkout, using the installed pinned verification dependencies.
 # Set JOBINJA_TEST_CHROMIUM to the trusted Chromium executable on this host.
 railway run --project <project-id> --environment <environment-id> --service <service-id> -- \
-  python -c 'import os,sys; e={k:v for k,v in os.environ.items() if not k.startswith(("JOBINJA_","RAILWAY_"))}; e.update(GEMINI_API_KEY=os.environ["GEMINI_API_KEY"],JOBINJA_GEMINI_MODEL=os.environ["JOBINJA_GEMINI_MODEL"],JOBINJA_TEST_CHROMIUM=os.environ["JOBINJA_TEST_CHROMIUM"],JOBINJA_TEST_LIVE_PIPELINE="1",PYTHONPATH=os.getcwd()); os.execve(sys.executable,[sys.executable,"-m","pytest","-q","-s","tests/test_download_pipeline.py","-k","live-gemini"],e)'
+  python -c 'import os,sys; e={k:v for k,v in os.environ.items() if not k.startswith(("JOBINJA_","RAILWAY_"))}; e.update(GEMINI_API_KEY=os.environ["GEMINI_API_KEY"],JOBINJA_GEMINI_MODEL=os.environ["JOBINJA_GEMINI_MODEL"],JOBINJA_TEST_CHROMIUM=os.environ["JOBINJA_TEST_CHROMIUM"],JOBINJA_TEST_LIVE_APPROVALS=os.environ["JOBINJA_TEST_LIVE_APPROVALS"],JOBINJA_TEST_LIVE_PIPELINE="1",PYTHONPATH=os.getcwd()); os.execve(sys.executable,[sys.executable,"-m","pytest","-q","-s","tests/test_download_pipeline.py","-k","live-gemini"],e)'
 ```
 
 This test must produce a valid structured model result, one `gemini_request_completed` record (model, elapsed time, token counts only), rubric-derived score, saved application/profile and XLSX. It deliberately sends only the synthetic resume. If credentials or provider are unavailable, the test fails rather than falling back to a mock.
@@ -42,4 +48,23 @@ export JOBINJA_TEST_PRIVATE_CV=/private/path/to/already-downloaded.pdf
 python -m pytest -q -s tests/test_download_pipeline.py -k private_original_intake
 ```
 
-This test calls the actual intake API and requires validation, byte-for-byte archive persistence, extraction checkpoint and no provider request. Match the authentic employer/posting/application IDs in the production browser scan before any eventual production rollout; the local private test intentionally does not migrate real applicant metadata into test records. Do not enable external processing until HR/privacy authorization explicitly covers the transfer and the actual rubric/model is approved.
+This test calls the actual intake API and requires validation, byte-for-byte archive persistence, extraction or needs-review checkpoint for image-only documents, duplicate prevention, authenticated original retrieval and no provider initialization. The private test uses a restrictive temporary directory removed on exit. Match the authentic employer/posting/application IDs in the production browser scan before any eventual production rollout; the local private test intentionally does not migrate real applicant metadata into test records. Do not enable external processing until HR/privacy authorization explicitly covers the transfer and the actual rubric/model is approved.
+
+## 26 December 2026 live acceptance update
+
+The imported continuation live-Gemini test was explicitly invoked and stopped at its missing runtime configuration assertion before a provider request. See [current evidence](evidence/FINAL_LIVE_ACCEPTANCE_2026-12-26.md#2-gemini--blocked). The authorized synthetic approval registry is also required.
+
+The original-document selection was also executed on 26 December and skipped because the designated private directory was empty. Restore the exact original privately before repeating that test. [Evidence](evidence/FINAL_LIVE_ACCEPTANCE_2026-12-26.md#4-original-private-cv--blocked).
+
+## Genuine Gemini post-download acceptance passed — 26 December 2026
+
+The existing synthetic resume PDF was submitted to the actual authenticated `/api/employer/intake` endpoint twice. The first request invoked real `gemini-3.1-flash-lite` (HTTP 200); the second reused the persistent evaluation. The structured Persian response, three criterion results, rubric-derived score, missing-information field, persistent profile and Excel workbook were verified. [Sanitized execution record](evidence/FINAL_LIVE_ACCEPTANCE_2026-12-26.md#9-gemini-follow-up--verified-live-synthetic-post-download-intake).
+
+Use the existing test-only registry helper only after the operator explicitly authorizes synthetic data. When authorized, set `JOBINJA_TEST_SYNTHETIC_APPROVAL=1` in the isolated test process; otherwise supply the approved private test registry through `JOBINJA_TEST_LIVE_APPROVALS`. Both pathways pass the application's unchanged exact approval checks. The generated registry binds only the synthetic employer, posting, rubric and configured model; it is private and temporary. Inject the key securely into the child process, never into shell history or the repository. With the authorized model and key in the process environment, run:
+
+```bash
+JOBINJA_TEST_LIVE_PIPELINE=1 JOBINJA_TEST_SYNTHETIC_APPROVAL=1 \
+  python -m pytest -q -s tests/test_download_pipeline.py -k live-gemini-intake
+```
+
+This path exercises the actual download-to-intake pipeline without requiring Chromium. For browser-to-app acceptance use the existing `-k 'live-gemini and not intake'` selection with approved Chromium. Real applicant processing and production HR approval remain separate gates.

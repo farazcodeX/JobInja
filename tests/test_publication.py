@@ -35,3 +35,20 @@ def test_partial_copy(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="verification"):
         publish(data, share, [])
     assert list(share.iterdir()) == [target] and target.read_bytes() == b"old"
+
+
+def test_publication_rejects_redirected_share_ancestor_and_report(tmp_path):
+    data = tmp_path / "private"
+    data.mkdir()
+    (data / "report.xlsx").write_bytes(b"private report")
+    outside = tmp_path / "outside"
+    (outside / "share").mkdir(parents=True)
+    alias = tmp_path / "alias"
+    alias.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match="redirected"):
+        publish(data, alias / "share", [])
+    assert not (outside / "share" / "report.xlsx").exists()
+    (data / "report.xlsx").unlink()
+    (data / "report.xlsx").symlink_to(outside / "anything.xlsx")
+    with pytest.raises(ValueError, match="redirected"):
+        publish(data, outside / "share", [])

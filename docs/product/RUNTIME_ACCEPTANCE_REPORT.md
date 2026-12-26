@@ -1,5 +1,7 @@
 # JobInja — Runtime Recovery and Product Acceptance Report
 
+> Historical build evidence. For the latest verified local runtime and limitations, see [current acceptance](../LOCAL_ACCEPTANCE.md).
+
 **Audit date:** 2026-12-19
 **Result:** Partial completion. The synthetic processing pipeline and dependency-independent regression pass, but the actual Flask website cannot start in this environment.
 

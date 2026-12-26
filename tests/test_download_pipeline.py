@@ -1,13 +1,19 @@
 """Acceptance tests for actual browser and API handoffs, using only synthetic data."""
 from functools import partial
 from io import BytesIO
+import hashlib
 import json
 import logging
 import os
 from pathlib import Path
+import shutil
+import stat
+import subprocess
 import time
+from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from urllib.parse import unquote
 
 from openpyxl import load_workbook
 from playwright.sync_api import sync_playwright, expect
@@ -17,7 +23,8 @@ import pytest
 from browser_employer_fixture import approved, contract, fixture_app, serve
 from jobinja.api import create_app
 from jobinja.browser_agent import EmployerBrowser
-from jobinja.evaluation import Criterion, JobRubric
+from jobinja.backup import create_backup, restore_backup, verify_backup
+from jobinja.evaluation import Criterion, JobRubric, load_rubric_approvals, rubric_approval_reason
 from jobinja.storage import Checkpoint, JsonApplicationStore
 
 HEADERS = {"Authorization": "Bearer synthetic-handoff-token"}
@@ -84,15 +91,15 @@ def wait_for(get, *, timeout=150):
     pytest.fail("The processing worker did not finish.")
 
 
-def manifest_settings(tmp_path):
-    config = settings(tmp_path)
-    rubric = contract().navigation.rubrics["p1"]
+def manifest_settings(tmp_path, model="fixture", *, rubric=None, registry=None):
+    config = settings(tmp_path, model)
+    rubric = rubric or contract().navigation.rubrics["p1"]
     manifest = tmp_path / "scope.json"
     manifest.write_text(json.dumps({"employer_id": EMPLOYER, "postings": [
         {"title": "Synthetic reporting", "rubric": rubric.model_dump(mode="json"),
          "applications": []}]}))
     config.update(MANIFEST=manifest,
-                  RUBRIC_APPROVALS=approved(tmp_path / "approved.json", [rubric], "fixture", "gemini"))
+                  RUBRIC_APPROVALS=registry or approved(tmp_path / "approved.json", [rubric], model, "gemini"))
     return config
 
 
@@ -129,7 +136,21 @@ def saved_evaluation(config, client, *, model):
         workbook = load_workbook(data)
         sheet = workbook.active
         assert sheet.max_row == 2 and sheet["E2"].value == evaluation.score and sheet["C2"].hyperlink
+        assert (config["DATA_DIR"] / unquote(sheet["C2"].hyperlink.target)).resolve() == (
+            config["DATA_DIR"] / "resumes" / row.resume_path).resolve()
+        assert sheet["D2"].value == evaluation.summary_fa
+        assert sheet["F2"].value == evaluation.score_reason_fa
+        labels = {criterion.criterion_id: criterion.requirement for criterion in evaluation.criteria}
+        expected_missing = "، ".join(labels[key] or key for key in evaluation.missing_criterion_ids) or None
+        assert sheet["G2"].value == expected_missing
+        for column, items in (("O", evaluation.strengths), ("P", evaluation.weaknesses)):
+            expected = "\n".join(f"{item.requirement or item.criterion_id}: {item.evidence}" for item in items) or None
+            assert sheet[f"{column}2"].value == expected
         workbook.close()
+    approval = profile["rubric_approval"]
+    assert approval["approval_status"] == "approved"
+    assert approval["fingerprint"] == evaluation.rubric_fingerprint
+    assert (approval["provider"], approval["model"], approval["employer_id"]) == ("gemini", model, EMPLOYER)
     original = client.get(profile["resume_url"], headers=HEADERS)
     assert original.status_code == 200 and original.data.startswith((b"%PDF-", b"PK"))
     return row, profile
@@ -180,15 +201,126 @@ def test_received_download_scope_privacy_and_validation(tmp_path, monkeypatch):
     assert row.checkpoint == Checkpoint.EXTRACTED and row.current_evaluation is None and not calls
 
 
+def synthetic_live_rubric():
+    old = contract().navigation.rubrics["p1"]
+    return JobRubric(job_id=old.job_id, version=old.version, description=old.description,
+                     criteria=(Criterion(id="test", requirement="Reporting", weight=50),
+                               Criterion(id="daily", requirement="Daily reporting", weight=30),
+                               Criterion(id="cert", requirement="Python certification", weight=20)))
+
+
+def live_gemini_configuration(tmp_path, rubric):
+    if os.getenv("JOBINJA_TEST_LIVE_PIPELINE") != "1":
+        pytest.skip("Explicit live Gemini acceptance only")
+    assert os.getenv("GEMINI_API_KEY") and os.getenv("JOBINJA_GEMINI_MODEL"), "Missing live test configuration"
+    model = os.environ["JOBINJA_GEMINI_MODEL"]
+    registry = os.getenv("JOBINJA_TEST_LIVE_APPROVALS")
+    if registry:
+        registry = Path(registry)
+    else:
+        assert os.getenv("JOBINJA_TEST_SYNTHETIC_APPROVAL") == "1", "Authorize the isolated synthetic test rubric"
+        registry = approved(tmp_path / "synthetic-only-approval.json", (rubric,), model, "gemini",
+                            approved_by="Operator-authorized synthetic test only")
+    reason = rubric_approval_reason((rubric,), employer_id=EMPLOYER, provider="gemini",
+                                    model=model, approvals=load_rubric_approvals(registry))
+    assert reason is None, "Live synthetic test rubric approval is absent or invalid"
+    return model, registry
+
+
+def test_live_synthetic_approval_requires_explicit_opt_in(tmp_path, monkeypatch):
+    monkeypatch.setenv("JOBINJA_TEST_LIVE_PIPELINE", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-test")
+    monkeypatch.setenv("JOBINJA_GEMINI_MODEL", "fixture")
+    monkeypatch.delenv("JOBINJA_TEST_LIVE_APPROVALS", raising=False)
+    monkeypatch.delenv("JOBINJA_TEST_SYNTHETIC_APPROVAL", raising=False)
+    with pytest.raises(AssertionError, match="Authorize the isolated synthetic test rubric"):
+        live_gemini_configuration(tmp_path, synthetic_live_rubric())
+    assert not list(tmp_path.iterdir())
+    monkeypatch.setenv("JOBINJA_TEST_SYNTHETIC_APPROVAL", "1")
+    model, path = live_gemini_configuration(tmp_path, synthetic_live_rubric())
+    assert model == "fixture" and path.parent == tmp_path
+    registry = json.loads(path.read_text())
+    approval, = registry["approvals"]
+    assert approval["employer_id"] == EMPLOYER
+    assert approval["approved_by"] == "Operator-authorized synthetic test only"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX executable failure reproduction")
+def test_configured_worker_launch_failure_is_persisted(tmp_path, monkeypatch):
+    executable = tmp_path / "broken-chromium"
+    executable.write_text("#!/bin/sh\nexit 126\n")
+    executable.chmod(0o700)
+    monkeypatch.setenv("JOBINJA_CHROMIUM", str(executable))
+    monkeypatch.delenv("JOBINJA_BROWSER_CHANNEL", raising=False)
+    scope = contract()
+    scope.employer_id = EMPLOYER
+    scope.navigation.rubrics = {"p1": scope.navigation.rubrics["p1"]}
+    scope.approved_applicants = {"p1": {"a1"}}
+    contract_path = tmp_path / "scope.json"
+    contract_path.write_text(scope.model_dump_json())
+    cfg = settings(tmp_path) | dict(EMPLOYER_CONTRACT=contract_path,
+                                    BROWSER_STATE=tmp_path / "browser", BROWSER_AI_AUTHORIZED=False)
+    client = create_app(cfg).test_client()
+    response = client.post("/api/scan", headers=HEADERS)
+    assert response.status_code == 202
+    status = wait_for(lambda: client.get(response.headers["Location"], headers=HEADERS).json)
+    assert status["status"] == "failed" and status["reason_code"] == "browser_runtime_unavailable"
+    assert "Chromium could not start" in status["error"]
+    assert str(executable) not in status["error"]
+    assert not JsonApplicationStore(cfg["DATA_DIR"] / "applications.json").records()
+    assert create_app(cfg).test_client().get(response.headers["Location"], headers=HEADERS).json == status
+
+
+@pytest.mark.parametrize("live", [False, True], ids=["local-transport-intake", "live-gemini-intake"])
+def test_intake_to_app_acceptance(tmp_path, monkeypatch, caplog, live):
+    """Use the real download handoff API with a fresh synthetic PDF and private data store."""
+    caplog.set_level(logging.INFO, logger="jobinja.gemini")
+    rubric = synthetic_live_rubric()
+    if live:
+        model, registry = live_gemini_configuration(tmp_path, rubric)
+    else:
+        model = "fixture"
+        registry = approved(tmp_path / "approval.json", (rubric,), model, "gemini")
+        calls = fake_gemini(monkeypatch)
+    cfg = manifest_settings(tmp_path, model, rubric=rubric, registry=registry)
+    original = original_pdf()
+    client = create_app(cfg).test_client()
+    for _ in range(2):
+        outcome = submit(client, original)
+        if live:
+            print(f"intake status={outcome['status']} reason={outcome.get('reason_code')} run_id={outcome.get('run_id')}")
+            if outcome["status"] != "completed":
+                for record in caplog.records:
+                    if record.name == "jobinja.gemini" and record.getMessage().startswith("gemini_request_"):
+                        print(record.getMessage())
+        assert outcome["status"] == "completed", outcome
+    completed = [rec.getMessage() for rec in caplog.records
+                 if rec.name == "jobinja.gemini" and rec.getMessage().startswith("gemini_request_completed ")]
+    assert len(completed) == 1, "Expected one real provider completion across both intakes"
+    if live:
+        print(completed[0])
+        assert "http_status=200" in completed[0]
+    else:
+        assert len(calls) == 1
+    row, profile = saved_evaluation(cfg, create_app(cfg).test_client(), model=model)
+    assert row.evaluation.rubric_fingerprint == rubric.fingerprint
+    assert set(item.criterion_id for item in row.evaluation.criteria) == {"test", "daily", "cert"}
+    assert "cert" in row.evaluation.missing_criterion_ids
+    assert len(profile["evaluation"]["criteria"]) == 3
+    assert (cfg["DATA_DIR"] / "resumes" / row.resume_path).read_bytes() == original
+    if live:
+        print(f"persistent evaluation provider={row.evaluation.provider} model={model} "
+              f"criteria={len(row.evaluation.criteria)} score={row.evaluation.score} "
+              f"missing={len(row.evaluation.missing_criterion_ids)} profile=verified xlsx=verified")
+
+
 @pytest.mark.parametrize("live", [False, True], ids=["local-transport", "live-gemini"])
 def test_browser_to_app_acceptance(tmp_path, monkeypatch, caplog, live):
     """Real Chromium download -> actual Flask /scan worker -> Gemini -> persisted HR views."""
     caplog.set_level(logging.INFO, logger="jobinja.gemini")
+    rubric = synthetic_live_rubric()
     if live:
-        if os.getenv("JOBINJA_TEST_LIVE_PIPELINE") != "1":
-            pytest.skip("Explicit live Gemini acceptance only")
-        assert os.getenv("GEMINI_API_KEY") and os.getenv("JOBINJA_GEMINI_MODEL"), "Missing live test configuration"
-        model = os.environ["JOBINJA_GEMINI_MODEL"]
+        model, registry = live_gemini_configuration(tmp_path, rubric)
     else:
         model = "fixture"
         calls = fake_gemini(monkeypatch)
@@ -200,18 +332,15 @@ def test_browser_to_app_acceptance(tmp_path, monkeypatch, caplog, live):
     monkeypatch.setenv("JOBINJA_PASSWORD", "fixture-secret")
     scope = contract()
     scope.employer_id = EMPLOYER
-    old = scope.navigation.rubrics["p1"]
-    rubric = JobRubric(job_id=old.job_id, version=old.version, description=old.description,
-                       criteria=(Criterion(id="test", requirement="Reporting", weight=50),
-                                 Criterion(id="daily", requirement="Daily reporting", weight=30),
-                                 Criterion(id="cert", requirement="Python certification", weight=20)))
+    if not live:
+        registry = approved(tmp_path / "approval.json", (rubric,), model, "gemini")
     scope.navigation.rubrics = {"p1": rubric}
     scope.approved_applicants = {"p1": {"a1"}}
     path = tmp_path / "contract.json"
     path.write_text(scope.model_dump_json())
     cfg = settings(tmp_path, model) | dict(EMPLOYER_CONTRACT=path,
         BROWSER_STATE=tmp_path / "browser",
-        RUBRIC_APPROVALS=approved(tmp_path / "approval.json", scope.navigation.rubrics.values(), model, "gemini"))
+        RUBRIC_APPROVALS=registry)
     employer_app, remote = fixture_app()
     with serve(employer_app) as panel_url:
         monkeypatch.setattr("jobinja.daily.EmployerBrowser", partial(EmployerBrowser, panel=panel_url))
@@ -230,10 +359,12 @@ def test_browser_to_app_acceptance(tmp_path, monkeypatch, caplog, live):
             assert len(completed) == 1, "Expected one valid provider completion across both scans"
             if live:
                 print(completed[0])  # sanitized model, duration and token usage only
+                assert "http_status=200" in completed[0]
             else:
                 assert len(calls) == 1
             row, profile = saved_evaluation(cfg, create_app(cfg).test_client(), model=model)
             assert len(profile["evaluation"]["criteria"]) == 3
+            assert row.evaluation.rubric_fingerprint == rubric.fingerprint
             if not live:
                 assert profile["strengths"][0]["criterion_id"] == "test"
                 assert profile["weaknesses"][0]["criterion_id"] == "daily"
@@ -273,25 +404,145 @@ def test_docx_received_download(tmp_path, monkeypatch):
     assert row.resume_path.endswith(".docx") and len(calls) == 1
 
 
-def test_private_original_intake(tmp_path, monkeypatch):
+def _verify_private_intake(directory, original, monkeypatch):
+    cfg = manifest_settings(directory) | {"BROWSER_AI_AUTHORIZED": False}
+    attempts = []
+
+    def forbidden(*args, **kwargs):
+        attempts.append(True)
+        raise AssertionError("Private intake must not initialize external Gemini transport")
+
+    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-tripwire")
+    monkeypatch.setattr("jobinja.gemini.build_opener", forbidden)
+    client = create_app(cfg).test_client()
+    content = original.read_bytes()
+    for _ in range(2):
+        outcome = submit(client, content, suffix=original.suffix.lower())
+        assert outcome["status"] == "partial"
+        assert outcome.get("reason_code") == "evaluation_blocked"
+    row, = JsonApplicationStore(cfg["DATA_DIR"] / "applications.json").records()
+    assert row.application.key == ("jobinja:" + EMPLOYER, "p1", "a1")
+    if row.checkpoint == Checkpoint.DOWNLOADED:
+        assert row.issue and row.issue.status == "needs_review"
+        assert row.extracted_text is None
+    else:
+        assert row.checkpoint == Checkpoint.EXTRACTED and row.extracted_text.strip()
+    assert row.evaluation is None and not attempts
+    archive = cfg["DATA_DIR"] / "resumes"
+    assert (archive / row.resume_path).read_bytes() == content
+    assert len(list(archive.iterdir())) == 1
+    item, = client.get("/api/applications", headers=HEADERS).json["applications"]
+    profile = client.get("/api/applications/" + item["id"], headers=HEADERS).json
+    original_response = client.get(profile["resume_url"], headers=HEADERS)
+    assert original_response.status_code == 200 and original_response.data == content
+    assert profile["evaluation"] is None
+    return row.checkpoint
+
+
+@pytest.mark.parametrize("image_only", [False, True], ids=["text", "image-only"])
+def test_private_intake_acceptance_harness(tmp_path, monkeypatch, image_only):
+    original = tmp_path / "synthetic.pdf"
+    if image_only:
+        with pymupdf.open(stream=original_pdf(), filetype="pdf") as source, pymupdf.open() as pdf:
+            page = pdf.new_page()
+            page.insert_image(page.rect, pixmap=source[0].get_pixmap())
+            original.write_bytes(pdf.tobytes())
+    else:
+        original.write_bytes(original_pdf())
+    checkpoint = _verify_private_intake(tmp_path, original, monkeypatch)
+    assert checkpoint == (Checkpoint.DOWNLOADED if image_only else Checkpoint.EXTRACTED)
+
+
+def test_private_original_intake(monkeypatch):
     """Opt-in actual document check, with no external transfer and no applicant data in output."""
     source = os.environ.get("JOBINJA_TEST_PRIVATE_CV")
     if not source:
         pytest.skip("Private original was not supplied to this test run")
-    original = Path(source)
-    cfg = manifest_settings(tmp_path) | {"BROWSER_AI_AUTHORIZED": False}
-    calls = fake_gemini(monkeypatch)
-    def require(condition, reason):
-        if not condition:
-            pytest.fail(reason, pytrace=False)
     try:
-        content = original.read_bytes()
-        outcome = submit(create_app(cfg).test_client(), content, suffix=original.suffix.lower())
-        row, = JsonApplicationStore(cfg["DATA_DIR"] / "applications.json").records()
-        require(outcome.get("reason_code") == "evaluation_blocked", "Original intake did not complete locally")
-        require(row.checkpoint == Checkpoint.EXTRACTED and bool(row.extracted_text.strip()), "Original extraction failed")
-        require(row.evaluation is None and not calls, "External processing was not blocked")
-        require((cfg["DATA_DIR"] / "resumes" / row.resume_path).read_bytes() == content, "Archived original differs")
+        # Unlike pytest's retained temp directories, this private scratch tree is removed on exit.
+        with TemporaryDirectory(prefix="jobinja-private-acceptance-") as private:
+            checkpoint = _verify_private_intake(Path(private), Path(source), monkeypatch)
     except Exception:
         pytest.fail("Private original processing failed; inspect privately without document data in logs", pytrace=False)
-    print("LOCAL ORIGINAL ACCEPTED: format, byte match, extraction and private persistence; external AI blocked")
+    print("LOCAL ORIGINAL ACCEPTED: byte match, private retrieval, duplicate prevention,"
+          f" checkpoint={checkpoint.value}; external AI blocked")
+
+
+def _encrypted_backup_roundtrip(archive, tmp_path):
+    """Encrypt a verified synthetic snapshot and authenticate it before restore."""
+    if not shutil.which("openssl"):
+        pytest.skip("OpenSSL CMS is unavailable")
+    destination = os.getenv("JOBINJA_TEST_BACKUP_DESTINATION")
+    key_directory = os.getenv("JOBINJA_TEST_BACKUP_KEY_DIR")
+    assert bool(destination) == bool(key_directory)
+    if destination:
+        destination = Path(destination)
+        key_directory = Path(key_directory)
+        assert destination.resolve() != key_directory.resolve()
+        for directory in (destination, key_directory):
+            assert not directory.is_symlink() and stat.S_IMODE(directory.stat().st_mode) == 0o700
+    else:
+        destination = key_directory = tmp_path
+    certificate = key_directory / "backup-recipient-v1.crt"
+    private_key = key_directory / "backup-recipient-v1.key"
+    if key_directory == tmp_path:
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-noenc",
+                        "-sha256", "-days", "1", "-subj", "/CN=JobInja synthetic backup",
+                        "-keyout", str(private_key), "-out", str(certificate)],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        private_key.chmod(0o600)
+    assert certificate.is_file() and not certificate.is_symlink()
+    assert private_key.is_file() and not private_key.is_symlink()
+    assert stat.S_IMODE(private_key.stat().st_mode) == 0o600
+    with TemporaryDirectory(prefix=".synthetic-encryption-check-", dir=destination) as directory:
+        ciphertext = Path(directory) / "backup.cms"
+        ciphertext.touch(mode=0o600, exist_ok=False)
+        subprocess.run(["openssl", "cms", "-encrypt", "-binary", "-aes-256-gcm",
+                        "-in", str(archive), "-outform", "DER", "-out", str(ciphertext),
+                        str(certificate)], check=True, capture_output=True)
+        assert stat.S_IMODE(ciphertext.stat().st_mode) == 0o600
+        ciphertext_digest = hashlib.sha256(ciphertext.read_bytes()).hexdigest()
+        decrypted = tmp_path / "decrypted" / "backup.zip"
+        decrypted.parent.mkdir(mode=0o700)
+        decrypted.touch(mode=0o600, exist_ok=False)
+        decrypt = ["openssl", "cms", "-decrypt", "-binary", "-inform", "DER",
+                   "-recip", str(certificate), "-inkey", str(private_key)]
+        subprocess.run(decrypt + ["-in", str(ciphertext), "-out", str(decrypted)],
+                       check=True, capture_output=True)
+        assert hashlib.sha256(ciphertext.read_bytes()).hexdigest() == ciphertext_digest
+        assert decrypted.read_bytes() == archive.read_bytes()
+        # A changed authentication tag must never be accepted as a restored archive.
+        damaged = tmp_path / "damaged.cms"
+        payload = bytearray(ciphertext.read_bytes())
+        payload[-1] ^= 1
+        damaged.write_bytes(payload)
+        rejected = subprocess.run(decrypt + ["-in", str(damaged),
+                                  "-out", str(tmp_path / "rejected.zip")], capture_output=True)
+        assert rejected.returncode != 0
+    shutil.copyfile(archive.with_name("backup.zip.sha256"),
+                    decrypted.with_name("backup.zip.sha256"))
+    return decrypted
+
+
+@pytest.mark.parametrize("encrypted", [False, True], ids=["plain", "encrypted"])
+def test_isolated_backup_restore_reads_original_and_report(tmp_path, monkeypatch, encrypted):
+    cfg = manifest_settings(tmp_path)
+    calls = fake_gemini(monkeypatch)
+    content = original_pdf()
+    assert submit(create_app(cfg).test_client(), content)["status"] == "completed"
+    original_row, _ = saved_evaluation(cfg, create_app(cfg).test_client(), model="fixture")
+    backup = create_backup(cfg["DATA_DIR"], tmp_path / "backups")
+    archive = Path(backup["archive_path"])
+    assert verify_backup(archive)["verified"]
+    if encrypted:
+        archive = _encrypted_backup_roundtrip(archive, tmp_path)
+        assert verify_backup(archive)["verified"]
+    restored_dir = tmp_path / "isolated"
+    assert restore_backup(archive, restored_dir)["restore_status"] == "verified"
+    restored_cfg = cfg | {"DATA_DIR": restored_dir}
+    restored_row, profile = saved_evaluation(restored_cfg, create_app(restored_cfg).test_client(), model="fixture")
+    assert restored_row == original_row
+    assert (restored_dir / "applications.json").read_bytes() == (cfg["DATA_DIR"] / "applications.json").read_bytes()
+    assert (restored_dir / "resumes" / restored_row.resume_path).read_bytes() == content
+    assert create_app(restored_cfg).test_client().get(profile["resume_url"], headers=HEADERS).data == content
+    assert len(calls) == 1

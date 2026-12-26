@@ -78,7 +78,7 @@ def register_hr(app, catalog, store, resume_root, report_path, effective_records
                 abort(400)
         elif ext != ".pdf" or not content.startswith(b"%PDF-"):
             abort(400)
-        with catalog.locked() as rows:
+        with runs.exclusive(), catalog.locked() as rows:
             job = rows.get(key)
             if not job or not job["local"] or job["archived"]:
                 abort(409)
@@ -90,7 +90,8 @@ def register_hr(app, catalog, store, resume_root, report_path, effective_records
                 abort(409)
             _reject_redirected_path(resume_root)
             item = CollectedApplication(a, None, "upload" + ext, lambda p: p.write_bytes(content))
-            collect_and_report([item], store=store, resume_root=resume_root, report_path=report_path)
+            collect_and_report([item], store=store, resume_root=resume_root, report_path=report_path,
+                               report_records=effective_records)
         return jsonify(status="saved"), 201
 
     @app.get("/api/export/bundle")

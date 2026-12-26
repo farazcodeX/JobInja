@@ -8,6 +8,7 @@ import pytest
 
 from jobinja import scans
 from jobinja.employer_collection import EmployerAuthenticationRequired
+from jobinja.intake_errors import BrowserLaunchError
 from jobinja.scans import ScanOutcome, ScanRuns
 
 
@@ -37,6 +38,25 @@ def test_verification_is_persisted_and_next_attempt_resumes(tmp_path):
     assert restarted.get(first["run_id"]) == blocked
     retry, _ = restarted.start(needs_verification, resume=lambda: 0)
     assert retry["resumed_from"] == first["run_id"]
+    assert finish(restarted, retry["run_id"])["status"] == "completed"
+
+
+def test_browser_launch_failure_is_persisted_and_allows_retry(tmp_path):
+    runs = ScanRuns(tmp_path / "scans.json")
+
+    def cannot_launch():
+        raise BrowserLaunchError()
+
+    run, started = runs.start(cannot_launch)
+    assert started
+    result = finish(runs, run["run_id"])
+    assert result["status"] == "failed"
+    assert result["reason_code"] == "browser_runtime_unavailable"
+    assert "Chromium could not start" in result["error"]
+    restarted = ScanRuns(tmp_path / "scans.json")
+    assert restarted.get(run["run_id"]) == result
+    retry, started = restarted.start(lambda: 0)
+    assert started
     assert finish(restarted, retry["run_id"])["status"] == "completed"
 
 

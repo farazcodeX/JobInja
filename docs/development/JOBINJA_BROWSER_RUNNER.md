@@ -163,3 +163,9 @@ leave the previous CSV in place. The CSV is generated locally from the archive.
 Use a permanent account identifier in the private browser contract as `employer_id` or configure `JOBINJA_EMPLOYER_ID`. Use the same identifier in manifest intake for that authorized account. The [manifest guide](../IMPORT_MANIFEST.md#employer-identity-and-legacy-data) documents the v1 backup and migration mapping.
 
 When a posting has been approved for intake but still needs a rubric, put its real posting ID and description in `navigation.posting_descriptions`. Only configured posting IDs are eligible. The scheduled scan leaves its score blank until an approved rubric is supplied. Operator verification remains part of sign-in. Complete it in the authorized visible browser and start a new scan against the same private data directory.
+
+### Worker runtime launch failure
+
+A Chromium process that cannot start is a worker-runtime failure, not an employer-login failure. The CLI exits 2 with a redacted diagnostic; the Flask scan stores terminal `failed` / `browser_runtime_unavailable`. Install a supported Chromium executable and dependencies on the intended worker host, check the private profile directory permissions, then rerun the probe before starting a new scoped scan. The failed run does not create applicant records and does not prevent a subsequent attempt. Do not retry authentication or CAPTCHA to resolve a browser process that never started.
+
+If the diagnostic identifies a denied browser profile socket, use a host that permits Chromium to create its local process-singleton socket. A successful Chromium version check alone does not exercise profile creation. Run the existing CLI probe with the intended executable before employer sign-in.

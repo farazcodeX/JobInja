@@ -1,6 +1,6 @@
 # JobInja
 
-> Start with [local release instructions and verification](docs/LOCAL_ACCEPTANCE.md). Earlier runtime reports and screenshots below describe previous builds.
+> Start with [current local acceptance and release instructions](docs/LOCAL_ACCEPTANCE.md). Earlier runtime reports and screenshots describe previous builds.
 
 JobInja is a Persian-first HR workspace for collecting authorized Jobinja applications, archiving original CVs, reviewing evidence-based evaluations, and preparing Excel reports for human recruiters.
 
@@ -20,12 +20,12 @@ The application keeps its existing Flask, Playwright, JSON storage, Gemini/OpenA
 
 - **Overview:** applicant and evaluation counts, latest scan status, and workflow shortcuts.
 - **Applicants:** search, job/processing/recruitment-stage filters, pagination, applicant details, CV metadata, evidence, internal HR notes, and private CV downloads.
-- **Recruitment postings:** a posting list derived from imported job identities, with applicant counts and latest application dates. Active/closed state is explicitly shown as unavailable when the source does not provide it.
+- **Recruitment postings:** imported and locally created postings with applicant counts, local edit/archive controls, and authenticated PDF/DOCX intake for active local postings. Active/closed state is explicitly shown as unavailable when the source does not provide it.
 - **Recruitment pipeline:** a persistent HR-owned stage per applicant (new, reviewing, shortlisted, rejected, hired, on hold, or needs HR review), separate from the technical CV-processing checkpoint.
 - **Scan history:** persisted scan attempts, partial results, verification requirements, and failure reasons.
 - **Evaluation review:** evaluation status and rubric version/fingerprint, with HR approval status. Approval registry schema v2 binds each approval to the exact employer ID as well as posting, rubric fingerprint/version, provider, and model.
 - **Reports:** generate and download the Excel worklist. Scores whose current approval is missing, expired, revoked, or mismatched are omitted.
-- **System status:** safe configuration indicators for storage, archive, evaluation provider, HR rubric, browser contract, backup destination, and n8n. A configured indicator does not imply a live connectivity test.
+- **System status:** safe configuration indicators for storage, archive, evaluation provider, HR rubric, browser contract, backup destination, HR share, and n8n. A configured indicator does not imply a live connectivity test.
 
 All real applicant data and original CVs remain in the configured private data directory. Evaluation summaries and scores support human review; they are not automatic hiring decisions.
 
@@ -165,7 +165,9 @@ All `/api/*` endpoints require bearer authentication in real mode.
 | `GET /api/applications` | Search, filter, sort, and bounded pagination |
 | `GET /api/applications/<id>` | Applicant details and only currently approved evaluation |
 | `PATCH /api/applications/<id>/workflow` | Persist an HR-owned recruitment stage and optional internal note |
-| `GET /api/jobs` | Aggregate imported posting identities and applicant counts; does not invent active/closed state |
+| `GET /api/jobs` | List imported and local posting identities and applicant counts; does not invent external active/closed state |
+| `POST /api/jobs`, `PATCH /api/jobs/<key>`, `DELETE /api/jobs/<key>` | Create, edit, archive, or delete an empty local posting |
+| `POST /api/jobs/<key>/applicants` | Authenticated manual PDF/DOCX upload for an active local posting |
 | `GET /api/pipeline` | Return persisted HR-stage counts and applicant lists |
 | `POST /api/employer/intake` | Trusted completed original handoff into the same scan pipeline; see [M1 acceptance](docs/RESUME_PIPELINE_M1.md) |
 | `POST /api/scan` | Start or resume the configured intake process |
@@ -174,9 +176,11 @@ All `/api/*` endpoints require bearer authentication in real mode.
 | `GET /api/scans/<run_id>` | Details for one persisted scan attempt |
 | `GET /api/evaluations` | Evaluation status with invalid scores withheld |
 | `GET /api/rubric` | Current rubric and HR approval status |
+| `POST /api/rubric/decision` | Separate HR administration token required to revise, approve or revoke |
 | `GET /api/reports` | Current report metadata |
-| `POST /api/reports/generate` | Rebuild Excel using currently valid evaluations |
+| `POST /api/reports/generate` | Rebuild Excel using currently valid evaluations; publish to the configured HR share in real mode |
 | `GET /api/export` | Download the protected Excel report |
+| `GET /api/export/bundle` | Download portable ZIP containing Excel and its linked originals |
 | `GET /api/resumes/<id>` | Download the original CV for that application |
 | `GET /api/system/health` | Safe configuration status; no secret values |
 
@@ -184,7 +188,11 @@ Pagination uses `limit` (1–100) and `offset`. Applicant sorting supports `date
 
 ## Reports and private storage
 
-Original CVs and generated workbooks are stored under `JOBINJA_DATA_DIR`. The API does not expose filesystem paths. Resume access is tied to a canonical application ID and protected by bearer authentication.
+Original CVs and generated workbooks are stored under `JOBINJA_DATA_DIR`. Use one private data directory per configured employer; a conflicting employer record makes data APIs fail closed. Never repurpose an existing employer directory for another account.
+
+To deliver reports to an authorized HR share, set `JOBINJA_HR_SHARE` to an existing absolute directory mounted on the worker (for example, `/mnt/hr-share` on Linux or a Windows UNC path such as `\\server\HR`). It must be separate from private storage and browser state, with no symlink/junction components. An authorized scan or explicit Generate Report operation copies the linked originals and replaces the workbook last. A failed publication does not delete private records or overwrite conflicting originals. Extract the portable ZIP before opening its relative links. The System Status write probe cannot certify HR workstation access: verify permissions and every link from an HR client. Previously exported copies do not automatically change after approval revocation; regenerate/publish and manage retained copies under HR policy.
+
+The API does not expose filesystem paths. Resume access is tied to a canonical application ID and protected by bearer authentication.
 
 Generate and verify backups:
 

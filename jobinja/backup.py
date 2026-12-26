@@ -197,6 +197,15 @@ def _collect_files(data_dir: Path) -> list[Path]:
     return selected
 
 
+def _snapshot_inventory(data_dir: Path) -> dict[Path, tuple[int, int, int, int, int]]:
+    """Detect ordinary out-of-band additions, removals and writes during the snapshot."""
+    inventory = {}
+    for path in _collect_files(data_dir):
+        info = path.stat(follow_symlinks=False)
+        inventory[path] = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    return inventory
+
+
 def create_backup(data_dir: str | Path, destination: str | Path) -> dict:
     """Create and verify an immutable backup directory; never replace an existing one."""
     source_root = Path(data_dir)
@@ -240,10 +249,13 @@ def create_backup(data_dir: str | Path, destination: str | Path) -> dict:
         payload_dir.mkdir(mode=0o700)
         entries = []
         with _consistent_snapshot_locks(source_root):
-            for source in _collect_files(source_root):
+            inventory = _snapshot_inventory(source_root)
+            for source in inventory:
                 relative = source.relative_to(source_root)
                 digest, size = _copy_stable(source, payload_dir / relative)
                 entries.append({"path": relative.as_posix(), "sha256": digest, "size_bytes": size})
+            if inventory != _snapshot_inventory(source_root):
+                raise BackupError("Persistent data changed during the snapshot; no backup was published.")
 
         manifest = {"schema_version": 1, "files": entries}
         archive_metadata = {
@@ -398,9 +410,16 @@ def verify_backup(archive_path: str | Path) -> dict:
 
 def restore_backup(archive_path: str | Path, destination: str | Path) -> dict:
     """Restore only into a new isolated directory; never merge or overwrite data."""
+    target = Path(os.path.abspath(destination))
+    # Never stage a restoration on the Railway live mount, even if the mount
+    # is absent, or inside a differently configured application's live root.
+    protected = [Path("/data")]
+    if live_root := os.getenv("JOBINJA_DATA_DIR"):
+        protected.append(Path(os.path.abspath(live_root)))
+    if any(target.is_relative_to(root) for root in protected):
+        raise BackupError("Restore destination must be outside the live data directory.")
     archive = Path(archive_path)
     verification = verify_backup(archive)
-    target = Path(destination)
     if target.exists() or target.is_symlink() or target.is_junction():
         raise BackupError("Restore destination already exists; choose a new empty path.")
     parent = target.parent

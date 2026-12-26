@@ -10,7 +10,7 @@ from time import monotonic, sleep
 from typing import TextIO
 from uuid import uuid4
 
-from jobinja.intake_errors import EmployerAuthenticationRequired, IncompleteIntake, ResumeDownloadError
+from jobinja.intake_errors import BrowserLaunchError, EmployerAuthenticationRequired, IncompleteIntake, ResumeDownloadError
 from jobinja.publication import PublicationError
 from jobinja.resume import resolve_archived_resume
 from jobinja.storage import Checkpoint, InvalidStore, RunInProgress, _lock_file, write_json
@@ -221,6 +221,8 @@ class ScanRuns:
         except IncompleteIntake:
             result = {"status": "partial", "reason_code": "posting_scope_incomplete",
                       "error": "Review the configured postings and approved applications. The shared report was not updated."}
+        except BrowserLaunchError as error:
+            result = {"status": "failed", "reason_code": "browser_runtime_unavailable", "error": str(error)}
         except ResumeDownloadError as error:
             result = {"status": "failed", "reason_code": "resume_download_failed", "error": str(error)}
         except PublicationError:

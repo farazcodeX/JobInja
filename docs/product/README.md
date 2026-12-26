@@ -1,5 +1,7 @@
 # JobInja Product Documentation
 
+> Historical build evidence. For the latest verified local runtime and limitations, see [current acceptance](../LOCAL_ACCEPTANCE.md).
+
 JobInja is a Persian-first, RTL HR workspace for authorized application intake, private CV archiving, evidence-based evaluation review, scan monitoring, and Excel reporting.
 
 ## Product modules

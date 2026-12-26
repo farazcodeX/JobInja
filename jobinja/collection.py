@@ -14,7 +14,7 @@ from jobinja.intake_errors import EmployerAuthenticationRequired, ResumeDownload
 from jobinja.publication import PublicationError, file_digest, publish
 from jobinja.reporting import export_cv_csv, export_report
 from jobinja.resume import ExtractionStatus, extract_resume, resolve_archived_resume
-from jobinja.storage import Application, Checkpoint, JsonApplicationStore, ProcessingIssue
+from jobinja.storage import Application, Checkpoint, JsonApplicationStore, ProcessingIssue, _reject_redirected_path
 
 
 @dataclass(frozen=True)
@@ -217,8 +217,19 @@ def collect_and_report(
     report_records: Callable[[], tuple] | None = None,
 ) -> Path:
     """Process, export and optionally publish one consistent saved snapshot."""
-    resume_root = resume_root.resolve()
+    resume_root = _reject_redirected_path(resume_root)
     seen = set() if seen is None else seen
+
+    def export_records():
+        if report_records is not None:
+            return report_records()
+        rows = store.records()
+        if evaluation_block is not None:
+            return tuple(row.model_copy(update={"evaluation_blocked_reason": evaluation_block})
+                         if row.evaluation is not None and row.evaluation.provider != "fixture" else row
+                         for row in rows)
+        return rows
+
     with store.run() as run:
         resume_root.mkdir(parents=True, exist_ok=True)
         try:
@@ -227,13 +238,13 @@ def collect_and_report(
         except EmployerAuthenticationRequired:
             if seen:
                 try:
-                    export_report(report_records() if report_records else store.records(), report_path, resume_root=resume_root)
+                    export_report(export_records(), report_path, resume_root=resume_root)
                 except (OSError, ValueError):
                     # Keep verification as the run outcome. The saved checkpoints
                     # are sufficient to rebuild the workbook on the next attempt.
                     pass
             raise
-        records = report_records() if report_records else store.records()
+        records = export_records()
         report = export_report(records, report_path, resume_root=resume_root)
         if validate_scope is not None:
             validate_scope(records)
@@ -247,5 +258,5 @@ def collect_and_report(
                     and record.current_evaluation is not None):
                 run.advance(record.application.key, Checkpoint.EXPORTED)
         if write_csv:
-            export_cv_csv(report_records() if report_records else store.records(), report.parent)
+            export_cv_csv(export_records(), report.parent)
         return report
