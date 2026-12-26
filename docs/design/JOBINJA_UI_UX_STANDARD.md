@@ -54,7 +54,7 @@ The muted text token was darkened from `#77758b` to `#6f6d82` to clear the WCAG 
 
 The current product-shell Playwright fixture exercises the actual HTML/CSS/JavaScript with stubbed API responses at 1440×900, 1280×800, 768×1024, and 375×812. It also checks the keyboard skip link and browser history navigation. This is frontend fixture verification only.
 
-The Flask runtime remains blocked by unavailable exact pinned dependencies. Therefore the following remain unverified against the live Flask application: full browser journeys, actual data loading, actual report downloads, and live screenshot capture. No screenshot is fabricated or represented as a live application capture.
+The earlier Flask dependency blocker is historical. The 25 December 2026 run verified live local HTTP, original CV and report downloads; Chromium visual acceptance and screenshots remain blocked in that environment. See [current acceptance](../LOCAL_ACCEPTANCE.md). The existing token system was preserved; the HR share status and publication feedback use the existing system-card and notice patterns.
 
 ## Design review checklist
 
