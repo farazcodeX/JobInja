@@ -186,3 +186,25 @@ The existing browser adapter requires an authorized private browser profile and 
 - [ ] From the actual n8n runtime, verify read-only `GET /api/scan/status` returns 401 without auth and 200 with its Header Auth credential; do not start a scan for this check.
 - [ ] For browser acceptance, use only a controlled authorized test posting and operator-assisted verification; confirm canonical identity, original-file signature, size, SHA-256 and repeat-scan reuse.
 - [ ] Keep the n8n workflow inactive and do not deploy, restart, run a real scan, or enable the 09:00 schedule without separate approval.
+
+### 26 December sequential live acceptance
+
+The scoped worker CLI preflight stopped before collection because the private verified employer contract and authorized rubric scope are missing. See [current evidence](evidence/FINAL_LIVE_ACCEPTANCE_2026-12-26.md#3-employer-worker--blocked).
+
+HR shared-folder acceptance is blocked: the local application reports `not_configured` and Railway lacks the share setting. The existing instruction to leave the share unset remains valid until Bontech provides an authorized mount and intended service/HR access. [Evidence](evidence/FINAL_LIVE_ACCEPTANCE_2026-12-26.md#5-hr-shared-folder--blocked).
+
+The 26 December n8n workflow access attempt returned HTTP 404, `No instance here`. Restore the actual instance with its existing Header Auth credential before the controlled Manual Test. [Evidence](evidence/FINAL_LIVE_ACCEPTANCE_2026-12-26.md#6-n8n-manual-test--blocked).
+
+Railway production remains healthy on the prior `1afd3fdb` deployment by read-only checks. The current account reports trial plan and no volume backups/schedules. Native manual backups require Pro. No deployment until a privately stored consistent production backup and isolated restore actually pass. [Evidence](evidence/FINAL_LIVE_ACCEPTANCE_2026-12-26.md#7-railway-production--verified-live-read-only-backuprestore-and-deployment-blocked).
+
+
+### 26 December remaining acceptance follow-up
+
+See [current evidence and exact handoff requirements](evidence/REMAINING_LIVE_ACCEPTANCE_2026-12-26.md). The earlier records above are historical. The actual employer CLI cannot launch the host Chromium; the new terminal `browser_runtime_unavailable` reason is persisted and retryable. The n8n tenant returns 404 before workflow execution, and the owner Cloud console requires sign-in. Leave HR share unset until Bontech supplies the approved mount. Railway is still Trial with zero backups, with official CLI device authorization pending; its volume download capability does not by itself establish a consistent backup. Use the existing locked backup utility and an independent private destination or a supported native backup, then verify an isolated restore before deployment. No schedule/SMTP activation or production write is authorized by this local follow-up.
+
+
+### Approved encrypted destination and production access — 26 December follow-up
+
+The owner authorized `private-acceptance/railway-backups` outside Git, with a separate protected recipient-key directory. The local acceptance test uses standard OpenSSL CMS authenticated AES-256-GCM and verifies the decrypted exact archive through the existing backup/restore pipeline. Plaintext staging and restore validation should remain in restricted temporary RAM storage when capacity permits. Persist ciphertext and its SHA-256, with the original archive SHA-256 separately recorded in the restricted destination; authenticate/decrypt to isolated staging, verify the original digest and manifest before restoring, and never publish failed decryption output. The private recipient key must stay separate from the backup files, outside Git, with access mode 0600. The approved workspace and key share a retention boundary.
+
+The existing production revision predates the backup utility. The normal utility opens source lock files for writing and can create them, so invoking it against this source without first establishing compatible read-only lock coverage would violate the current no-production-data-modification gate. The approved CLI control plane and read-only dashboard succeeded, but filesystem SFTP failed hostname resolution; native manual backups require Pro. No genuine backup or isolated production restore exists. See [verified evidence and the exact recovery requirement](evidence/REMAINING_LIVE_ACCEPTANCE_2026-12-26.md#26-december-2026--approved-railway-access-and-encrypted-destination-follow-up).

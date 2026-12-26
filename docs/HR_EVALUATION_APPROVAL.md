@@ -166,3 +166,8 @@ For browser intake, only after all applicable checks are complete should the tec
 | Technical deployment owner |  | Pending |  |  |
 
 Do not put candidate data, credentials, or the private employer contract in this approval record.
+
+
+### Remaining live acceptance (26 December 2026)
+
+The [current evidence](evidence/REMAINING_LIVE_ACCEPTANCE_2026-12-26.md) preserves the successful genuine Gemini synthetic-only intake. That test does not grant authorization for transfer of real applicant information. Original private CV acceptance must run with AI disabled, and no new production HR approval has been recorded.
