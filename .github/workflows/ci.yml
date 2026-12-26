@@ -36,3 +36,12 @@ jobs:
           python tests/browser_product_shell_fixture.py --chromium "$JOBINJA_TEST_CHROMIUM"
           python tests/browser_resume_availability.py --chromium "$JOBINJA_TEST_CHROMIUM"
           python tests/browser_hr_acceptance.py
+          python tests/run_release_acceptance.py --chromium "$JOBINJA_TEST_CHROMIUM" --screenshots "$RUNNER_TEMP/release-screenshots"
+      - name: Preserve synthetic browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-release-viewports
+          path: ${{ runner.temp }}/release-screenshots
+          if-no-files-found: ignore
+          retention-days: 7
