@@ -941,7 +941,7 @@ async function loadSystem(current = session) {
       evaluation_provider: "ارائه‌دهنده ارزیابی", hr_rubric: "Rubric و تأیید HR",
       browser_contract: "قرارداد مرورگر کارفرما", browser_runtime: "مرورگر Chromium",
       employer_session: "نشست کارفرما", backup_destination: "مقصد پشتیبان‌گیری",
-      n8n: "اتصال n8n",
+      n8n: "اتصال n8n", hr_share: "پوشه مشترک HR",
     };
     const descriptions = {
       flask: "این صفحه از سرور Flask پاسخ دریافت کرده است.",
@@ -954,6 +954,7 @@ async function loadSystem(current = session) {
       employer_session: "پروفایل مرورگر موجود است؛ احراز هویت پنل نیازمند بررسی است.",
       backup_destination: "آزمون دسترسی نوشتن به مقصد خصوصی پشتیبان‌گیری.",
       n8n: "نشانی امن تنظیم شده؛ اتصال و احراز هویت زنده بررسی نشده است.",
+      hr_share: "دسترسی نوشتن سرور بررسی شده؛ باز شدن لینک‌ها در رایانه HR نیازمند تأیید است.",
     };
     for (const [key, service] of Object.entries(result.services || {})) {
       const card = element("div", "", "system-item");
@@ -996,7 +997,8 @@ byId("generate-report").addEventListener("click", async (event) => {
     const response = await request("/api/reports/generate", { method: "POST" }, current);
     if (!response.ok) throw new Error("ساخت گزارش ناموفق بود. وضعیت داده‌ها را بررسی کنید.");
     await loadReports(current);
-    notice("گزارش اکسل با وضعیت فعلی تأییدها ساخته شد.");
+    const result = await response.json();
+    notice(result.shared ? "گزارش اکسل ساخته و در پوشه مشترک HR منتشر شد." : "گزارش اکسل با وضعیت فعلی تأییدها ساخته شد.");
   } catch (error) {
     showError(error, current);
   } finally {
