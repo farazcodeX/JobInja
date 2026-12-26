@@ -212,7 +212,8 @@ def browser_check(browser, url, width, height, screenshots=None):
     page.get_by_label("جست‌وجوی متقاضی").fill("Synthetic data")
     expect(rows).to_have_count(1)
     page.get_by_label("جست‌وجوی متقاضی").clear()
-    page.locator("#filter-job").select_option(label="SQL data")
+    page.locator("#filter-job").select_option(
+        value=page.locator("#filter-job option").filter(has_text="SQL data ·").get_attribute("value"))
     expect(rows).to_have_count(1)
     page.locator("#filter-status").select_option("failed")
     expect(rows).to_have_count(0)
