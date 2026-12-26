@@ -410,9 +410,16 @@ def verify_backup(archive_path: str | Path) -> dict:
 
 def restore_backup(archive_path: str | Path, destination: str | Path) -> dict:
     """Restore only into a new isolated directory; never merge or overwrite data."""
+    target = Path(os.path.abspath(destination))
+    # Never stage a restoration on the Railway live mount, even if the mount
+    # is absent, or inside a differently configured application's live root.
+    protected = [Path("/data")]
+    if live_root := os.getenv("JOBINJA_DATA_DIR"):
+        protected.append(Path(os.path.abspath(live_root)))
+    if any(target.is_relative_to(root) for root in protected):
+        raise BackupError("Restore destination must be outside the live data directory.")
     archive = Path(archive_path)
     verification = verify_backup(archive)
-    target = Path(destination)
     if target.exists() or target.is_symlink() or target.is_junction():
         raise BackupError("Restore destination already exists; choose a new empty path.")
     parent = target.parent
