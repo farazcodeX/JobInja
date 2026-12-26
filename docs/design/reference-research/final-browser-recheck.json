@@ -1,0 +1,503 @@
+{
+  "capturedAt": "2026-12-26T12:00:17.473Z",
+  "elements": [
+    {
+      "geometry": [
+        1363,
+        3409.4375
+      ],
+      "index": 0,
+      "selector": "body",
+      "styles": {
+        "backgroundColor": "rgb(251, 250, 249)",
+        "borderRadius": "0px",
+        "borderTop": "0px solid oklab(0.230675 -0.0184516 0.00261448 / 0.07)",
+        "color": "rgb(20, 32, 28)",
+        "direction": "rtl",
+        "fontFamily": "fontStrut, fontPersian, \"Plus Jakarta Sans\", \"Plus Jakarta Sans Fallback\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": "18px",
+        "fontStyle": "normal",
+        "fontVariantNumeric": "normal",
+        "fontWeight": "400",
+        "gap": "normal",
+        "letterSpacing": "normal",
+        "lineHeight": "27px",
+        "padding": "0px",
+        "textAlign": "start"
+      }
+    },
+    {
+      "geometry": [
+        1176,
+        353.96875
+      ],
+      "index": 0,
+      "selector": "#hero-title",
+      "styles": {
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "borderTop": "0px solid oklab(0.230675 -0.0184516 0.00261448 / 0.07)",
+        "color": "rgb(20, 32, 28)",
+        "direction": "rtl",
+        "fontFamily": "fontStrut, fontPersian, \"Plus Jakarta Sans\", \"Plus Jakarta Sans Fallback\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": "79.9992px",
+        "fontStyle": "normal",
+        "fontVariantNumeric": "normal",
+        "fontWeight": "700",
+        "gap": "normal",
+        "letterSpacing": "normal",
+        "lineHeight": "111.999px",
+        "padding": "0px",
+        "textAlign": "center"
+      }
+    },
+    {
+      "geometry": [
+        823.109375,
+        64.390625
+      ],
+      "index": 0,
+      "selector": "#catalog-title",
+      "styles": {
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "borderTop": "0px solid oklab(0.230675 -0.0184516 0.00261448 / 0.07)",
+        "color": "rgb(20, 32, 28)",
+        "direction": "rtl",
+        "fontFamily": "fontStrut, fontPersian, \"Plus Jakarta Sans\", \"Plus Jakarta Sans Fallback\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": "55.9998px",
+        "fontStyle": "normal",
+        "fontVariantNumeric": "normal",
+        "fontWeight": "700",
+        "gap": "normal",
+        "letterSpacing": "normal",
+        "lineHeight": "64.3998px",
+        "padding": "0px",
+        "textAlign": "center"
+      }
+    },
+    {
+      "geometry": [
+        328.703125,
+        61.59375
+      ],
+      "index": 0,
+      "selector": ".warm-stat-count",
+      "styles": {
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "borderTop": "0px solid oklab(0.230675 -0.0184516 0.00261448 / 0.07)",
+        "color": "rgb(20, 32, 28)",
+        "direction": "rtl",
+        "fontFamily": "fontStrut, fontPersian, \"Plus Jakarta Sans\", \"Plus Jakarta Sans Fallback\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": "55.9998px",
+        "fontStyle": "normal",
+        "fontVariantNumeric": "tabular-nums",
+        "fontWeight": "700",
+        "gap": "normal",
+        "letterSpacing": "normal",
+        "lineHeight": "61.5998px",
+        "padding": "0px",
+        "textAlign": "start"
+      }
+    },
+    {
+      "geometry": [
+        328.703125,
+        61.59375
+      ],
+      "index": 1,
+      "selector": ".warm-stat-count",
+      "styles": {
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "borderTop": "0px solid oklab(0.230675 -0.0184516 0.00261448 / 0.07)",
+        "color": "rgb(20, 32, 28)",
+        "direction": "rtl",
+        "fontFamily": "fontStrut, fontPersian, \"Plus Jakarta Sans\", \"Plus Jakarta Sans Fallback\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": "55.9998px",
+        "fontStyle": "normal",
+        "fontVariantNumeric": "tabular-nums",
+        "fontWeight": "700",
+        "gap": "normal",
+        "letterSpacing": "normal",
+        "lineHeight": "61.5998px",
+        "padding": "0px",
+        "textAlign": "start"
+      }
+    },
+    {
+      "geometry": [
+        328.71875,
+        61.59375
+      ],
+      "index": 2,
+      "selector": ".warm-stat-count",
+      "styles": {
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "borderTop": "0px solid oklab(0.230675 -0.0184516 0.00261448 / 0.07)",
+        "color": "rgb(20, 32, 28)",
+        "direction": "rtl",
+        "fontFamily": "fontStrut, fontPersian, \"Plus Jakarta Sans\", \"Plus Jakarta Sans Fallback\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": "55.9998px",
+        "fontStyle": "normal",
+        "fontVariantNumeric": "tabular-nums",
+        "fontWeight": "700",
+        "gap": "normal",
+        "letterSpacing": "normal",
+        "lineHeight": "61.5998px",
+        "padding": "0px",
+        "textAlign": "start"
+      }
+    },
+    {
+      "geometry": [
+        378.671875,
+        319.53125
+      ],
+      "index": 0,
+      "selector": ".warm-stat",
+      "styles": {
+        "backgroundColor": "color(srgb 0.914588 0.960471 0.955176)",
+        "borderRadius": "16.0002px",
+        "borderTop": "1px solid color(srgb 0.0509804 0.560784 0.501961 / 0.18)",
+        "color": "rgb(13, 143, 128)",
+        "direction": "rtl",
+        "fontFamily": "fontStrut, fontPersian, \"Plus Jakarta Sans\", \"Plus Jakarta Sans Fallback\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": "18px",
+        "fontStyle": "normal",
+        "fontVariantNumeric": "normal",
+        "fontWeight": "400",
+        "gap": "normal",
+        "letterSpacing": "normal",
+        "lineHeight": "27px",
+        "padding": "23.9994px",
+        "textAlign": "start"
+      }
+    },
+    {
+      "geometry": [
+        378.671875,
+        319.53125
+      ],
+      "index": 1,
+      "selector": ".warm-stat",
+      "styles": {
+        "backgroundColor": "color(srgb 0.930824 0.955882 0.996824)",
+        "borderRadius": "16.0002px",
+        "borderTop": "1px solid color(srgb 0.231373 0.509804 0.964706 / 0.18)",
+        "color": "rgb(59, 130, 246)",
+        "direction": "rtl",
+        "fontFamily": "fontStrut, fontPersian, \"Plus Jakarta Sans\", \"Plus Jakarta Sans Fallback\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": "18px",
+        "fontStyle": "normal",
+        "fontVariantNumeric": "normal",
+        "fontWeight": "400",
+        "gap": "normal",
+        "letterSpacing": "normal",
+        "lineHeight": "27px",
+        "padding": "23.9994px",
+        "textAlign": "start"
+      }
+    },
+    {
+      "geometry": [
+        378.6875,
+        319.53125
+      ],
+      "index": 2,
+      "selector": ".warm-stat",
+      "styles": {
+        "backgroundColor": "color(srgb 0.973529 0.939294 0.913176)",
+        "borderRadius": "16.0002px",
+        "borderTop": "1px solid color(srgb 0.705882 0.32549 0.0352941 / 0.18)",
+        "color": "rgb(180, 83, 9)",
+        "direction": "rtl",
+        "fontFamily": "fontStrut, fontPersian, \"Plus Jakarta Sans\", \"Plus Jakarta Sans Fallback\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": "18px",
+        "fontStyle": "normal",
+        "fontVariantNumeric": "normal",
+        "fontWeight": "400",
+        "gap": "normal",
+        "letterSpacing": "normal",
+        "lineHeight": "27px",
+        "padding": "23.9994px",
+        "textAlign": "start"
+      }
+    },
+    {
+      "geometry": [
+        118.4375,
+        27.46875
+      ],
+      "index": 0,
+      "selector": ".warm-stat-added",
+      "styles": {
+        "backgroundColor": "color(srgb 0.892392 0.931373 0.995059)",
+        "borderRadius": "9999px",
+        "borderTop": "0px solid oklab(0.230675 -0.0184516 0.00261448 / 0.07)",
+        "color": "rgb(59, 130, 246)",
+        "direction": "rtl",
+        "fontFamily": "fontStrut, fontPersian, \"Plus Jakarta Sans\", \"Plus Jakarta Sans Fallback\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": "12.9996px",
+        "fontStyle": "normal",
+        "fontVariantNumeric": "tabular-nums",
+        "fontWeight": "600",
+        "gap": "3.9996px",
+        "letterSpacing": "normal",
+        "lineHeight": "19.4994px",
+        "padding": "3.9996px 10.0008px",
+        "textAlign": "start"
+      }
+    },
+    {
+      "geometry": [
+        122.671875,
+        27.46875
+      ],
+      "index": 1,
+      "selector": ".warm-stat-added",
+      "styles": {
+        "backgroundColor": "color(srgb 0.958824 0.905569 0.864941)",
+        "borderRadius": "9999px",
+        "borderTop": "0px solid oklab(0.230675 -0.0184516 0.00261448 / 0.07)",
+        "color": "rgb(180, 83, 9)",
+        "direction": "rtl",
+        "fontFamily": "fontStrut, fontPersian, \"Plus Jakarta Sans\", \"Plus Jakarta Sans Fallback\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": "12.9996px",
+        "fontStyle": "normal",
+        "fontVariantNumeric": "tabular-nums",
+        "fontWeight": "600",
+        "gap": "3.9996px",
+        "letterSpacing": "normal",
+        "lineHeight": "19.4994px",
+        "padding": "3.9996px 10.0008px",
+        "textAlign": "start"
+      }
+    },
+    {
+      "geometry": [
+        466.671875,
+        124.953125
+      ],
+      "index": 0,
+      "selector": ".warm-ai-item",
+      "styles": {
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "borderTop": "0px solid oklab(0.230675 -0.0184516 0.00261448 / 0.07)",
+        "color": "lab(48.295 38.3129 -81.9673)",
+        "direction": "rtl",
+        "fontFamily": "fontStrut, fontPersian, \"Plus Jakarta Sans\", \"Plus Jakarta Sans Fallback\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": "18px",
+        "fontStyle": "normal",
+        "fontVariantNumeric": "normal",
+        "fontWeight": "400",
+        "gap": "16.0002px",
+        "letterSpacing": "normal",
+        "lineHeight": "27px",
+        "padding": "19.9998px 0px",
+        "textAlign": "start"
+      }
+    },
+    {
+      "geometry": [
+        466.671875,
+        68.96875
+      ],
+      "index": 1,
+      "selector": ".warm-ai-item",
+      "styles": {
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "borderTop": "0px solid oklab(0.230675 -0.0184516 0.00261448 / 0.07)",
+        "color": "lab(56.9303 76.8162 -8.07021)",
+        "direction": "rtl",
+        "fontFamily": "fontStrut, fontPersian, \"Plus Jakarta Sans\", \"Plus Jakarta Sans Fallback\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": "18px",
+        "fontStyle": "normal",
+        "fontVariantNumeric": "normal",
+        "fontWeight": "400",
+        "gap": "16.0002px",
+        "letterSpacing": "normal",
+        "lineHeight": "27px",
+        "padding": "19.9998px 0px",
+        "textAlign": "start"
+      }
+    },
+    {
+      "geometry": [
+        466.671875,
+        68.96875
+      ],
+      "index": 2,
+      "selector": ".warm-ai-item",
+      "styles": {
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "borderTop": "0px solid oklab(0.230675 -0.0184516 0.00261448 / 0.07)",
+        "color": "lab(64.272 57.1788 90.3583)",
+        "direction": "rtl",
+        "fontFamily": "fontStrut, fontPersian, \"Plus Jakarta Sans\", \"Plus Jakarta Sans Fallback\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": "18px",
+        "fontStyle": "normal",
+        "fontVariantNumeric": "normal",
+        "fontWeight": "400",
+        "gap": "16.0002px",
+        "letterSpacing": "normal",
+        "lineHeight": "27px",
+        "padding": "19.9998px 0px",
+        "textAlign": "start"
+      }
+    },
+    {
+      "geometry": [
+        1363,
+        72
+      ],
+      "index": 0,
+      "selector": "header",
+      "styles": {
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "borderTop": "0px solid oklab(0.230675 -0.0184516 0.00261448 / 0.07)",
+        "color": "rgb(20, 32, 28)",
+        "direction": "rtl",
+        "fontFamily": "fontStrut, fontPersian, \"Plus Jakarta Sans\", \"Plus Jakarta Sans Fallback\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": "18px",
+        "fontStyle": "normal",
+        "fontVariantNumeric": "normal",
+        "fontWeight": "400",
+        "gap": "12.0006px",
+        "letterSpacing": "normal",
+        "lineHeight": "27px",
+        "padding": "0px 28.0008px",
+        "textAlign": "start"
+      }
+    },
+    {
+      "geometry": [
+        609.359375,
+        44.5
+      ],
+      "index": 1,
+      "selector": "header",
+      "styles": {
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "borderTop": "0px solid oklab(0.230675 -0.0184516 0.00261448 / 0.07)",
+        "color": "rgb(20, 32, 28)",
+        "direction": "ltr",
+        "fontFamily": "fontPersian, fontPersian, \"Plus Jakarta Sans\", \"Plus Jakarta Sans Fallback\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": "14.9994px",
+        "fontStyle": "normal",
+        "fontVariantNumeric": "normal",
+        "fontWeight": "400",
+        "gap": "7.9992px",
+        "letterSpacing": "normal",
+        "lineHeight": "23.999px",
+        "padding": "12.0006px 12.0006px 12.0006px 16.0002px",
+        "textAlign": "start"
+      }
+    },
+    {
+      "geometry": [
+        609.359375,
+        44.5
+      ],
+      "index": 2,
+      "selector": "header",
+      "styles": {
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "borderRadius": "0px",
+        "borderTop": "0px solid oklab(0.230675 -0.0184516 0.00261448 / 0.07)",
+        "color": "rgb(20, 32, 28)",
+        "direction": "ltr",
+        "fontFamily": "fontPersian, fontPersian, \"Plus Jakarta Sans\", \"Plus Jakarta Sans Fallback\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": "14.9994px",
+        "fontStyle": "normal",
+        "fontVariantNumeric": "normal",
+        "fontWeight": "400",
+        "gap": "7.9992px",
+        "letterSpacing": "normal",
+        "lineHeight": "23.999px",
+        "padding": "12.0006px 12.0006px 12.0006px 16.0002px",
+        "textAlign": "start"
+      }
+    },
+    {
+      "geometry": [
+        220.640625,
+        55.984375
+      ],
+      "index": 0,
+      "selector": "a[href=\"/register\"]",
+      "styles": {
+        "backgroundColor": "rgb(13, 143, 128)",
+        "borderRadius": "9999px",
+        "borderTop": "0px solid oklab(0.230675 -0.0184516 0.00261448 / 0.07)",
+        "color": "rgb(255, 255, 255)",
+        "direction": "rtl",
+        "fontFamily": "fontStrut, fontPersian, \"Plus Jakarta Sans\", \"Plus Jakarta Sans Fallback\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "fontSize": "18px",
+        "fontStyle": "normal",
+        "fontVariantNumeric": "normal",
+        "fontWeight": "600",
+        "gap": "7.9992px",
+        "letterSpacing": "normal",
+        "lineHeight": "27px",
+        "padding": "0px 32.0004px",
+        "textAlign": "center"
+      }
+    }
+  ],
+  "fontStatus": {
+    "checkAvailable": true,
+    "checks": [
+      {
+        "desc": "700 56px fontPersian",
+        "latin": true,
+        "persian": true
+      },
+      {
+        "desc": "700 56px fontStrut",
+        "latin": true,
+        "persian": true
+      },
+      {
+        "desc": "400 18px \"Plus Jakarta Sans\"",
+        "latin": true,
+        "persian": true
+      }
+    ],
+    "iterable": false,
+    "readyAvailable": false,
+    "status": "loaded"
+  },
+  "root": {
+    "--color-background": "#fbfaf9",
+    "--color-border": "color-mix(in oklab, #14201c 7%, transparent)",
+    "--color-brand": "#0d8f80",
+    "--color-brand-deep": "#0a6f63",
+    "--color-card": "#fff",
+    "--color-fill": "color-mix(in oklab, #14201c 6%, transparent)",
+    "--color-ink": "#14201c",
+    "--color-ink-faint": "#6b7a74",
+    "--color-ink-muted": "#5b6b64",
+    "--color-line": "color-mix(in oklab, #14201c 12%, transparent)",
+    "--color-ring": "#0d8f80",
+    "--destructive-muted": "#fef2f2",
+    "--font-jakarta": "",
+    "--font-persian": "",
+    "--font-strut": "",
+    "--info-muted": "color-mix(in srgb, #0d8f80 10%, #fff)",
+    "--success-muted": "color-mix(in srgb, #0d8f80 10%, #fff)",
+    "--warning-muted": "color-mix(in srgb, #b45309 12%, #fff)"
+  },
+  "url": "https://applylink.ai/",
+  "viewport": [
+    1363,
+    936
+  ]
+}

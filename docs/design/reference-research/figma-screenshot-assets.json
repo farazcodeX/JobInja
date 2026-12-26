@@ -1,0 +1,121 @@
+[
+  {
+    "file": "REF-001-home-rtl-viewport.jpg",
+    "id": "REF-001",
+    "width": 1363,
+    "height": 936,
+    "sha256": "9d89db9b0adabc732e190b8ba074a9ff58614d327e13adfa361fb49ae48227d6"
+  },
+  {
+    "file": "REF-002-home-rtl-full.jpg",
+    "id": "REF-002",
+    "width": 1363,
+    "height": 3409,
+    "sha256": "6dd1e2789a3c7848bd13817b4ceb30d1946855489d4dc7fd79e23ea6bdb92c81"
+  },
+  {
+    "file": "REF-003-catalog-and-workflow.jpg",
+    "id": "REF-003",
+    "width": 1363,
+    "height": 936,
+    "sha256": "49272f100cf6d01768ebba98b0d764a05297c7c86c2ffedac07cccb818603d19"
+  },
+  {
+    "file": "REF-004-workflow-and-ai-default.jpg",
+    "id": "REF-004",
+    "width": 1363,
+    "height": 936,
+    "sha256": "b1a6e55fb65d38804a5d8fc3dee4d97717e3622fe50af2fe6f03f5f155236454"
+  },
+  {
+    "file": "REF-005-ai-demo-default.jpg",
+    "id": "REF-005",
+    "width": 1363,
+    "height": 936,
+    "sha256": "af6256589fbe3b111f0be0bf1f47825b6a6f80cd6f340c120780785151897804"
+  },
+  {
+    "file": "REF-006-ai-checklist-selected.jpg",
+    "id": "REF-006",
+    "width": 1363,
+    "height": 936,
+    "sha256": "e53946c2690158cb5205b15b89f9810532d7b59c41f94688637c7aa037c557c4"
+  },
+  {
+    "file": "REF-007-ai-checklist-result.jpg",
+    "id": "REF-007",
+    "width": 1363,
+    "height": 936,
+    "sha256": "7ec5de3d806b01eb1046dab3f3d4e64068049120add720ebfeae256b6211c69b"
+  },
+  {
+    "file": "REF-008-ai-resume-example.jpg",
+    "id": "REF-008",
+    "width": 1363,
+    "height": 936,
+    "sha256": "bd21c81a47bfd1ca4b5d9d69dfc83813808197cf083807ecc92d32314901f1de"
+  },
+  {
+    "file": "REF-009-home-ltr-viewport.jpg",
+    "id": "REF-009",
+    "width": 1353,
+    "height": 929,
+    "sha256": "e61ab0be7d7aab8e704b3c708527b590020db5cceecfdda353e343fb43d5811a"
+  },
+  {
+    "file": "REF-011-register-ltr-settled.jpg",
+    "id": "REF-011",
+    "width": 1363,
+    "height": 936,
+    "sha256": "7c75d7abaaeff576e4f5ea464a9487660cb3c59d2bf9c63222503c0072c89f5e"
+  },
+  {
+    "file": "REF-012-register-rtl-settled.jpg",
+    "id": "REF-012",
+    "width": 1363,
+    "height": 936,
+    "sha256": "c1205f16d8957b81e5845daa25a3741d22d30750473765eae11f7816cb69619f"
+  },
+  {
+    "file": "REF-013-login-rtl.jpg",
+    "id": "REF-013",
+    "width": 1363,
+    "height": 936,
+    "sha256": "1cafb554c3bf5a860a7e724573090e8355141ee72491481fda8de27126fd902b"
+  },
+  {
+    "file": "REF-014-forgot-password-rtl.jpg",
+    "id": "REF-014",
+    "width": 1348,
+    "height": 926,
+    "sha256": "6597f1b9dae22d33df9f8c965d568717e07acb89dc3f14701c531d487a1474e7"
+  },
+  {
+    "file": "REF-015-privacy-rtl.jpg",
+    "id": "REF-015",
+    "width": 1363,
+    "height": 936,
+    "sha256": "4fff20a25b226c6cb3ee0b69ab446ef4fd2de15d434207ed9a99c5b821363d78"
+  },
+  {
+    "file": "REF-016-terms-rtl.jpg",
+    "id": "REF-016",
+    "width": 1363,
+    "height": 936,
+    "sha256": "a151dfdc6e8727e22b5971be4eb229670f3967d49934b48415f8e2cc038b4936"
+  },
+  {
+    "file": "REF-024-ai-email-example-redacted.jpg",
+    "id": "REF-024",
+    "width": 1363,
+    "height": 936,
+    "sha256": "ad4d50b06d035b0a0c4dc79d35035e442c26415424cf9bed2253ff8b91406912"
+  },
+  {
+    "file": "REF-025-ai-sop-example.jpg",
+    "id": "REF-025",
+    "width": 1363,
+    "height": 936,
+    "sha256": "3e09f0cb660f6ff9cccb9fb72840db0b8149d13fc3a31558a9b019a3de9b55b3"
+  }
+]

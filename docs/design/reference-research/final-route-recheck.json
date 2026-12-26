@@ -1,0 +1,79 @@
+[
+  {
+    "route": "/universities",
+    "hasLogin": true,
+    "heading": "hero-title",
+    "url": "https://applylink.ai/",
+    "viewport": [
+      1363,
+      936
+    ],
+    "capturedAt": "2026-12-26T12:00:27.291Z"
+  },
+  {
+    "route": "/programs",
+    "hasLogin": true,
+    "heading": "hero-title",
+    "url": "https://applylink.ai/",
+    "viewport": [
+      1363,
+      936
+    ],
+    "capturedAt": "2026-12-26T12:00:27.962Z"
+  },
+  {
+    "route": "/faculty",
+    "hasLogin": true,
+    "heading": "hero-title",
+    "url": "https://applylink.ai/",
+    "viewport": [
+      1363,
+      936
+    ],
+    "capturedAt": "2026-12-26T12:00:28.993Z"
+  },
+  {
+    "route": "/cv",
+    "hasLogin": true,
+    "heading": "hero-title",
+    "url": "https://applylink.ai/",
+    "viewport": [
+      1363,
+      936
+    ],
+    "capturedAt": "2026-12-26T12:00:29.691Z"
+  },
+  {
+    "route": "/chat",
+    "hasLogin": true,
+    "heading": "hero-title",
+    "url": "https://applylink.ai/",
+    "viewport": [
+      1363,
+      936
+    ],
+    "capturedAt": "2026-12-26T12:00:30.669Z"
+  },
+  {
+    "route": "/blog",
+    "hasLogin": true,
+    "heading": "hero-title",
+    "url": "https://applylink.ai/",
+    "viewport": [
+      1363,
+      936
+    ],
+    "capturedAt": "2026-12-26T12:00:31.367Z"
+  },
+  {
+    "route": "/people",
+    "hasLogin": true,
+    "heading": "hero-title",
+    "url": "https://applylink.ai/",
+    "viewport": [
+      1363,
+      936
+    ],
+    "capturedAt": "2026-12-26T12:00:32.119Z"
+  }
+]

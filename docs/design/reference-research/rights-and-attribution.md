@@ -1,0 +1,5 @@
+# Rights and attribution
+
+ApplyLink (https://applylink.ai/) is the only primary design reference. Screenshots captured 2026-12-26 are internal evidence of rendered public screens, not JobInja assets. Redistribution permission is unverified. Accordingly **no actual screenshots, proprietary fonts, logos, illustrations, marketing copy, source code, or private captures are included in this public branch**. The private evidence package preserves 17 curated captures and their hashes; Figma links point to the existing research file without changing sharing or access settings. Access requires existing permission.
+
+Published JSON is a derived measurements export: source selectors, geometry, font declarations, colors, timestamps, state metadata and hashes; visible text and image payloads removed. Do not copy the reference visual identity or reconstruct its screens. Use original JobInja designs from transferable design principles. No credentials, account contents, or applicant records included. No production deployment or changes. Refero is retired from active workflow; historical notes are preserved as provenance only.
