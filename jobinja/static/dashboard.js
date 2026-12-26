@@ -138,7 +138,9 @@ function badge(status) {
 
 function renderRows(items) {
   const count = byId("result-count");
-  byId("clear-filters").hidden = !Array.from(new FormData(filters).values()).some(Boolean);
+  byId("clear-filters").hidden = !Array.from(new FormData(filters).entries()).some(
+    ([name, value]) => name === "sort" ? value !== "date_desc" : Boolean(value)
+  );
   count.textContent = `${numbers.format(pageState.total)} درخواست`;
   const pageCount = Math.max(1, Math.ceil(pageState.total / pageState.limit));
   const currentPage = Math.floor(pageState.offset / pageState.limit) + 1;
