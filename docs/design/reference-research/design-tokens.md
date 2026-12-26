@@ -42,3 +42,7 @@ Actual root CSS: --color-brand #0D8F80, --color-brand-deep #0A6F63, --color-back
 ## Figma-connected update — 2026-12-26
 
 Exact measured statistic card surfaces, chart stroke colors, tabular numeric typography and embedded demo type stack in [continuation](FIGMA_CONNECTED_CONTINUATION.md). [Color board](https://www.figma.com/design/HKFwHPa5rzXzNNzJixq78t?node-id=5-2) and [typography board](https://www.figma.com/design/HKFwHPa5rzXzNNzJixq78t?node-id=5-150); 69 primitives/semantic/geometry variables and 23 text styles. Actual reference glyph font unresolved; fallback explicitly labeled. Some status mixes remain documented rather than authored in Figma.
+
+## Executed independent Persian shaping diagnostic
+
+[Local synthetic measurements](local-persian-shaping-evidence.json) demonstrate the risk of a single Arabic-only fallback: 18px Noto Sans Arabic Regular under RAQM rendered Persian joins and marks but showed missing ASCII glyphs, and two lines overflowed the fixed 27px baseline budget. Treat this as a local renderer result, not a reference or intended JobInja font measurement. Confirm multi-font fallback, flexible line height and actual CDP glyph use before visual acceptance.

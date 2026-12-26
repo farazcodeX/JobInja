@@ -1,0 +1,208 @@
+{
+  "status": "PARTIAL",
+  "dateUTC": "2026-12-26T15:56:26.065209+00:00",
+  "scope": "Local synthetic shaping using existing fixture strings; not ApplyLink, not browser/CDP, not actual JobInja font.",
+  "requestedFont": "Vazirmatn",
+  "resolvedFont": [
+    "Noto Sans Arabic",
+    "Regular"
+  ],
+  "fontFile": "NotoSansArabic-Regular.ttf",
+  "fontSha256": "504d7407d86875acf7d04dfaa0fd7524d0b8797723bc4aa18022f29db25b0b6e",
+  "renderer": {
+    "raqm": "0.11.0",
+    "harfbuzz": "14.5.0",
+    "fribidi": "1.0.16"
+  },
+  "fontSizePx": 18,
+  "lineHeightPx": 27,
+  "maxTextWidthPx": 260,
+  "metrics": {
+    "ascentPx": 25,
+    "descentPx": 14
+  },
+  "cases": [
+    {
+      "case": "persian-joins",
+      "lines": [
+        {
+          "advancePx": 256.719,
+          "bboxRelativeToRightBaseline": [
+            -257,
+            -15,
+            0,
+            6
+          ],
+          "baselineFromLineTopPx": 20,
+          "within260px": true,
+          "inside27pxLineBox": true
+        }
+      ],
+      "lineCount": 1,
+      "missingScalarCoverage": [],
+      "controlCodepoints": []
+    },
+    {
+      "case": "persian-arabic-variants",
+      "lines": [
+        {
+          "advancePx": 133.359,
+          "bboxRelativeToRightBaseline": [
+            -133,
+            -14,
+            1,
+            8
+          ],
+          "baselineFromLineTopPx": 20,
+          "within260px": true,
+          "inside27pxLineBox": false
+        }
+      ],
+      "lineCount": 1,
+      "missingScalarCoverage": [],
+      "controlCodepoints": []
+    },
+    {
+      "case": "numerals",
+      "lines": [
+        {
+          "advancePx": 203.422,
+          "bboxRelativeToRightBaseline": [
+            -203,
+            -13,
+            0,
+            1
+          ],
+          "baselineFromLineTopPx": 20,
+          "within260px": true,
+          "inside27pxLineBox": true
+        },
+        {
+          "advancePx": 102.969,
+          "bboxRelativeToRightBaseline": [
+            -103,
+            -14,
+            0,
+            1
+          ],
+          "baselineFromLineTopPx": 20,
+          "within260px": true,
+          "inside27pxLineBox": true
+        }
+      ],
+      "lineCount": 2,
+      "missingScalarCoverage": [
+        "U+002F"
+      ],
+      "controlCodepoints": []
+    },
+    {
+      "case": "zwnj",
+      "lines": [
+        {
+          "advancePx": 207.875,
+          "bboxRelativeToRightBaseline": [
+            -208,
+            -13,
+            0,
+            8
+          ],
+          "baselineFromLineTopPx": 20,
+          "within260px": true,
+          "inside27pxLineBox": false
+        }
+      ],
+      "lineCount": 1,
+      "missingScalarCoverage": [],
+      "controlCodepoints": [
+        "U+200C",
+        "U+200C",
+        "U+200C"
+      ]
+    },
+    {
+      "case": "mixed-direction",
+      "lines": [
+        {
+          "advancePx": 220.5,
+          "bboxRelativeToRightBaseline": [
+            -221,
+            -14,
+            0,
+            5
+          ],
+          "baselineFromLineTopPx": 20,
+          "within260px": true,
+          "inside27pxLineBox": true
+        },
+        {
+          "advancePx": 54.078,
+          "bboxRelativeToRightBaseline": [
+            -54,
+            -13,
+            0,
+            5
+          ],
+          "baselineFromLineTopPx": 20,
+          "within260px": true,
+          "inside27pxLineBox": true
+        }
+      ],
+      "lineCount": 2,
+      "missingScalarCoverage": [
+        "U+0028",
+        "U+0029",
+        "U+0043",
+        "U+0049",
+        "U+004A",
+        "U+0056",
+        "U+0061",
+        "U+0062",
+        "U+006A",
+        "U+006E",
+        "U+006F"
+      ],
+      "controlCodepoints": []
+    },
+    {
+      "case": "diacritics",
+      "lines": [
+        {
+          "advancePx": 143.125,
+          "bboxRelativeToRightBaseline": [
+            -143,
+            -19,
+            0,
+            7
+          ],
+          "baselineFromLineTopPx": 20,
+          "within260px": true,
+          "inside27pxLineBox": true
+        }
+      ],
+      "lineCount": 1,
+      "missingScalarCoverage": [],
+      "controlCodepoints": []
+    }
+  ],
+  "zwnjAdvanceComparisonPx": {
+    "joined": 40.062,
+    "zwnj": 46.078
+  },
+  "privateImage": {
+    "dimensions": [
+      320,
+      392
+    ],
+    "sha256": "3127003e9919fdd4fce6d8ac104048a86b278a54310eb9b53817b42d5551cb45"
+  },
+  "actualBrowserFontUsage": "NOT TESTED",
+  "fontFallbackGlyphCounts": "NOT TESTED",
+  "visualAcceptance": "PARTIAL",
+  "visualObservations": [
+    "Persian joining, Arabic/Persian variants, ZWNJ and vowel marks visibly rendered.",
+    "Single-font fixture visibly displays missing-glyph boxes for Latin letters, parentheses and slash; actual browser fallback not tested.",
+    "Two line boxes exceeded the 27px budget with the fixed baseline; wrapping measurements fit the 260px width.",
+    "No claim of ApplyLink font or JobInja Vazirmatn identity."
+  ]
+}
