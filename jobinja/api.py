@@ -36,6 +36,7 @@ from jobinja.jobinja_export import ExportBundle, load_bundle
 from jobinja.resume import resolve_archived_resume
 from jobinja.private_directory import directory_writable, private_directory
 from jobinja.reporting import export_report
+from jobinja.publication import publish, publication_destination
 from jobinja.scans import ScanOutcome, ScanRuns, summarize_scan
 from jobinja.storage import (
     ApplicationRecord, InvalidStore, JsonApplicationStore, JsonWorkflowStore,
@@ -121,6 +122,25 @@ def create_app(
     contract = app.config["EMPLOYER_CONTRACT"]
     if contract and (manifest or not app.config["BROWSER_STATE"]):
         raise RuntimeError("Employer mode requires JOBINJA_BROWSER_STATE and no JOBINJA_MANIFEST.")
+    # A configured employer instance cannot silently reuse another employer's private store.
+    if not app.config["DEMO_MODE"] and not app.config["EMPLOYER_ID"] and (contract or manifest):
+        try:
+            source = Path(contract or manifest)
+            if not source.is_symlink() and not source.is_junction():
+                identifier = json.loads(source.read_text(encoding="utf-8")).get("employer_id")
+                if isinstance(identifier, str) and identifier.strip():
+                    app.config["EMPLOYER_ID"] = identifier.strip()
+        except (OSError, ValueError, AttributeError):
+            pass  # The intake worker reports missing or invalid source configuration.
+
+    def scoped_records():
+        records = store.records()
+        scope = app.config["EMPLOYER_ID"] if not app.config["DEMO_MODE"] else None
+        if scope and any(r.application.key[0].startswith("jobinja:")
+                         and r.application.key[0] != f"jobinja:{scope}" for r in records):
+            raise InvalidStore("Use a separate private data directory for each configured employer.")
+        return records
+
     reserved = {"rubric-revisions.json", "jobs.json", "demo-jobs.json", "applications.json", "demo-applications.json"}
     if not app.config["DEMO_MODE"]:
         reserved.update({"demo-scans.json", "demo-workflow.json"})
@@ -171,6 +191,7 @@ def create_app(
         return None, "Configure an HR-approved evaluation provider and its credentials."
 
     def process_scan(*, resume: bool = False) -> ScanOutcome:
+        scoped_records()
         provider = None
         block = None
         bundle_items = None
@@ -232,6 +253,7 @@ def create_app(
                 data_dir, contract, app.config["BROWSER_STATE"], provider, app.config["HR_SHARE"],
                 employer_id=app.config["EMPLOYER_ID"], legacy_employer_id=app.config["LEGACY_EMPLOYER_ID"],
                 resume=resume, evaluation_block=block, rubric_snapshot=approved_set,
+                report_records=approved_records,
             )
         if bundle_items is None:
             bundle_items = load_bundle(Path(manifest), employer_id=app.config["EMPLOYER_ID"])
@@ -240,11 +262,12 @@ def create_app(
         collect_and_report(
             bundle_items, store=store, resume_root=resume_root, report_path=report_path,
             provider=provider, evaluation_block=block, hr_share=Path(share) if share else None, seen=seen,
+            report_records=approved_records,
         )
-        return summarize_scan(store.records(), resume_root, seen)
+        return summarize_scan(approved_records(), resume_root, seen)
 
     def find_record(application_id: str) -> ApplicationRecord:
-        for record in store.records():
+        for record in scoped_records():
             if _application_id(record) == application_id:
                 return record
         abort(404, "Application not found.")
@@ -312,6 +335,8 @@ def create_app(
             active_model=gemini or model, active_employer_id=configured_employer,
             approval_registry_error=registry_error,
         )
+        if contract and not app.config["BROWSER_AI_AUTHORIZED"]:
+            reason = "External evaluation of employer CVs awaits explicit HR authorization."
         if reason != record.evaluation_blocked_reason:
             return record.model_copy(update={"evaluation_blocked_reason": reason})
         return record
@@ -321,7 +346,7 @@ def create_app(
         return tuple(catalog.display(r, rows) for r in approved_records())
 
     def approved_records() -> tuple[ApplicationRecord, ...]:
-        records = store.records()
+        records = scoped_records()
         if app.config["DEMO_MODE"] or not any(record.evaluation for record in records):
             return records
         rubrics, configured_employer = configured_rubric_context()
@@ -557,7 +582,7 @@ def create_app(
             if path is not None else None,
         )
 
-    catalog.register(app, store)
+    catalog.register(app, store, scoped_records)
     register_hr(app, catalog, store, resume_root, report_path, effective_records, rubric_status_rows, revisions, runs)
 
     @app.get("/api/pipeline")
@@ -682,6 +707,7 @@ def create_app(
             abort(403, "The employer, posting or application is outside the configured intake scope.")
 
         def process_received():
+            scoped_records()
             application, rubric = scoped_application()
             block = None
             if not app.config["BROWSER_AI_AUTHORIZED"]:
@@ -703,7 +729,7 @@ def create_app(
                 evaluation_block=block, store=store,
                 seen=seen, report_records=approved_records,
             )
-            return summarize_scan(store.records(), resume_root, seen)
+            return summarize_scan(approved_records(), resume_root, seen)
 
         try:
             run, started = runs.start(process_received)
@@ -732,13 +758,17 @@ def create_app(
             abort(404, "Report not available.")
         if request.method == "HEAD":
             return "", 200
-        export_report(safe_records, report_path, resume_root=resume_root)
-        if not report_path.is_file():
-            abort(404, "Report not available.")
-        try:
-            return send_file(report_path, as_attachment=True, conditional=False)
-        except FileNotFoundError:
-            abort(404, "Report not available.")
+        with runs.exclusive():
+            safe_records = effective_records()
+            if not safe_records:
+                abort(404, "Report not available.")
+            export_report(safe_records, report_path, resume_root=resume_root)
+            if not report_path.is_file():
+                abort(404, "Report not available.")
+            try:
+                return send_file(report_path, as_attachment=True, conditional=False)
+            except FileNotFoundError:
+                abort(404, "Report not available.")
 
     @app.get("/api/scans")
     def scan_history():
@@ -794,11 +824,19 @@ def create_app(
     def generate_report():
         if report_path.is_symlink() or report_path.is_junction():
             abort(404, "Report destination is unavailable.")
-        safe_records = effective_records()
-        if not safe_records:
-            abort(409, "There are no application records to include in a report.")
-        export_report(safe_records, report_path, resume_root=resume_root)
-        return jsonify(status="completed", application_count=len(safe_records)), 201
+        with runs.exclusive():
+            safe_records = effective_records()
+            if not safe_records:
+                abort(409, "There are no application records to include in a report.")
+            export_report(safe_records, report_path, resume_root=resume_root)
+            share = app.config["HR_SHARE"] if not app.config["DEMO_MODE"] else None
+            if share:
+                try:
+                    root = publication_destination(data_dir, Path(share), app.config["BROWSER_STATE"])
+                    publish(data_dir, root, safe_records)
+                except (OSError, ValueError):
+                    abort(503, "The private report was generated, but HR share publication failed.")
+        return jsonify(status="completed", application_count=len(safe_records), shared=bool(share)), 201
 
     @app.get("/api/system/health")
     def system_health():
@@ -816,8 +854,16 @@ def create_app(
                 "browser_runtime": {"status": "not_used_in_demo"},
                 "employer_session": {"status": "not_used_in_demo"},
                 "backup_destination": {"status": "not_used_in_demo"},
+                "hr_share": {"status": "not_used_in_demo"},
                 "n8n": {"status": "not_used_in_demo"},
             })
+        share_status = "not_configured"
+        if app.config["HR_SHARE"]:
+            try:
+                share = publication_destination(data_dir, Path(app.config["HR_SHARE"]), app.config["BROWSER_STATE"])
+                share_status = "requires_verification" if directory_writable(share) else "unavailable"
+            except (OSError, ValueError):
+                share_status = "unavailable"
         provider_configured = bool((gemini and os.getenv("GEMINI_API_KEY"))
                                    or (model and os.getenv("OPENAI_API_KEY")))
         rubric_status = hr_rubric_status(rubric_status_rows())
@@ -834,6 +880,7 @@ def create_app(
                            )},
                            "employer_session": {"status": employer_session_status(app.config["BROWSER_STATE"])},
                            "backup_destination": {"status": backup_destination_status(os.getenv("JOBINJA_BACKUP_DIR"))},
+                           "hr_share": {"status": share_status},
                            "n8n": {"status": n8n_status(os.getenv("JOBINJA_N8N_URL"))},
                        })
 

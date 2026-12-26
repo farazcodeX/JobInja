@@ -56,6 +56,7 @@ class GeminiProvider:
         for attempt in range(2):
             try:
                 with self._client.open(request, timeout=30) as response:
+                    http_status = getattr(response, "status", None)
                     response_data = json.loads(response.read(1_000_001))
                 candidate = response_data["candidates"][0]
                 usage = response_data.get("usageMetadata", {})
@@ -71,17 +72,21 @@ class GeminiProvider:
                 validated = ProviderAssessment.model_validate_json(text).model_dump_json()
                 self.request_count += 1
                 logger.info(
-                    "gemini_request_completed model=%s duration_ms=%d prompt_tokens=%s output_tokens=%s total_tokens=%s",
-                    self.model, int((time.monotonic() - started) * 1000),
+                    "gemini_request_completed model=%s http_status=%s duration_ms=%d prompt_tokens=%s output_tokens=%s total_tokens=%s",
+                    self.model, http_status, int((time.monotonic() - started) * 1000),
                     self.last_usage["prompt_tokens"], self.last_usage["output_tokens"],
                     self.last_usage["total_tokens"],
                 )
                 return validated
             except HTTPError as error:
+                logger.warning("gemini_request_http_error model=%s http_status=%s duration_ms=%d",
+                               self.model, error.code, int((time.monotonic() - started) * 1000))
                 error.close()
                 if attempt or error.code not in (429, 500, 502, 503, 504):
                     raise ProviderRequestError("Gemini", error.code) from None
-            except (OSError, http.client.HTTPException):
+            except (OSError, http.client.HTTPException) as error:
+                logger.warning("gemini_request_transport_error model=%s error_type=%s duration_ms=%d",
+                               self.model, type(error).__name__, int((time.monotonic() - started) * 1000))
                 if attempt:
                     raise ProviderRequestError("Gemini") from None
             except (ValueError, KeyError, IndexError, TypeError, AttributeError, ValidationError):

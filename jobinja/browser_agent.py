@@ -21,16 +21,12 @@ from jobinja.employer_collection import (
     Page, ResumeTransfer,
 )
 from jobinja.evaluation import JobRubric, NonEmpty
-from jobinja.intake_errors import ResumeDownloadError
+from jobinja.intake_errors import BrowserAccessError, BrowserLaunchError, ResumeDownloadError
 from jobinja.private_directory import private_directory
 
 
 PANEL = "https://panel.jobinja.ir/"
 TIMEOUT_MS = 15_000
-
-
-class BrowserAccessError(RuntimeError):
-    """A redacted, user-facing browser error."""
 
 
 class _EmployerHTTPError(BrowserAccessError):
@@ -537,7 +533,11 @@ def chromium(
                      if not k.startswith(("JOBINJA_", "OPENAI_", "GEMINI_"))},
             )
         except PlaywrightError as error:
-            raise _browser_error(error) from None
+            profile_socket_denied = any(
+                "process_singleton_posix.cc" in line and "socket() failed: Operation not permitted" in line
+                for line in str(error).splitlines()
+            )
+            raise BrowserLaunchError(profile_socket_denied=profile_socket_denied) from None
         try:
             context.set_default_timeout(TIMEOUT_MS)
             pages = context.pages

@@ -16,6 +16,7 @@ from jobinja.evaluation import (
     load_rubric_approvals, rubric_approval_reason,
 )
 from jobinja.private_directory import private_directory
+from jobinja.evaluation_access import saved_evaluation_block_reason
 from jobinja.storage import Application, InvalidStore, JsonApplicationStore, RunInProgress
 
 
@@ -162,12 +163,36 @@ def main() -> None:
             block = "Install the pinned OpenAI SDK and configure the approved model before evaluation."
         except OpenAIError:
             block = "Configure OPENAI_API_KEY and the approved OpenAI model, then rerun the import."
+    store = JsonApplicationStore(data_dir / "applications.json",
+                                 legacy_employer_id=os.getenv("JOBINJA_LEGACY_EMPLOYER_ID"))
+
+    def approved_report_records():
+        rows = store.records()
+        bundle = ExportBundle.model_validate_json(args.manifest.read_text(encoding="utf-8"))
+        employer = bundle.employer_id or args.employer_id
+        if args.employer_id and employer != args.employer_id:
+            raise InvalidStore("Manifest employer differs from the configured account.")
+        rubrics = {posting.rubric.job_id: posting.rubric for posting in bundle.postings if posting.rubric}
+        try:
+            approvals = load_rubric_approvals(os.getenv("JOBINJA_RUBRIC_APPROVALS"))
+            error = False
+        except EvaluationError:
+            approvals, error = {}, True
+        if employer and any(row.application.key[0].startswith("jobinja:")
+                            and row.application.key[0] != f"jobinja:{employer}" for row in rows):
+            raise InvalidStore("Use separate private data directories for different employers.")
+        return tuple(row.model_copy(update={"evaluation_blocked_reason": saved_evaluation_block_reason(
+            row, rubrics=rubrics, approvals=approvals, active_provider="openai" if args.openai_model else None,
+            active_model=args.openai_model, active_employer_id=employer, approval_registry_error=error,
+        )}) if row.evaluation is not None else row for row in rows)
+
     try:
+        approved_report_records()  # Reject a conflicting existing store before importing.
         report = collect_and_report(
-            items, store=JsonApplicationStore(data_dir / "applications.json",
-                                       legacy_employer_id=os.getenv("JOBINJA_LEGACY_EMPLOYER_ID")),
+            items, store=store,
             resume_root=data_dir / "resumes", report_path=data_dir / "report.xlsx",
             provider=provider, evaluation_block=block, hr_share=args.hr_share,
+            report_records=approved_report_records,
         )
     except RunInProgress:
         parser.exit(1, "An import is already running.\n")

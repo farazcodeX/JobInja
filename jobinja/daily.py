@@ -14,7 +14,7 @@ from jobinja.storage import Checkpoint, JsonApplicationStore, jobinja_key
 
 
 def run_daily(data_dir, contract_path, state_dir, provider=None, shared=None, *,
-              employer_id=None, legacy_employer_id=None, resume=False, evaluation_block=None, rubric_snapshot=None):
+              employer_id=None, legacy_employer_id=None, resume=False, evaluation_block=None, rubric_snapshot=None, report_records=None):
     if os.getenv("DEBUG") or os.getenv("PWDEBUG"):
         raise ValueError("Disable browser debugging.")
     contract = BrowserContract.model_validate_json(Path(contract_path).read_text(encoding="utf-8"))
@@ -65,8 +65,9 @@ def run_daily(data_dir, contract_path, state_dir, provider=None, shared=None, *,
             provider=provider, employer_id=employer_id, legacy_employer_id=legacy_employer_id,
             skip_completed_downloads=resume, evaluation_block=evaluation_block,
             hr_share=Path(shared) if shared else None, validate_scope=validate_scope, seen=seen, reused=reused,
+            report_records=report_records,
         )
-    records = store.records()
+    records = report_records() if report_records else store.records()
     counts = {
         "discovered": len(agent.observed_applicants),
         "transfers_completed": agent.downloads_completed,
