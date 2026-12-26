@@ -1,60 +1,15 @@
 # Exact viewport and font capture procedure
 
-**Status: BLOCKED in the current environment.** Local Chromium is missing, official download returned HTTP 403, and cloud Playwright does not expose viewport control. The following research-only procedure is provided for a working, authorized local Chromium; it is not evidence that these captures have been taken. Run in a private folder outside any Git worktree. No login, form submission, or data mutation. Do not publish screenshots without permission.
+**Status: BLOCKED.** The current local Playwright launch reports its Chromium headless-shell executable does not exist. The system Chromium wrapper target is absent; the earlier official download was denied HTTP 403. The cloud browser facade offers neither viewport emulation nor a CDP session. No new viewport screenshot or rendered-font record was produced.
 
-Use installed Playwright and its matching Chromium. Set headless Chromium to each actual width and height, device scale factor 1, capture public Persian landing and login with empty fields. Verify document dimensions, use CDP CSS.getPlatformFontsForNode instead of assuming font aliases. Platform fonts report actual fonts used by the selected DOM node; record glyph counts and distinguish custom fonts. Use representative Persian headings and mixed-script text on the real webpage (no content substitution). Inspect visually for overflow, clipping, RTL alignment and controls.
+The [research-only capture runner](capture_reference_acceptance.py) replaces the earlier illustrative snippet. Use matching, authorized Chromium and Python Playwright, then run:
 
-```python
-from datetime import datetime, timezone
-from pathlib import Path
-import json
-from playwright.sync_api import sync_playwright
-
-OUT = Path.home() / "jobinja-reference-private-captures"
-OUT.mkdir(exist_ok=True)
-SIZES = [(1440,1000), (1280,800), (768,1024), (390,844), (360,800)]
-ROUTES = {"landing": "https://applylink.ai/", "login": "https://applylink.ai/login"}
-with sync_playwright() as pw:
-    browser = pw.chromium.launch()
-    for w, h in SIZES:
-        context = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=1)
-        page = context.new_page()
-        for role, url in ROUTES.items():
-            page.goto(url, wait_until="domcontentloaded")
-            page.evaluate("document.fonts.ready.then(() => true)")
-            page.locator("h1").first.wait_for(state="visible")
-            cdp = context.new_cdp_session(page)
-            cdp.send("DOM.enable")
-            cdp.send("CSS.enable")
-            root = cdp.send("DOM.getDocument")["root"]["nodeId"]
-            selectors = ["h1", "h2", "main p", "label", "button"]
-            fonts = {}
-            for sel in selectors:
-                node = cdp.send("DOM.querySelector", {"nodeId": root, "selector": sel})["nodeId"]
-                if node:
-                    fonts[sel] = cdp.send("CSS.getPlatformFontsForNode", {"nodeId": node})["fonts"]
-            evidence = page.evaluate("""() => ({
-              viewport: [innerWidth, innerHeight], dpr: devicePixelRatio,
-              scrollWidth: document.documentElement.scrollWidth,
-              direction: getComputedStyle(document.documentElement).direction,
-              fonts: [...document.fonts].map(f => ({family:f.family, weight:f.weight, status:f.status})),
-              elements: [...document.querySelectorAll('h1,h2,input,label,button,.warm-stat')].slice(0,20).map(e => {
-                const c=getComputedStyle(e), r=e.getBoundingClientRect();
-                return {tag:e.tagName,w:r.width,h:r.height,
-                  fontFamily:c.fontFamily,fontSize:c.fontSize,fontWeight:c.fontWeight,
-                  lineHeight:c.lineHeight,color:c.color,background:c.backgroundColor,
-                  radius:c.borderRadius,padding:c.padding,gap:c.gap};
-              })
-            })""")
-            assert evidence["viewport"] == [w,h]
-            evidence.update(url=page.url, requested=url, platformFonts=fonts,
-                            utc=datetime.now(timezone.utc).isoformat())
-            stem = OUT / f"{role}-{w}x{h}"
-            page.screenshot(path=str(stem)+".png", full_page=False)
-            Path(str(stem)+".json").write_text(json.dumps(evidence, indent=2))
-            cdp.detach()
-        context.close()
-    browser.close()
+```bash
+python docs/design/reference-research/capture_reference_acceptance.py --output "$HOME/jobinja-reference-private-captures-2026-12-26"
 ```
 
-Record whether each result meets the target dimensions; if a route redirects, record actual destination. Inspect each image at native resolution. Document overflow when scrollWidth exceeds innerWidth, actual font family and glyph counts, and any remaining uncertainty. Preserve the existing capture IDs; assign new IDs only to newly taken captures. If Chromium fails, retain BLOCKED. Do not claim font coverage based solely on a loaded font inventory.
+The runner rejects output within a Git worktree. It opens only public landing/login, checks exact CSS viewport and DPR 1, captures viewport plus full page, records actual PNG dimensions/SHA-256, visible header/hero/cards/footer/control geometry, computed typography, overflow candidates, and CDP platform font families/glyph counts. It only toggles an unambiguous visible accessible navigation menu; absence is reported NOT TESTED. Before the synthetic glyph probe it captures the genuine page; the separate, temporary in-browser fixture tests joins, Persian/Arabic variants, numerals, ZWNJ, RTL/LTR punctuation, and diacritics using the page's actual body stack. The fixture has no server-side mutation and is removed after capture.
+
+The capture status does not establish visual acceptance. Inspect native screenshots for each target, including full page, header/nav and footer, cards, clipping, typography and synthetic glyph fixture. Inspect font evidence for nonzero glyph counts, custom vs platform fallback, line boxes and last-line baseline marker. A declared family or loaded font alone is insufficient. Report each individual test separately. Do not copy reference fonts/assets, publish screenshots, or treat synthetic fixture images as genuine reference UI. Public updates may contain only derived measurements, hashes, evidence IDs and conclusions.
+
+**Verification of runner:** syntax/import and offline PNG metadata self-check; live browser run NOT TESTED pending a working Chromium executable. Actual viewport acceptance remains 0/5.

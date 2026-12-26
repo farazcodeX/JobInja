@@ -2,7 +2,29 @@
 
 **Date:** 2026-12-26 · **Overall status: BLOCKED — partial research delivery, not implementation approval.**
 
-## Latest browser verification
+## Checkpoint continuation — 2026-12-26
+
+Starting revision verified locally and by remote refs: `b9b14ef5bfe70a98eeb1bd592acb5f69625eaa6e`; dedicated worktree clean; remote main `b89faecda3c60d25869ba0eb40e86dc8127ac55a`. No application, production or unrelated changes.
+
+| Area | Evidence from this continuation | Result |
+|---|---|---|
+| Figma connector | One targeted read of the 14 existing mapping frames returned “You've reached the Figma MCP tool call limit on the Starter plan” (INVALID_ARGUMENT). Identity check confirms Starter/View seat. This is the MCP rate limit, not a three-page edit restriction. No repeated call or upgrade. | BLOCKED |
+| Normal Figma web editor | Existing file opened at mapping board 6:2; the editor displayed “We can't open this file because WebGL isn't supported, or is disabled, in your browser.” No live canvas or editing controls available. | BLOCKED |
+| Mapping visual acceptance / clipping | 0/14 newly inspected; 0 live repairs. Existing archived IDs, components, and creation evidence remain intact. | BLOCKED |
+| Exact viewport evidence | Local Playwright launch failed because its chromium_headless_shell executable does not exist; system wrapper target absent; no installed alternative or cached distribution package identified. Earlier official installer HTTP 403. Cloud browser exposes no viewport setter or CDP session. 0/5 actual sizes newly captured. | BLOCKED |
+| Rendered fonts | No browser-level platform font readback; existing computed CSS declarations remain historical evidence. | BLOCKED |
+| Additional public reference | Focused official-domain and quoted-name public search returned no indexed ApplyLink panel/tutorial; generic similarly named products were excluded. Existing public examples remain distinct from all seven redirected private routes. No authentication bypass or account creation. | PARTIAL |
+| Capture runner | Added executable [research-only capture runner](capture_reference_acceptance.py) with exact viewport checks, full pages, private hashes, CDP glyph usage, synthetic shaping fixture and navigation probe. Syntax/import plus PNG dimensions/hash fixture passed; no real browser run. | PARTIAL |
+| Figma QA helper | Added [guarded RTL helper](figma-rtl-acceptance.js): audit 14 stored frame/instance pairs, preview only by default, explicit targeted source component repair after live overflow evidence. JS syntax and mock geometry/dry-run/unknown-ID guard passed; no live Figma execution. | PARTIAL |
+| Private reference assets | 17 curated JPGs present in the separate private research package; previous hashes/placement references retained. At least the original REF-001 image is also indexed in the existing private Library archive. Public branch includes no image bytes or browser/credential files. | PASS — VERIFIED |
+
+**Owner-dependent unblock:** provide access to an authorized Figma edit-capable environment where the existing file opens (MCP allowance or WebGL-capable Figma editor with edit access), a working local Chromium with Playwright/CDP and permitted network access, and an authorized ApplyLink account if the protected panels must be researched. Do not incur subscription costs or change account permissions without approval. Use the existing IDs and preserve all current components; no duplicate file or pages.
+
+### Targeted Figma repair execution, when live access is restored
+
+Load the Figma skill, then run the body of `figma-rtl-acceptance.js` in the existing file with the final expression `return await jobinjaRtlAcceptance(figma, {mode:"audit"});`. Audit output distinguishes failed/missing node relationships, horizontal/vertical overflow, label alignment, style reference and actual main component. Geometry PASS is not visual acceptance. Use only main component IDs proven by the latest live overflow read. Invoke repair mode with those IDs first as preview (no apply flag); review geometry and fonts, then set `apply:true` only for confirmed candidates. This changes direct child sizing/wrapping without recreating a node, detaching an instance or changing typography. Repeat the mapping audit and render all 14 frames at native scale; review line breaks, RTL alignment, clipping, vertical height and references. Unsuitable source structure must be manually inspected. No test result from the mock represents live Figma.
+
+## Historical browser verification
 VERIFIED: live public prelaunch at 1363×936 CSS px, computed color and typography metrics rechecked; login heading 32.0004 / 40.0005 px, 800; supporting heading 43.9992 / 61.5989, 800; input 373.984×48, radius 12.0006, inline padding 16.0002; submit height 48, #0A6F63 on white text. Root background #FBFAF9, ink #14201C, brand #0D8F80, deep action #0A6F63. Prior geometry and measurement files remain the detailed record. [Browser recheck](final-browser-recheck.json).
 
 All seven product URLs revisited: /universities, /programs, /faculty, /cv, /chat, /blog and /people return the publicly rendered launch page, not an actual private panel. [Route results, UTC 12:00:27–32](final-route-recheck.json). Secure sign-in was not authorized through the approval gate; no credentials used or bypass attempted. Private reference remains BLOCKED until an authorized account and confirmed sign-in permission are supplied.
