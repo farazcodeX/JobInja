@@ -1,0 +1,1402 @@
+{
+  "runId": "jobinja-reference-2026-12-26",
+  "file_name": "JobInja — ApplyLink Reference & Design System",
+  "file_key": "HKFwHPa5rzXzNNzJixq78t",
+  "file_url": "https://www.figma.com/design/HKFwHPa5rzXzNNzJixq78t",
+  "pages": [
+    {
+      "id": "0:1",
+      "name": "01 — Evidence & responsive"
+    },
+    {
+      "id": "2:4",
+      "name": "02 — Foundations & components"
+    },
+    {
+      "id": "2:5",
+      "name": "03 — JobInja adaptation"
+    }
+  ],
+  "boards": {
+    "overview": "4:2",
+    "references": "4:14",
+    "responsive": "4:108",
+    "colors": "5:2",
+    "typography": "5:150",
+    "layout": "5:222",
+    "library": "5:245",
+    "states": "5:291",
+    "mapping": "6:2",
+    "future": "6:178"
+  },
+  "tokens": {
+    "createdNodeIds": [],
+    "collections": [
+      {
+        "id": "VariableCollectionId:3:2",
+        "name": "ApplyLink — public reference",
+        "mode": "3:0"
+      },
+      {
+        "id": "VariableCollectionId:3:48",
+        "name": "JobInja — existing identity",
+        "mode": "3:1"
+      },
+      {
+        "id": "VariableCollectionId:3:67",
+        "name": "Reference / computed geometry",
+        "mode": "3:2"
+      }
+    ],
+    "variables": [
+      {
+        "id": "VariableID:3:3",
+        "name": "primitive/fbfaf9",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.984313725490196,
+          "g": 0.9803921568627451,
+          "b": 0.9764705882352941,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:4",
+        "name": "color/background/page",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.984313725490196,
+          "g": 0.9803921568627451,
+          "b": 0.9764705882352941,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:5",
+        "name": "primitive/ffffff",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 1,
+          "g": 1,
+          "b": 1,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:6",
+        "name": "color/background/surface",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 1,
+          "g": 1,
+          "b": 1,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:7",
+        "name": "primitive/14201c",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.0784313725490196,
+          "g": 0.12549019607843137,
+          "b": 0.10980392156862745,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:8",
+        "name": "color/text/primary",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.0784313725490196,
+          "g": 0.12549019607843137,
+          "b": 0.10980392156862745,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:9",
+        "name": "primitive/5b6b64",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.3568627450980392,
+          "g": 0.4196078431372549,
+          "b": 0.39215686274509803,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:10",
+        "name": "color/text/secondary",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.3568627450980392,
+          "g": 0.4196078431372549,
+          "b": 0.39215686274509803,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:11",
+        "name": "primitive/6b7a74",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.4196078431372549,
+          "g": 0.47843137254901963,
+          "b": 0.4549019607843137,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:12",
+        "name": "color/text/muted",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.4196078431372549,
+          "g": 0.47843137254901963,
+          "b": 0.4549019607843137,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:13",
+        "name": "primitive/0d8f80",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.050980392156862744,
+          "g": 0.5607843137254902,
+          "b": 0.5019607843137255,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:14",
+        "name": "color/brand/primary",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.050980392156862744,
+          "g": 0.5607843137254902,
+          "b": 0.5019607843137255,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:15",
+        "name": "primitive/0a6f63",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.0392156862745098,
+          "g": 0.43529411764705883,
+          "b": 0.38823529411764707,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:16",
+        "name": "color/action/primary",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.0392156862745098,
+          "g": 0.43529411764705883,
+          "b": 0.38823529411764707,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:17",
+        "name": "color/action/on-primary",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 1,
+          "g": 1,
+          "b": 1,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:18",
+        "name": "color/focus/ring",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.050980392156862744,
+          "g": 0.5607843137254902,
+          "b": 0.5019607843137255,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:19",
+        "name": "primitive/border-default",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.0784313725490196,
+          "g": 0.12549019607843137,
+          "b": 0.10980392156862745,
+          "a": 0.07
+        }
+      },
+      {
+        "id": "VariableID:3:20",
+        "name": "color/border/default",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.0784313725490196,
+          "g": 0.12549019607843137,
+          "b": 0.10980392156862745,
+          "a": 0.07
+        }
+      },
+      {
+        "id": "VariableID:3:21",
+        "name": "primitive/border-strong",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.0784313725490196,
+          "g": 0.12549019607843137,
+          "b": 0.10980392156862745,
+          "a": 0.12
+        }
+      },
+      {
+        "id": "VariableID:3:22",
+        "name": "color/border/strong",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.0784313725490196,
+          "g": 0.12549019607843137,
+          "b": 0.10980392156862745,
+          "a": 0.12
+        }
+      },
+      {
+        "id": "VariableID:3:23",
+        "name": "primitive/background-fill",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.0784313725490196,
+          "g": 0.12549019607843137,
+          "b": 0.10980392156862745,
+          "a": 0.06
+        }
+      },
+      {
+        "id": "VariableID:3:24",
+        "name": "color/background/fill",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.0784313725490196,
+          "g": 0.12549019607843137,
+          "b": 0.10980392156862745,
+          "a": 0.06
+        }
+      },
+      {
+        "id": "VariableID:3:25",
+        "name": "primitive/fef2f2",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.996078431372549,
+          "g": 0.9490196078431372,
+          "b": 0.9490196078431372,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:26",
+        "name": "color/status/error-muted",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.996078431372549,
+          "g": 0.9490196078431372,
+          "b": 0.9490196078431372,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:27",
+        "name": "primitive/b4432c",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.7058823529411765,
+          "g": 0.2627450980392157,
+          "b": 0.17254901960784313,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:28",
+        "name": "color/validation/text",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.7058823529411765,
+          "g": 0.2627450980392157,
+          "b": 0.17254901960784313,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:29",
+        "name": "primitive/3b82f6",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.23137254901960785,
+          "g": 0.5098039215686274,
+          "b": 0.9647058823529412,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:30",
+        "name": "color/chart/blue",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.23137254901960785,
+          "g": 0.5098039215686274,
+          "b": 0.9647058823529412,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:31",
+        "name": "primitive/b45309",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.7058823529411765,
+          "g": 0.3254901960784314,
+          "b": 0.03529411764705882,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:32",
+        "name": "color/chart/amber",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.7058823529411765,
+          "g": 0.3254901960784314,
+          "b": 0.03529411764705882,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:33",
+        "name": "color/chart/teal",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.050980392156862744,
+          "g": 0.5607843137254902,
+          "b": 0.5019607843137255,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:34",
+        "name": "primitive/1a2420",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.10196078431372549,
+          "g": 0.1411764705882353,
+          "b": 0.12549019607843137,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:35",
+        "name": "color/banner/background",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.10196078431372549,
+          "g": 0.1411764705882353,
+          "b": 0.12549019607843137,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:36",
+        "name": "primitive/f4f7f5",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.9568627450980393,
+          "g": 0.9686274509803922,
+          "b": 0.9607843137254902,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:37",
+        "name": "color/banner/foreground",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.9568627450980393,
+          "g": 0.9686274509803922,
+          "b": 0.9607843137254902,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:38",
+        "name": "primitive/stat-teal-surface",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.914588,
+          "g": 0.960471,
+          "b": 0.955176,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:39",
+        "name": "color/stat/teal-surface",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.914588,
+          "g": 0.960471,
+          "b": 0.955176,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:40",
+        "name": "primitive/stat-blue-surface",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.930824,
+          "g": 0.955882,
+          "b": 0.996824,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:41",
+        "name": "color/stat/blue-surface",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.930824,
+          "g": 0.955882,
+          "b": 0.996824,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:42",
+        "name": "primitive/stat-amber-surface",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.973529,
+          "g": 0.939294,
+          "b": 0.913176,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:43",
+        "name": "color/stat/amber-surface",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.973529,
+          "g": 0.939294,
+          "b": 0.913176,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:44",
+        "name": "primitive/stat-blue-badge",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.892392,
+          "g": 0.931373,
+          "b": 0.995059,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:45",
+        "name": "color/stat/blue-badge",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.892392,
+          "g": 0.931373,
+          "b": 0.995059,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:46",
+        "name": "primitive/stat-amber-badge",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.958824,
+          "g": 0.905569,
+          "b": 0.864941,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:47",
+        "name": "color/stat/amber-badge",
+        "collection": "ApplyLink — public reference",
+        "value": {
+          "r": 0.958824,
+          "g": 0.905569,
+          "b": 0.864941,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:49",
+        "name": "primitive/f5f5fa",
+        "collection": "JobInja — existing identity",
+        "value": {
+          "r": 0.9607843137254902,
+          "g": 0.9607843137254902,
+          "b": 0.9803921568627451,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:50",
+        "name": "color/background/page",
+        "collection": "JobInja — existing identity",
+        "value": {
+          "r": 0.9607843137254902,
+          "g": 0.9607843137254902,
+          "b": 0.9803921568627451,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:51",
+        "name": "primitive/ffffff",
+        "collection": "JobInja — existing identity",
+        "value": {
+          "r": 1,
+          "g": 1,
+          "b": 1,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:52",
+        "name": "color/background/surface",
+        "collection": "JobInja — existing identity",
+        "value": {
+          "r": 1,
+          "g": 1,
+          "b": 1,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:53",
+        "name": "primitive/24213f",
+        "collection": "JobInja — existing identity",
+        "value": {
+          "r": 0.1411764705882353,
+          "g": 0.12941176470588237,
+          "b": 0.24705882352941178,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:54",
+        "name": "color/text/primary",
+        "collection": "JobInja — existing identity",
+        "value": {
+          "r": 0.1411764705882353,
+          "g": 0.12941176470588237,
+          "b": 0.24705882352941178,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:55",
+        "name": "primitive/6f6d82",
+        "collection": "JobInja — existing identity",
+        "value": {
+          "r": 0.43529411764705883,
+          "g": 0.42745098039215684,
+          "b": 0.5098039215686274,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:56",
+        "name": "color/text/secondary",
+        "collection": "JobInja — existing identity",
+        "value": {
+          "r": 0.43529411764705883,
+          "g": 0.42745098039215684,
+          "b": 0.5098039215686274,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:57",
+        "name": "primitive/5146b7",
+        "collection": "JobInja — existing identity",
+        "value": {
+          "r": 0.3176470588235294,
+          "g": 0.27450980392156865,
+          "b": 0.7176470588235294,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:58",
+        "name": "color/action/primary",
+        "collection": "JobInja — existing identity",
+        "value": {
+          "r": 0.3176470588235294,
+          "g": 0.27450980392156865,
+          "b": 0.7176470588235294,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:59",
+        "name": "primitive/40369f",
+        "collection": "JobInja — existing identity",
+        "value": {
+          "r": 0.25098039215686274,
+          "g": 0.21176470588235294,
+          "b": 0.6235294117647059,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:60",
+        "name": "color/action/strong",
+        "collection": "JobInja — existing identity",
+        "value": {
+          "r": 0.25098039215686274,
+          "g": 0.21176470588235294,
+          "b": 0.6235294117647059,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:61",
+        "name": "primitive/167451",
+        "collection": "JobInja — existing identity",
+        "value": {
+          "r": 0.08627450980392157,
+          "g": 0.4549019607843137,
+          "b": 0.3176470588235294,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:62",
+        "name": "color/status/success",
+        "collection": "JobInja — existing identity",
+        "value": {
+          "r": 0.08627450980392157,
+          "g": 0.4549019607843137,
+          "b": 0.3176470588235294,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:63",
+        "name": "primitive/926b19",
+        "collection": "JobInja — existing identity",
+        "value": {
+          "r": 0.5725490196078431,
+          "g": 0.4196078431372549,
+          "b": 0.09803921568627451,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:64",
+        "name": "color/status/warning",
+        "collection": "JobInja — existing identity",
+        "value": {
+          "r": 0.5725490196078431,
+          "g": 0.4196078431372549,
+          "b": 0.09803921568627451,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:65",
+        "name": "primitive/a63c4a",
+        "collection": "JobInja — existing identity",
+        "value": {
+          "r": 0.6509803921568628,
+          "g": 0.23529411764705882,
+          "b": 0.2901960784313726,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:66",
+        "name": "color/status/error",
+        "collection": "JobInja — existing identity",
+        "value": {
+          "r": 0.6509803921568628,
+          "g": 0.23529411764705882,
+          "b": 0.2901960784313726,
+          "a": 1
+        }
+      },
+      {
+        "id": "VariableID:3:68",
+        "name": "spacing/card-padding",
+        "collection": "Reference / computed geometry",
+        "value": 23.9994
+      },
+      {
+        "id": "VariableID:3:69",
+        "name": "spacing/stat-grid-gap",
+        "collection": "Reference / computed geometry",
+        "value": 19.9998
+      },
+      {
+        "id": "VariableID:3:70",
+        "name": "spacing/input-inline",
+        "collection": "Reference / computed geometry",
+        "value": 16.0002
+      },
+      {
+        "id": "VariableID:3:71",
+        "name": "radius/card",
+        "collection": "Reference / computed geometry",
+        "value": 16.0002
+      },
+      {
+        "id": "VariableID:3:72",
+        "name": "radius/auth-card",
+        "collection": "Reference / computed geometry",
+        "value": 23.9994
+      },
+      {
+        "id": "VariableID:3:73",
+        "name": "radius/input",
+        "collection": "Reference / computed geometry",
+        "value": 12.0006
+      }
+    ],
+    "styles": [
+      {
+        "id": "S:946057e6427145dfe644a3d238532d259860ef30,",
+        "name": "Reference metrics / declared Latin fallback / Display",
+        "size": 79.99919891357422,
+        "font": {
+          "family": "Plus Jakarta Sans",
+          "style": "Bold",
+          "variationSettings": {
+            "wght": 700
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 111.9990005493164
+        }
+      },
+      {
+        "id": "S:9b5462eade3acd251708d0b046c465c2c051afe4,",
+        "name": "Reference metrics / declared Latin fallback / Section",
+        "size": 55.99980163574219,
+        "font": {
+          "family": "Plus Jakarta Sans",
+          "style": "Bold",
+          "variationSettings": {
+            "wght": 700
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 64.3998031616211
+        }
+      },
+      {
+        "id": "S:f679eb578f70c2069127561ba9550d6598a36507,",
+        "name": "Reference metrics / declared Latin fallback / Auth title",
+        "size": 32.00040054321289,
+        "font": {
+          "family": "Plus Jakarta Sans",
+          "style": "ExtraBold",
+          "variationSettings": {
+            "wght": 800
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 40.0004997253418
+        }
+      },
+      {
+        "id": "S:b51ea534a360aebed42df02886f0cd8877e17a9c,",
+        "name": "Reference metrics / declared Latin fallback / Auth supporting",
+        "size": 43.99919891357422,
+        "font": {
+          "family": "Plus Jakarta Sans",
+          "style": "ExtraBold",
+          "variationSettings": {
+            "wght": 800
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 61.598899841308594
+        }
+      },
+      {
+        "id": "S:854a00a8cdde92949f1f5c9b3e55f20e6b8ad26e,",
+        "name": "Reference metrics / declared Latin fallback / Workflow heading",
+        "size": 18,
+        "font": {
+          "family": "Plus Jakarta Sans",
+          "style": "Bold",
+          "variationSettings": {
+            "wght": 700
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 22.5
+        }
+      },
+      {
+        "id": "S:e47d3f0d0ba86af467f79a52c9ef6b653b02cc2d,",
+        "name": "Reference metrics / declared Latin fallback / Body",
+        "size": 18,
+        "font": {
+          "family": "Plus Jakarta Sans",
+          "style": "Regular",
+          "variationSettings": {
+            "wght": 400
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 27
+        }
+      },
+      {
+        "id": "S:24b439d797ba90cf04f99a54484ac2b5bb6369ac,",
+        "name": "Reference metrics / declared Latin fallback / Hero supporting",
+        "size": 18,
+        "font": {
+          "family": "Plus Jakarta Sans",
+          "style": "Medium",
+          "variationSettings": {
+            "wght": 500
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 25.200000762939453
+        }
+      },
+      {
+        "id": "S:9d096822934f6573a9a5713691a4101a84a80786,",
+        "name": "Reference metrics / declared Latin fallback / Nav",
+        "size": 14.99940013885498,
+        "font": {
+          "family": "Plus Jakarta Sans",
+          "style": "SemiBold",
+          "variationSettings": {
+            "wght": 600
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 22.499099731445312
+        }
+      },
+      {
+        "id": "S:88c5b8f6a36ed39c01a856d4baa4ff489f5e3639,",
+        "name": "Reference metrics / declared Latin fallback / Label",
+        "size": 14.000399589538574,
+        "font": {
+          "family": "Plus Jakarta Sans",
+          "style": "Bold",
+          "variationSettings": {
+            "wght": 700
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 21.000600814819336
+        }
+      },
+      {
+        "id": "S:5f0d93c1227f87022f56ecf3e1d1aa0a03717bbf,",
+        "name": "Reference metrics / declared Latin fallback / Input",
+        "size": 16.000200271606445,
+        "font": {
+          "family": "Plus Jakarta Sans",
+          "style": "Regular",
+          "variationSettings": {
+            "wght": 400
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 24.00029945373535
+        }
+      },
+      {
+        "id": "S:da1253521dc4c8cb67535f40c914d7578a257a61,",
+        "name": "Reference metrics / declared Latin fallback / Auth button",
+        "size": 14.99940013885498,
+        "font": {
+          "family": "Plus Jakarta Sans",
+          "style": "Bold",
+          "variationSettings": {
+            "wght": 700
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 22.499099731445312
+        }
+      },
+      {
+        "id": "S:ca76805662e6bb502aee52f603e0703fa76a8386,",
+        "name": "Reference metrics / declared Latin fallback / Validation",
+        "size": 12.999600410461426,
+        "font": {
+          "family": "Plus Jakarta Sans",
+          "style": "SemiBold",
+          "variationSettings": {
+            "wght": 600
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 19.499399185180664
+        }
+      },
+      {
+        "id": "S:62d0cb5e4676458d41a604312ac50fac1ca7efe1,",
+        "name": "Reference metrics / declared Latin fallback / Caption",
+        "size": 14.000399589538574,
+        "font": {
+          "family": "Plus Jakarta Sans",
+          "style": "Regular",
+          "variationSettings": {
+            "wght": 400
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 21.000600814819336
+        }
+      },
+      {
+        "id": "S:6c0a4c854d766efa1e3571739b317b35e9cd4127,",
+        "name": "Reference metrics / declared Latin fallback / Metric value",
+        "size": 55.99980163574219,
+        "font": {
+          "family": "Plus Jakarta Sans",
+          "style": "Bold",
+          "variationSettings": {
+            "wght": 700
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 61.59980010986328
+        }
+      },
+      {
+        "id": "S:a11778602e9c1ec6d47d2c1961153045e3598f54,",
+        "name": "Reference metrics / declared Latin fallback / Metric label",
+        "size": 16.000200271606445,
+        "font": {
+          "family": "Plus Jakarta Sans",
+          "style": "SemiBold",
+          "variationSettings": {
+            "wght": 600
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 24.00029945373535
+        }
+      },
+      {
+        "id": "S:8786920b896b6f9995f274a7e9c291d2a6b20672,",
+        "name": "Reference metrics / declared Latin fallback / Badge",
+        "size": 12.999600410461426,
+        "font": {
+          "family": "Plus Jakarta Sans",
+          "style": "SemiBold",
+          "variationSettings": {
+            "wght": 600
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 19.499399185180664
+        }
+      },
+      {
+        "id": "S:5eaa2632d29816a2151f7567fd1d5389811c6337,",
+        "name": "Reference metrics / declared Latin fallback / Demo result row",
+        "size": 14.99940013885498,
+        "font": {
+          "family": "Plus Jakarta Sans",
+          "style": "Regular",
+          "variationSettings": {
+            "wght": 400
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 23.999000549316406
+        }
+      },
+      {
+        "id": "S:300e6303fba7918664954a3ddb49ff2e6dc37e34,",
+        "name": "Reference metrics / declared Latin fallback / Demo button",
+        "size": 12.999600410461426,
+        "font": {
+          "family": "Plus Jakarta Sans",
+          "style": "Bold",
+          "variationSettings": {
+            "wght": 700
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 19.499399185180664
+        }
+      },
+      {
+        "id": "S:68be64291708e941f6d892b912109ea0a01a9d38,",
+        "name": "JobInja / proposed RTL / Page title",
+        "size": 28,
+        "font": {
+          "family": "Vazirmatn",
+          "style": "Bold",
+          "variationSettings": {
+            "wght": 700
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 42
+        }
+      },
+      {
+        "id": "S:ab4a4635683d9a0f7599839d6421e875274d5637,",
+        "name": "JobInja / proposed RTL / Section",
+        "size": 20,
+        "font": {
+          "family": "Vazirmatn",
+          "style": "Bold",
+          "variationSettings": {
+            "wght": 700
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 32
+        }
+      },
+      {
+        "id": "S:1579828766ec3e3f824807d9233a04f281851ba1,",
+        "name": "JobInja / proposed RTL / Body",
+        "size": 14,
+        "font": {
+          "family": "Vazirmatn",
+          "style": "Regular",
+          "variationSettings": {
+            "wght": 400
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 24
+        }
+      },
+      {
+        "id": "S:1f24887a24aeed1091d9cb8b6e34bdc0476f7a12,",
+        "name": "JobInja / proposed RTL / Label",
+        "size": 13,
+        "font": {
+          "family": "Vazirmatn",
+          "style": "Medium",
+          "variationSettings": {
+            "wght": 500
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 22
+        }
+      },
+      {
+        "id": "S:9e49be5bf73eda724d72e9d1fad4079f6fe42657,",
+        "name": "JobInja / proposed RTL / Metric",
+        "size": 30,
+        "font": {
+          "family": "Vazirmatn",
+          "style": "Bold",
+          "variationSettings": {
+            "wght": 700
+          }
+        },
+        "line": {
+          "unit": "PIXELS",
+          "value": 42
+        }
+      }
+    ]
+  },
+  "slots": [
+    {
+      "id": "REF-001",
+      "node": "4:21",
+      "frame": "4:18",
+      "file": "REF-001-home-rtl-viewport.jpg"
+    },
+    {
+      "id": "REF-002",
+      "node": "4:26",
+      "frame": "4:23",
+      "file": "REF-002-home-rtl-full.jpg"
+    },
+    {
+      "id": "REF-003",
+      "node": "4:31",
+      "frame": "4:28",
+      "file": "REF-003-catalog-and-workflow.jpg"
+    },
+    {
+      "id": "REF-004",
+      "node": "4:37",
+      "frame": "4:34",
+      "file": "REF-004-workflow-and-ai-default.jpg"
+    },
+    {
+      "id": "REF-005",
+      "node": "4:42",
+      "frame": "4:39",
+      "file": "REF-005-ai-demo-default.jpg"
+    },
+    {
+      "id": "REF-006",
+      "node": "4:47",
+      "frame": "4:44",
+      "file": "REF-006-ai-checklist-selected.jpg"
+    },
+    {
+      "id": "REF-007",
+      "node": "4:53",
+      "frame": "4:50",
+      "file": "REF-007-ai-checklist-result.jpg"
+    },
+    {
+      "id": "REF-008",
+      "node": "4:58",
+      "frame": "4:55",
+      "file": "REF-008-ai-resume-example.jpg"
+    },
+    {
+      "id": "REF-009",
+      "node": "4:63",
+      "frame": "4:60",
+      "file": "REF-009-home-ltr-viewport.jpg"
+    },
+    {
+      "id": "REF-011",
+      "node": "4:69",
+      "frame": "4:66",
+      "file": "REF-011-register-ltr-settled.jpg"
+    },
+    {
+      "id": "REF-012",
+      "node": "4:74",
+      "frame": "4:71",
+      "file": "REF-012-register-rtl-settled.jpg"
+    },
+    {
+      "id": "REF-013",
+      "node": "4:79",
+      "frame": "4:76",
+      "file": "REF-013-login-rtl.jpg"
+    },
+    {
+      "id": "REF-014",
+      "node": "4:85",
+      "frame": "4:82",
+      "file": "REF-014-forgot-password-rtl.jpg"
+    },
+    {
+      "id": "REF-015",
+      "node": "4:90",
+      "frame": "4:87",
+      "file": "REF-015-privacy-rtl.jpg"
+    },
+    {
+      "id": "REF-016",
+      "node": "4:95",
+      "frame": "4:92",
+      "file": "REF-016-terms-rtl.jpg"
+    },
+    {
+      "id": "REF-024",
+      "node": "4:101",
+      "frame": "4:98",
+      "file": "REF-024-ai-email-example-redacted.jpg"
+    },
+    {
+      "id": "REF-025",
+      "node": "4:106",
+      "frame": "4:103",
+      "file": "REF-025-ai-sop-example.jpg"
+    }
+  ],
+  "components": [
+    {
+      "id": "5:249",
+      "name": "Action / Primary",
+      "children": 1
+    },
+    {
+      "id": "5:251",
+      "name": "Action / Secondary",
+      "children": 1
+    },
+    {
+      "id": "5:254",
+      "name": "Form / Search",
+      "children": 1
+    },
+    {
+      "id": "5:256",
+      "name": "Status / Pending",
+      "children": 1
+    },
+    {
+      "id": "5:259",
+      "name": "Metric / Workload",
+      "children": 1
+    },
+    {
+      "id": "5:261",
+      "name": "Record / Applicant row",
+      "children": 1
+    },
+    {
+      "id": "5:264",
+      "name": "Feedback / Error",
+      "children": 1
+    },
+    {
+      "id": "5:266",
+      "name": "Feedback / Empty",
+      "children": 1
+    },
+    {
+      "id": "5:269",
+      "name": "Feedback / Loading",
+      "children": 1
+    },
+    {
+      "id": "5:271",
+      "name": "Navigation / Tab",
+      "children": 1
+    }
+  ],
+  "mappings": [
+    {
+      "id": "6:6",
+      "module": "Dashboard",
+      "reference": "REF-003/004/007",
+      "instance": "6:12"
+    },
+    {
+      "id": "6:18",
+      "module": "Applicant List",
+      "reference": "REF-005/003",
+      "instance": "6:24"
+    },
+    {
+      "id": "6:30",
+      "module": "Search & Filter",
+      "reference": "REF-005/011",
+      "instance": "6:36"
+    },
+    {
+      "id": "6:43",
+      "module": "Applicant Profile",
+      "reference": "REF-005/008/015",
+      "instance": "6:49"
+    },
+    {
+      "id": "6:55",
+      "module": "Resume Preview",
+      "reference": "REF-008/015",
+      "instance": "6:61"
+    },
+    {
+      "id": "6:67",
+      "module": "AI Evaluation",
+      "reference": "REF-005–008/025",
+      "instance": "6:73"
+    },
+    {
+      "id": "6:80",
+      "module": "Evidence",
+      "reference": "REF-007/008/015",
+      "instance": "6:86"
+    },
+    {
+      "id": "6:92",
+      "module": "HR Review",
+      "reference": "REF-007/014/024",
+      "instance": "6:98"
+    },
+    {
+      "id": "6:104",
+      "module": "Job Postings",
+      "reference": "REF-003/005",
+      "instance": "6:110"
+    },
+    {
+      "id": "6:117",
+      "module": "Scan History",
+      "reference": "REF-004/006/007",
+      "instance": "6:123"
+    },
+    {
+      "id": "6:129",
+      "module": "Workflow & Activity",
+      "reference": "REF-004/006/007/024",
+      "instance": "6:135"
+    },
+    {
+      "id": "6:141",
+      "module": "Reports",
+      "reference": "REF-003/005/008",
+      "instance": "6:147"
+    },
+    {
+      "id": "6:154",
+      "module": "System Health",
+      "reference": "REF-003/004/007",
+      "instance": "6:160"
+    },
+    {
+      "id": "6:166",
+      "module": "Settings",
+      "reference": "REF-011–016",
+      "instance": "6:172"
+    }
+  ],
+  "verification": {
+    "screenshot_uploads": 17,
+    "board_renders": 10,
+    "visual_issue": "Some resized RTL instances have clipped labels; fix component text child width or set horizontal FILL before resizing, then verify every mapping frame. Not visually accepted.",
+    "readback": "Final use_figma readback blocked by Starter plan rate limit.",
+    "status": "PARTIAL_FIGMA_VERIFIED"
+  }
+}
