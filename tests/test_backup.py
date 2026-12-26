@@ -170,3 +170,30 @@ def test_restore_rejects_reserved_platform_names(tmp_path):
     _sidecar(archive)
     with pytest.raises(BackupError, match="reserved platform filename"):
         verify_backup(archive)
+
+@pytest.mark.parametrize("change", ["add", "remove", "modify"])
+def test_backup_rejects_out_of_band_changes_after_a_file_was_copied(tmp_path, monkeypatch, change):
+    import jobinja.backup as backup
+
+    data = tmp_path / "data"
+    data.mkdir()
+    first = data / "a.json"
+    first.write_text("{}", encoding="utf-8")
+    (data / "b.json").write_text("{}", encoding="utf-8")
+    copy_stable = backup._copy_stable
+
+    def change_after_copy(source, destination):
+        result = copy_stable(source, destination)
+        if source == data / "b.json":
+            if change == "add":
+                (data / "c.json").write_text("{}", encoding="utf-8")
+            elif change == "remove":
+                first.unlink()
+            else:
+                first.write_text('{"changed": true}', encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(backup, "_copy_stable", change_after_copy)
+    with pytest.raises(BackupError, match="changed during the snapshot"):
+        create_backup(data, tmp_path / "backups")
+    assert not list((tmp_path / "backups").iterdir())

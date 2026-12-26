@@ -919,3 +919,94 @@ def test_demo_mode_is_loopback_only_and_does_not_require_a_secret(settings):
         assert client.get("/api/dashboard").status_code == 200
         remote = client.get("/api/dashboard", environ_base={"REMOTE_ADDR": "192.0.2.25"})
         assert remote.status_code == 403
+
+
+def test_scan_and_manual_publication_revalidate_unseen_saved_approval(settings, tmp_path, monkeypatch):
+    from urllib.parse import unquote
+
+    manifest = _manifest(tmp_path)
+    settings = approved_settings(settings, manifest)
+    share = tmp_path / "HR shared folder"
+    share.mkdir()
+    provider = SyntheticManifestProvider()
+    monkeypatch.setattr("jobinja.openai_provider.OpenAIEvaluationProvider", lambda _: provider)
+    with create_app(settings | {"MANIFEST": manifest, "OPENAI_MODEL": "synthetic", "HR_SHARE": share}).test_client() as client:
+        assert _wait(client, client.post("/api/scan", headers=AUTH).headers["Location"])["status"] == "completed"
+        with_book = load_workbook(share / "report.xlsx")
+        link = with_book.active["C2"].hyperlink.target
+        assert with_book.active["E2"].value == 100
+        with_book.close()
+        original = (share / unquote(link)).read_bytes()
+        # A daily/new-applicant export need not contain previously collected rows.
+        document = json.loads(manifest.read_text())
+        document["postings"][0]["applications"] = []
+        manifest.write_text(json.dumps(document))
+        path = settings["RUBRIC_APPROVALS"]
+        registry = json.loads(path.read_text())
+        registry["approvals"][0]["revoked_at"] = "2026-12-19T10:00:00Z"
+        path.write_text(json.dumps(registry))
+        assert _wait(client, client.post("/api/scan", headers=AUTH).headers["Location"])["status"] == "completed"
+        for output in (settings["DATA_DIR"], share):
+            book = load_workbook(output / "report.xlsx")
+            assert book.active["E2"].value is None
+            assert book.active["J2"].value == "نیازمند تنظیمات"
+            book.close()
+        assert (share / unquote(link)).read_bytes() == original
+        assert provider.calls == 1
+        health = client.get("/api/system/health", headers=AUTH).json
+        assert health["services"]["hr_share"]["status"] == "requires_verification"
+        response = client.post("/api/reports/generate", headers=AUTH)
+        assert response.status_code == 201 and response.json["shared"] is True
+        share.rename(tmp_path / "offline-share")
+        assert client.post("/api/reports/generate", headers=AUTH).status_code == 503
+        assert (settings["DATA_DIR"] / "report.xlsx").is_file()
+
+
+def test_configured_employer_refuses_foreign_store_records(settings):
+    store = JsonApplicationStore(settings["DATA_DIR"] / "applications.json")
+    with store.run() as run:
+        run.register(Application(source="jobinja", employer_id="other-employer", job_id="same-posting",
+                                 application_id="one", candidate_name="Synthetic foreign applicant",
+                                 job_title="Synthetic role", job_description=None))
+    with create_app(settings | {"EMPLOYER_ID": "configured-employer"}, store=store).test_client() as client:
+        for path in ("/api/applications", "/api/jobs", "/api/dashboard", "/api/export"):
+            response = client.get(path, headers=AUTH)
+            assert response.status_code == 503
+            assert b"Synthetic foreign applicant" not in response.data
+
+
+def test_manifest_cli_revalidates_saved_unseen_score(tmp_path, monkeypatch):
+    import sys
+    from jobinja.jobinja_export import main
+
+    config, _, _, approvals, manifest = _seed_approved_evaluation(tmp_path)
+    document = json.loads(manifest.read_text())
+    document["postings"][0]["applications"] = []
+    manifest.write_text(json.dumps(document))
+    registry = json.loads(approvals.read_text())
+    registry["approvals"][0]["revoked_at"] = "2026-12-19T10:00:00Z"
+    approvals.write_text(json.dumps(registry))
+    monkeypatch.setenv("JOBINJA_RUBRIC_APPROVALS", str(approvals))
+    monkeypatch.setattr(sys, "argv", ["jobinja_export", str(manifest), "--output-dir", str(config["DATA_DIR"])])
+    main()
+    workbook = load_workbook(config["DATA_DIR"] / "report.xlsx")
+    assert workbook.active["E2"].value is None
+    workbook.close()
+
+
+def test_cli_preserves_employer_boundary_with_invalid_registry(tmp_path, monkeypatch):
+    import sys
+    from jobinja.jobinja_export import main
+
+    config, _, _, approvals, manifest = _seed_approved_evaluation(tmp_path)
+    document = json.loads(manifest.read_text())
+    document["employer_id"] = "different-employer"
+    document["postings"][0]["applications"] = []
+    manifest.write_text(json.dumps(document))
+    approvals.write_text("invalid")
+    monkeypatch.setenv("JOBINJA_RUBRIC_APPROVALS", str(approvals))
+    monkeypatch.setattr(sys, "argv", ["jobinja_export", str(manifest), "--output-dir", str(config["DATA_DIR"])])
+    with pytest.raises(SystemExit) as stopped:
+        main()
+    assert stopped.value.code == 1
+    assert not (config["DATA_DIR"] / "report.xlsx").exists()

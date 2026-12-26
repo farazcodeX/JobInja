@@ -145,11 +145,11 @@ def serve(app):
         server.server_close()
 
 
-def approved(path, rubrics, model, provider="openai"):
+def approved(path, rubrics, model, provider="openai", *, approved_by="Synthetic HR"):
     path.write_text(json.dumps({"schema_version": 2, "approvals": [
         dict(employer_id="synthetic-employer", job_id=r.job_id, version=r.version,
              fingerprint=r.fingerprint, provider=provider, model=model,
-             approved_by="Synthetic HR", approved_at="2026-01-01T10:00:00Z")
+             approved_by=approved_by, approved_at="2026-01-01T10:00:00Z")
         for r in rubrics]}))
     path.chmod(0o600)
     return path
