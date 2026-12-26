@@ -197,3 +197,18 @@ def test_backup_rejects_out_of_band_changes_after_a_file_was_copied(tmp_path, mo
     with pytest.raises(BackupError, match="changed during the snapshot"):
         create_backup(data, tmp_path / "backups")
     assert not list((tmp_path / "backups").iterdir())
+
+
+@pytest.mark.parametrize("destination", ["/data", "/data/isolated", "/tmp/../data/restore"])
+def test_restore_never_targets_railway_mount(destination, tmp_path):
+    # Reject before checking/reading an archive or touching the production mount.
+    with pytest.raises(BackupError, match="outside the live data directory"):
+        restore_backup(tmp_path / "nonexistent.zip", destination)
+
+
+def test_restore_never_targets_configured_live_root(tmp_path, monkeypatch):
+    live = tmp_path / "live"
+    monkeypatch.setenv("JOBINJA_DATA_DIR", str(live))
+    with pytest.raises(BackupError, match="outside the live data directory"):
+        restore_backup(tmp_path / "nonexistent.zip", live / "restore")
+    assert not live.exists()

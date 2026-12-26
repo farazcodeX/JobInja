@@ -6,6 +6,7 @@ import hashlib
 from io import BytesIO
 import json
 import logging
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -24,6 +25,9 @@ import pymupdf
 from werkzeug.serving import make_server
 
 from jobinja.api import create_app
+from jobinja import openai_provider
+from jobinja.jobinja_export import ExportBundle
+from browser_employer_fixture import approved
 from jobinja.storage import JsonApplicationStore
 from release_n8n import LocalN8n, smtp_sink
 
@@ -42,8 +46,9 @@ POSTINGS = {
 
 
 class FixtureProvider:
-    name = "fixture"
-    model = "release-audit"
+    # Synthetic transport substitute with the configured provider identity.
+    name = "openai"
+    model = "synthetic"
     calls = []
 
     def __init__(self, model):
@@ -85,7 +90,7 @@ def make_bundle(root):
     document.add_paragraph(DOCX_TEXT)
     document.save(root / "resume.docx")
     manifest = root / "bundle.json"
-    manifest.write_text(json.dumps({"postings": [
+    manifest.write_text(json.dumps({"employer_id": "synthetic-employer", "postings": [
         {"title": title, "rubric": {
             "job_id": job, "version": "release-1", "description": description,
             "criteria": [
@@ -99,6 +104,25 @@ def make_bundle(root):
         for job, (title, description, name, _, _) in POSTINGS.items()
     ]}), encoding="utf-8")
     return manifest
+
+
+def release_settings(root, manifest):
+    return dict(DATA_DIR=root, MANIFEST=manifest, OPENAI_MODEL="synthetic",
+                GEMINI_MODEL=None, API_TOKEN=TOKEN, EMPLOYER_ID="synthetic-employer",
+                EMPLOYER_CONTRACT=None, BROWSER_STATE=None, HR_SHARE=None,
+                BROWSER_AI_AUTHORIZED=False, DEMO_MODE=False,
+                RUBRIC_APPROVALS=root.parent / "release-approvals.json")
+
+
+def fixture_provider_patch():
+    # The API lazily imports the provider from this module inside its factory.
+    # patch.object intentionally fails if the real provider symbol is renamed.
+    return patch.object(openai_provider, "OpenAIEvaluationProvider", FixtureProvider)
+
+
+def approve_bundle(manifest, registry):
+    bundle = ExportBundle.model_validate_json(manifest.read_text(encoding="utf-8"))
+    return approved(registry, [posting.rubric for posting in bundle.postings], "synthetic")
 
 
 def request_api(url, path, method="GET"):
@@ -129,7 +153,7 @@ def verify_workbook(url, root, records, *, missing=()):
     try:
         sheet = book.active
         assert sheet.sheet_view.rightToLeft and sheet.freeze_panes == "A2"
-        assert sheet.auto_filter.ref == "A1:K3" and len(sheet.conditional_formatting) == 1
+        assert sheet.auto_filter.ref == "A1:P3" and len(sheet.conditional_formatting) == 1
         rows = list(sheet.values)
         assert len(rows) == 3 and rows[0][2] == "فایل رزومه"
         for index, record in enumerate(records, start=2):
@@ -139,8 +163,10 @@ def verify_workbook(url, root, records, *, missing=()):
             assert record.evaluation.criteria[0].evidence == evidence
             row = rows[index - 1]
             assert row[:2] == (app.candidate_name, title)
-            assert row[3:] == (SUMMARY, score, REASON, "Provide a certificate.",
+            assert row[3:11] == (SUMMARY, score, REASON, "Provide a certificate.",
                                "2026-01-15T10:00:00+03:30", "صادرشده", "ارزیابی کامل", None)
+            assert row[11:14] == (app.job_id, app.application_id, app.employer_id)
+            assert evidence in (row[14] or "") + (row[15] or "")
             cell = sheet[f"C{index}"]
             target = root / "resumes" / record.resume_path
             if app.job_id in missing:
@@ -153,7 +179,7 @@ def verify_workbook(url, root, records, *, missing=()):
         book.close()
 
 
-def browser_check(browser, url, width, height):
+def browser_check(browser, url, width, height, screenshots=None):
     page = browser.new_page(viewport={"width": width, "height": height},
                             is_mobile=width == 375, accept_downloads=True)
     errors = []
@@ -165,27 +191,32 @@ def browser_check(browser, url, width, height):
     page.goto(url)
     token = page.get_by_label("توکن دسترسی")
     token.fill("invalid")
-    page.get_by_role("button", name="ورود").click()
-    expect(page.get_by_role("alert")).to_contain_text("معتبر نیست")
+    page.locator("#login button").click()
+    expect(page.locator("#login-error")).to_contain_text("معتبر نیست")
     token.fill(TOKEN)
-    page.get_by_role("button", name="ورود").click()
+    page.locator("#login button").click()
     rows = page.locator("#applicant-rows tr")
     expect(rows).to_have_count(2)
     expect(page.locator("#analyzed")).to_have_text("۲")
     assert page.locator("html").get_attribute("dir") == "rtl"
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
-    page.get_by_label("مرتب‌سازی").select_option("score_asc")
+    page.locator('[data-page="applicants"]').click()
+    expect(rows.first).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    if screenshots:
+        page.screenshot(path=screenshots / f"applicants-{width}x{height}.png")
+    page.locator("#filter-sort").select_option("score_asc")
     expect(rows.first).to_contain_text("Synthetic data")
-    page.get_by_label("مرتب‌سازی").select_option("score_desc")
+    page.locator("#filter-sort").select_option("score_desc")
     expect(rows.first).to_contain_text("Synthetic reporting")
     page.get_by_label("جست‌وجوی متقاضی").fill("Synthetic data")
     expect(rows).to_have_count(1)
     page.get_by_label("جست‌وجوی متقاضی").clear()
-    page.get_by_label("عنوان شغل", exact=True).select_option("SQL data")
+    page.locator("#filter-job").select_option(label="SQL data")
     expect(rows).to_have_count(1)
-    page.get_by_label("وضعیت", exact=True).select_option("failed")
+    page.locator("#filter-status").select_option("failed")
     expect(rows).to_have_count(0)
-    page.get_by_label("وضعیت", exact=True).select_option("exported")
+    page.locator("#filter-status").select_option("exported")
     expect(rows).to_have_count(1)
     page.get_by_role("button", name="جزئیات Synthetic data، SQL data").click()
     dialog = page.get_by_role("dialog")
@@ -194,23 +225,37 @@ def browser_check(browser, url, width, height):
     with page.expect_download() as downloaded:
         dialog.get_by_role("button", name="دریافت رزومه").click()
     assert downloaded.value.path().read_bytes().startswith(b"PK")
+    dialog.locator(".workflow-editor select").select_option("reviewing")
+    dialog.locator(".workflow-editor textarea").fill("Synthetic release review")
+    dialog.locator(".workflow-editor button").click()
+    expect(page.locator("#notice")).to_contain_text("ذخیره شد")
+    expect(dialog.locator(".workflow-editor select")).to_have_value("reviewing")
     page.keyboard.press("Escape")
     expect(dialog).not_to_be_visible()
-    with page.expect_download() as downloaded:
-        page.get_by_role("button", name="دریافت اکسل").click()
-    assert downloaded.value.suggested_filename == "report.xlsx"
-    page.get_by_role("button", name="پاک کردن فیلترها").click()
+    page.locator("#clear-filters").click()
     expect(rows).to_have_count(2)
-    expect(page.get_by_role("button", name="پاک کردن فیلترها")).to_be_hidden()
+    expect(page.locator("#clear-filters")).to_be_hidden()
+    page.locator('[data-page="overview"]').click()
+    with page.expect_download() as downloaded:
+        page.locator("#export").click()
+    assert downloaded.value.suggested_filename == "report.xlsx"
     page.get_by_role("button", name="بررسی درخواست‌های جدید").click()
     expect(page.locator("#notice")).to_contain_text("پایان یافت")
     expect(page.locator("#run-state")).to_have_text("موفق")
     expect(page.locator("#run-meta")).to_contain_text("۰ مورد نیازمند پیگیری")
-    page.get_by_role("button", name="به‌روزرسانی").click()
-    expect(page.get_by_role("button", name="به‌روزرسانی")).to_be_enabled()
+    page.locator("#refresh-run").click()
+    expect(page.locator("#refresh-run")).to_be_enabled()
     expect(page.locator("#run-state")).to_have_text("موفق")
     expect(rows).to_have_count(2)
-    page.get_by_role("button", name="خروج").click()
+    page.locator('[data-page="scans"]').click()
+    expect(page.locator("#scan-history .record-item").first).to_be_visible()
+    page.reload()
+    expect(page.locator("#gate")).to_be_visible()
+    page.locator("#token").fill(TOKEN)
+    page.locator("#login button").click()
+    page.locator('[data-page="applicants"]').click()
+    expect(rows).to_have_count(2)
+    page.locator("#logout").click()
     expect(rows).to_have_count(0)
     assert page.evaluate("localStorage.length + sessionStorage.length") == 0
     assert not errors, errors
@@ -292,7 +337,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chromium", help="Path to system Chromium, if using it")
     parser.add_argument("--n8n", help="Path to the optional n8n 2.50.7 executable")
+    parser.add_argument("--screenshots", type=Path, help="Optional directory for synthetic browser evidence")
     args = parser.parse_args()
+    if args.screenshots:
+        args.screenshots.mkdir(parents=True, exist_ok=True)
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
     with TemporaryDirectory(prefix="jobinja-release-acceptance-") as directory:
         root = Path(directory)
@@ -301,6 +349,8 @@ def main():
         subprocess.run(
             [sys.executable, "-m", "jobinja.jobinja_export", str(manifest),
              "--output-dir", str(cli_output)], check=True, capture_output=True,
+            env={key: value for key, value in os.environ.items()
+                 if not key.startswith("JOBINJA_") and key not in {"OPENAI_API_KEY", "GEMINI_API_KEY"}},
         )
         cli_records = JsonApplicationStore(cli_output / "applications.json").records()
         assert {record.status for record in cli_records} == {"failed", "extracted"}
@@ -308,13 +358,18 @@ def main():
         output = root / "out"
         store = JsonApplicationStore(output / "applications.json")
         assert store.records() == ()
-        app = create_app({
-            "DATA_DIR": output, "MANIFEST": manifest, "OPENAI_MODEL": "synthetic", "API_TOKEN": TOKEN,
-        })
+        config = release_settings(output, manifest)
+        app = create_app(config)
+        FixtureProvider.calls.clear()
         docx_before = (root / "resume.docx").read_bytes()
         manifest_text = manifest.read_text(encoding="utf-8")
 
-        with patch("jobinja.api.OpenAIEvaluationProvider", FixtureProvider), serve(app) as url:
+        with fixture_provider_patch(), serve(app) as url:
+            assert request_api(url, "/api/system/health")[0] == 200
+            assert scan(url) == "partial"
+            assert len(store.records()) == 2 and not FixtureProvider.calls
+            assert all(record.evaluation is None for record in store.records())
+            approve_bundle(manifest, config["RUBRIC_APPROVALS"])
             assert scan(url) == "partial"
             first, second = store.records()
             assert first.application.job_id == "reporting" and first.status == "failed"
@@ -337,24 +392,26 @@ def main():
             active = output / "resumes" / records[0].resume_path
             assert active.read_bytes() == correct
             active.unlink()
+            (root / "resume.pdf").unlink()
             assert scan(url) == "partial"
             verify_workbook(url, output, records, missing=("reporting",))
-            active.write_bytes(correct)
+            (root / "resume.pdf").write_bytes(correct)
             assert scan(url) == "completed"
+            assert active.read_bytes() == correct
             verify_workbook(url, output, records)
 
-            pending = create_app({
-                "DATA_DIR": root / "pending", "MANIFEST": manifest, "OPENAI_MODEL": None,
-                "GEMINI_MODEL": None, "API_TOKEN": TOKEN,
+            pending = create_app(release_settings(root / "pending", manifest) | {
+                "RUBRIC_APPROVALS": root / "missing-approvals.json",
             })
+            print("HTTP: synthetic approval gate, PDF/DOCX extraction, archive repair, deduplication and workbook verified.")
             with sync_playwright() as playwright:
                 with playwright.chromium.launch(executable_path=args.chromium) as browser:
                     for width, height in ((1440, 900), (768, 1024), (375, 812)):
-                        browser_check(browser, url, width, height)
+                        browser_check(browser, url, width, height, args.screenshots)
                     page = browser.new_page()
                     page.goto(url)
                     page.get_by_label("توکن دسترسی").fill(TOKEN)
-                    page.get_by_role("button", name="ورود").click()
+                    page.locator("#login button").click()
                     expect(page.locator("#applicant-rows tr")).to_have_count(2)
                     manifest.write_text("invalid synthetic manifest", encoding="utf-8")
                     try:
@@ -371,14 +428,14 @@ def main():
                             page = browser.new_page(viewport={"width": width, "height": height})
                             page.goto(pending_url)
                             page.get_by_label("توکن دسترسی").fill(TOKEN)
-                            page.get_by_role("button", name="ورود").click()
+                            page.locator("#login button").click()
                             rows = page.locator("#applicant-rows tr")
                             expect(rows).to_have_count(2)
                             expect(page.locator("#run-state")).to_have_text("ناتمام")
-                            expect(rows.first).to_contain_text("نیازمند تنظیمات")
+                            page.locator('[data-page="applicants"]').click()
                             expect(rows.first.locator(".score-cell")).to_have_text("—")
                             rows.first.get_by_role("button").click()
-                            expect(page.get_by_role("dialog")).to_contain_text("HR-approved evaluation provider")
+                            expect(page.get_by_role("dialog")).to_contain_text("مجوز ارزیابی منابع انسانی")
                             assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
                             page.close()
                         print("Chromium: partial outcome, blocked evaluation and blank score passed at all three widths.")
