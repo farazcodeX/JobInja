@@ -5,6 +5,8 @@
 This is a research-only design blueprint, not implementation approval. [ApplyLink](https://applylink.ai/) is the primary reference, and [the existing Figma research file](https://www.figma.com/design/HKFwHPa5rzXzNNzJixq78t) is the visual workspace. Use transferable patterns; preserve JobInja’s original Persian RTL HR identity.
 
 ## Current evidence
+
+Continuation: [actual access diagnostics and acceptance status](FINAL_RESEARCH_ACCEPTANCE.md#checkpoint-continuation--2026-12-26). The Figma MCP rate limit and normal web editor WebGL failure both block live visual QA; exact browser capture remains blocked. [Guarded Figma QA helper](figma-rtl-acceptance.js) and [runnable capture tool](capture_reference_acceptance.py) are tested only offline.
 - VERIFIED: eight public route/locale views, five public demo outcomes, loading transition, public metrics/workflow, and seven product-route redirects to prelaunch.
 - VERIFIED: 17 curated screenshot file hashes and archived Figma import receipts; 23 original captures indexed plus two additional demo captures. Images are not redistributed in this public branch; see Figma frame references and attribution.
 - VERIFIED: offline audit of 69 variable records and 23 text style metric records. Public runtime measurements were rechecked on 2026-12-26; actual glyph face, live Figma bindings, and clipping repair are BLOCKED.
