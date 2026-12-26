@@ -24,3 +24,7 @@ Inspect every primary module plus detail/user settings, onboarding, search/filte
 ## Figma-connected update — 2026-12-26
 
 Public demo coverage now includes settled email and SOP examples (REF-024, REF-025). No email sent, no account creation, private routes remain gated.
+
+## Checkpoint continuation — public discovery
+
+Focused searches of the official applylink.ai domain and quoted ApplyLink name did not surface any additional indexed public product panel or tutorial. Similarly named unrelated products were excluded. This does not prove that no public material exists. No new authenticated session was available; all seven previously verified redirected product routes and their observations remain blocked.
