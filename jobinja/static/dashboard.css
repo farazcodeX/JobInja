@@ -457,3 +457,41 @@ input, select, .workflow-editor select, .workflow-editor textarea, #fields texta
   border-color: #817d94;
 }
 .primary-nav .nav-item:focus-visible { outline-offset: -3px; }
+
+/* Sprint IV: Operations Center — uses the established RTL, color and type tokens. */
+.ops-overview,.ops-probes,.ops-setup { margin-bottom: 16px; }
+.ops-summary { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }
+.ops-metric { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-soft); }
+.ops-metric strong { display: block; font-size: 1.45rem; color: var(--accent-strong); }
+.ops-metric span { display: block; color: var(--muted); font-size: .79rem; }
+.ops-toolbar { display: flex; align-items: end; justify-content: space-between; gap: 12px; margin: 22px 0 11px; }
+.ops-toolbar .filter-field { max-width: 235px; }
+.ops-setup summary,.ops-card-recovery summary { min-height: 34px; padding-block: 4px; cursor: pointer; color: var(--accent-strong); font-weight: 700; }
+.setup-steps { margin: 12px 0 0; padding-inline-start: 23px; display: grid; gap: 13px; }
+.setup-steps li { padding-inline-start: 4px; }
+.setup-steps p { color: var(--muted); font-size: .84rem; margin-top: 3px; }
+.setup-steps bdi { overflow-wrap: anywhere; }
+#system-grid .system-item { display: grid; align-content: start; gap: 10px; padding: 15px; }
+.ops-card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 9px; }
+.ops-card-heading h3 { font-size: .94rem; line-height: 1.6; min-width: 0; }
+.ops-card-heading .system-state { max-width: 48%; flex: 0 0 auto; }
+.ops-card-scope { color: var(--muted); font-size: .73rem; }
+.ops-card-recovery { border-top: 1px solid var(--line); padding-top: 5px; }
+.ops-card-recovery p { color: var(--ink); font-size: .79rem; margin: 5px 0; line-height: 1.75; }
+.ops-card-recovery ul { margin-block: 4px; padding-inline-start: 18px; font-size: .78rem; }
+.ops-probe-result { margin-top: 12px; padding: 12px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 12px; overflow-wrap: anywhere; }
+.ops-probe-result[data-result="failed"] { background: #fff0f2; color: #923846; }
+.ops-probe-result[data-result="passed"] { background: #eaf6ef; color: #176444; }
+.system-state[data-state="READY"] { color: #176444; background: #eaf6ef; }
+.system-state[data-state="BLOCKED"] { color: #923846; background: #fff0f2; }
+.system-state[data-state="DEGRADED"],.system-state[data-state="ACTION_REQUIRED"] { color: #76591a; background: #fff5dc; }
+.system-state[data-state="NOT_VERIFIED"] { color: #315d9a; background: #eaf2ff; }
+.system-state[data-state="DISABLED"],.system-state[data-state="NOT_CONFIGURED"] { color: #656276; background: #f1f0f5; }
+@media (max-width: 620px) {
+  .ops-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .ops-summary > :first-child { grid-column: 1 / -1; }
+  .ops-toolbar { flex-wrap: wrap; }
+  .ops-toolbar .filter-field { width: 100%; max-width: none; }
+  .ops-probes .module-actions button { flex: 1 1 145px; }
+  .ops-card-heading .system-state { max-width: 50%; }
+}

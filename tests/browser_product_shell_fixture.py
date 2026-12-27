@@ -118,13 +118,17 @@ def main() -> int:
           name:"report.xlsx",size_bytes:12000,created_at:"2026-12-01T10:00:00Z",
           download_url:"/api/export"
         }]};
-        else if (url.pathname === "/api/system/health") data={mode:"demo",services:{
-          flask:{status:"available"},storage:{status:"available"},cv_archive:{status:"available"},
-          evaluation_provider:{status:"not_used_in_demo"},hr_rubric:{status:"not_used_in_demo"},
-          browser_contract:{status:"not_used_in_demo"},browser_runtime:{status:"not_used_in_demo"},
-          employer_session:{status:"not_used_in_demo"},backup_destination:{status:"not_used_in_demo"},
-          n8n:{status:"not_used_in_demo"}
-        }};
+        else if (url.pathname === "/api/operations") data={mode:"demo",schema_version:1,
+          checked_at:"2026-12-01T10:00:00Z",network_checked:false,python:[3,13,0],platform:"linux",packages:[],
+          checks:[
+            ["runtime","READY","runtime_supported"],["dependencies","READY","dependencies_match"],
+            ["storage","READY","private_writable"],["snapshots","READY","snapshot_valid"],
+            ["archive","READY","private_writable"],["pdf","READY","synthetic_pass"],
+            ["docx","READY","synthetic_pass"],["excel","READY","synthetic_pass"],
+            ["browser","NOT_VERIFIED","browser_installed_unverified"],
+            ...["employer","session","provider","rubric","approval","external_authorization",
+              "share","n8n","backup","restore"].map(id=>[id,"DISABLED","demo_isolated"])
+          ].map(([id,state,reason],index)=>({id,state,reason,required:index<8,category:"application"}))};
         else if (url.pathname === "/api/reports/generate" && method==="POST")
           {data={status:"completed",application_count:2};status=201;}
         else if (url.pathname === "/api/scan" && method==="POST")
@@ -227,9 +231,13 @@ def main() -> int:
                     )
                     assert "گزارش اکسل" in page.locator("#notice").inner_text(), "report generation feedback missing"
                     page.locator('[data-page="system"]').click()
-                    page.locator("#system-grid .system-item").nth(9).wait_for(timeout=3000)
-                    assert page.locator("#system-grid").locator(".system-item").count()==10, "system status missing"
+                    page.locator("#system-grid .system-item").nth(18).wait_for(timeout=3000)
+                    assert page.locator("#system-grid").locator(".system-item").count()==19, "system status missing"
                     assert page.locator("#system-grid").get_attribute("aria-busy") == "false", "system status remained busy"
+                    assert page.locator('[data-check="browser"]').get_attribute("data-state")=="NOT_VERIFIED"
+                    page.locator("#ops-filter").select_option("core")
+                    assert page.locator("#system-grid .system-item:visible").count()==8
+                    page.locator("#ops-filter").select_option("all")
                     overflow=page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
                     if overflow>0: failures.append(f"{width}x{height}: horizontal overflow {overflow}px")
                     assert not any(not item["path"].startswith("/api/") for item in page.evaluate("window.__jobinjaRequests"))

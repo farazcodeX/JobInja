@@ -80,6 +80,10 @@ def _wait(client, location):
     ("GET", "/api/rubric"),
     ("GET", "/api/reports"),
     ("GET", "/api/system/health"),
+    ("GET", "/api/operations"),
+    ("GET", "/api/operations/support"),
+    ("POST", "/api/operations/probe/demo"),
+    ("POST", "/api/operations/probe/browser"),
 ])
 def test_routes_require_authorization(settings, method, path):
     with create_app(settings).test_client() as client:

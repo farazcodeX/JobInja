@@ -51,7 +51,7 @@
             <button type="button" class="nav-item" data-page="scans"><span class="nav-icon" aria-hidden="true">◷</span><span>اجرای اسکن‌ها</span></button>
             <button type="button" class="nav-item" data-page="evaluations"><span class="nav-icon" aria-hidden="true">◎</span><span>ارزیابی و Rubric</span></button>
             <button type="button" class="nav-item" data-page="reports"><span class="nav-icon" aria-hidden="true">▤</span><span>گزارش‌ها</span></button>
-            <button type="button" class="nav-item" data-page="system"><span class="nav-icon" aria-hidden="true">⚙</span><span>وضعیت سیستم</span></button>
+            <button type="button" class="nav-item" data-page="system"><span class="nav-icon" aria-hidden="true">⚙</span><span>مرکز عملیات</span></button>
           </nav>
           <div class="sidebar-bottom">
             <div class="privacy-card">
@@ -176,9 +176,32 @@
           </section>
 
           <section id="page-system" class="app-page" hidden aria-labelledby="system-title">
-            <div class="module-heading"><div><p class="eyebrow">SYSTEM STATUS</p><h1 id="system-title" tabindex="-1">وضعیت سیستم</h1><p>وضعیت پیکربندی و دسترس‌پذیری سرویس‌ها؛ بدون نمایش مقادیر محرمانه.</p></div><button type="button" id="refresh-health" class="quiet">↻ بررسی مجدد</button></div>
-            <div id="system-grid" class="system-grid" aria-live="polite" aria-busy="true"><p class="muted">در حال بررسی وضعیت…</p></div>
-            <p class="security-note">کلیدها، توکن‌ها، کوکی‌ها و مسیرهای خصوصی در این صفحه نمایش داده نمی‌شوند. وضعیت «پیکربندی‌شده» به معنی تأیید اتصال زنده نیست.</p>
+            <div class="module-heading"><div><p class="eyebrow">OPERATIONS CENTER</p><h1 id="system-title" tabindex="-1">مرکز عملیات</h1><p>آمادگی برنامه، عیب‌یابی محلی و راهنمای رفع مشکل.</p></div><div class="module-actions"><button type="button" id="refresh-health" class="secondary">↻ بررسی مجدد</button><button type="button" id="support-report" class="quiet">گزارش پشتیبانی</button></div></div>
+            <article class="panel-card ops-overview" aria-labelledby="ops-overview-title">
+              <div class="panel-heading"><div><h2 id="ops-overview-title">آمادگی عملیاتی</h2><p id="ops-checked-at" class="section-subtitle" role="status">هنوز بررسی نشده است.</p></div><span id="ops-overall" class="system-state" data-state="NOT_VERIFIED">بررسی نشده</span></div>
+              <div class="ops-summary" id="ops-summary" aria-live="polite"></div>
+              <p class="security-note">بررسی‌های اولیه محلی هستند. هیچ اتصال خارجی، ارسال رزومه یا انتشار گزارش آزمایش نمی‌شود. گزارش پشتیبانی فقط شامل کدهای ثابت وضعیت و مشخصات غیرحساس اجراست.</p>
+            </article>
+            <article class="panel-card ops-probes" aria-labelledby="ops-probe-title">
+              <div class="panel-heading"><div><h2 id="ops-probe-title">آزمون‌های اختیاری و ایزوله</h2><p class="section-subtitle">بدون تغییر داده‌های استخدام یا ورود به پنل کارفرما. نتیجه مربوط به همین اجرای آزمون است و ذخیره نمی‌شود.</p></div></div>
+              <div class="module-actions"><button type="button" id="probe-browser" class="secondary">آزمون مرورگر آفلاین</button><button type="button" id="probe-demo" class="secondary">آزمون نمایشی PDF و DOCX</button></div>
+              <div id="ops-probe-result" class="ops-probe-result" role="status" hidden></div>
+            </article>
+            <article class="panel-card ops-setup">
+              <details id="setup-guide"><summary>راهنمای راه‌اندازی مرحله‌به‌مرحله</summary>
+                <ol class="setup-steps">
+                  <li><strong>اجرای محلی و وابستگی‌ها</strong><p>Python 3.13 و محیط مجازی را آماده کنید. برای حالت واقعی <bdi dir="ltr">python -m pip install -r requirements.txt</bdi> و برای حالت نمایشی از <bdi dir="ltr">requirements-demo.txt</bdi> استفاده کنید. توکن دسترسی و پوشه خصوصی داده را فقط از تنظیمات امن اپراتور تعیین کنید.</p></li>
+                  <li><strong>ابتدا حالت نمایشی</strong><p>با <bdi dir="ltr">python -m jobinja.demo --serve</bdi> در پوشه‌ای جدا، فرایند ساختگی را بدون سرویس خارجی تجربه کنید. آزمون نمایشی این صفحه نیز در پوشه موقت مستقل اجرا می‌شود.</p></li>
+                  <li><strong>کارفرما و موقعیت شغلی</strong><p>از ثبت دستی موقعیت در بخش موقعیت‌ها یا قرارداد ورودی معتبر کارفرمای مجاز استفاده کنید. برای جمع‌آوری مرورگری <bdi dir="ltr">requirements-browser.txt</bdi> و <bdi dir="ltr">python -m playwright install chromium</bdi> را اجرا کنید. ورود، CAPTCHA و MFA باید توسط اپراتور مجاز انجام شود.</p></li>
+                  <li><strong>ارزیابی و تأیید HR</strong><p>یک ارائه‌دهنده و مدل تنظیم کنید؛ کلید را در محیط امن قرار دهید. Rubric هر موقعیت و نسخه‌اش را در بخش ارزیابی بررسی کرده و با رمز جداگانه HR تأیید کنید. مجوز صریح پردازش بیرونی مستقل از نصب و اتصال است.</p></li>
+                  <li><strong>گزارش، اشتراک و اتصال اختیاری</strong><p>اکسل محلی جزو قابلیت‌های اصلی است. پوشه مشترک HR و n8n اختیاری‌اند؛ مسیر مستقل و نشانی امن را اپراتور تنظیم کند و اتصال را جداگانه و با اجازه بررسی کند.</p></li>
+                  <li><strong>پشتیبان و بازیابی</strong><p>مقصد خصوصی جدا از داده اصلی تنظیم کنید. پشتیبان معتبر و بازیابی در پوشه ایزوله را طبق راهنمای عملیاتی آزمایش کنید؛ حضور مسیر به معنی موفقیت پشتیبان نیست.</p></li>
+                </ol>
+              </details>
+            </article>
+            <div class="ops-toolbar"><h2>وضعیت زیرسامانه‌ها</h2><div class="filter-field"><label for="ops-filter">نمایش بررسی‌ها</label><select id="ops-filter"><option value="all">همه زیرسامانه‌ها</option><option value="core">قابلیت‌های اصلی</option><option value="attention">نیازمند پیگیری</option></select></div></div>
+            <div id="system-grid" class="system-grid" aria-busy="true"><p class="muted" role="status">در حال بررسی وضعیت…</p></div>
+            <p id="ops-filter-empty" class="list-message" role="status" hidden>موردی مطابق این فیلتر نیست.</p>
           </section>
           <p class="workspace-footnote">خلاصه‌ها و امتیازها صرفاً ابزار پشتیبان تصمیم‌گیری انسانی هستند و جایگزین تصمیم مسئول استخدام نیستند.</p>
         </div>

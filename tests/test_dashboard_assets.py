@@ -79,8 +79,9 @@ def test_system_health_does_not_style_configuration_as_verified_success():
     js = (ROOT / "jobinja/static/dashboard.js").read_text(encoding="utf-8")
     assert '.system-state[data-state="available"]' in css
     assert '.system-state[data-state="configured"]' not in css
-    assert 'requires_verification: "نیازمند تأیید"' in js
-    assert 'browser_runtime: "مسیر اجرایی یا کانال مرورگر تنظیم شده؛ اجرای مرورگر تأیید نشده است."' in js
+    assert 'NOT_VERIFIED: "تأیید نشده"' in js
+    assert 'browser_installed_unverified: "فایل اجرایی مرورگر پیدا شد؛ اجرای واقعی هنوز آزموده نشده است."' in js
+    assert '.system-state[data-state="NOT_VERIFIED"] { color: #315d9a' in css
 
 
 
