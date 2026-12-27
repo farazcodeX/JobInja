@@ -1,5 +1,6 @@
 """Real Flask/Chromium local posting, PDF/DOCX, HR approval and recovery journey."""
 import argparse
+from io import BytesIO
 import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -89,7 +90,7 @@ def main():
                 l('[data-page="reports"]').click()
                 with page.expect_download() as downloaded:
                     page.get_by_role('button',name='دریافت فایل').click()
-                book=load_workbook(downloaded.value.path())
+                book=load_workbook(BytesIO(Path(downloaded.value.path()).read_bytes()))
                 assert book.active.max_row==3 and all(book.active[f'E{i}'].value==100 for i in (2,3))
                 book.close()
                 for width,height in ((1440,900),(768,1024),(375,812)):
