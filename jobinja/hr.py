@@ -9,12 +9,17 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 from flask import abort, jsonify, request, send_file
+from docx import Document
+from docx.opc.exceptions import PackageNotFoundError
+from lxml.etree import XMLSyntaxError
+import pymupdf
 
 from jobinja.collection import CollectedApplication, collect_and_report
-from jobinja.evaluation import JobRubric, RubricApproval, EvaluationError, load_rubric_approvals
+from jobinja.evaluation import JobRubric, RubricApproval, EvaluationError, load_rubric_approvals, rubric_approval_reason
 from jobinja.reporting import export_report
 from jobinja.resume import resolve_archived_resume
 from jobinja.storage import InvalidStore, Application, _lock_file, _reject_redirected_path, write_json
+from jobinja.postings import Posting, identity
 
 
 class Revisions:
@@ -56,7 +61,95 @@ class Revisions:
         return result
 
 
-def register_hr(app, catalog, store, resume_root, report_path, effective_records, rubric_rows, revisions, runs):
+def _validate_manual_document(ext, content):
+    if not content or len(content) > 10 * 1024 * 1024:
+        abort(400, "Resume must be nonempty and at most 10 MiB.")
+    if ext == ".pdf":
+        if not content.startswith(b"%PDF-"):
+            abort(400, "Resume is not a PDF.")
+        try:
+            with pymupdf.open(stream=content, filetype="pdf") as doc:
+                if not doc.is_pdf or doc.needs_pass or doc.is_repaired or not doc.page_count:
+                    raise ValueError()
+        except (ValueError, RuntimeError):
+            abort(400, "PDF is damaged, empty, or password protected.")
+    elif ext == ".docx":
+        try:
+            with ZipFile(BytesIO(content)) as doc:
+                if ("word/document.xml" not in doc.namelist() or len(doc.infolist()) > 2000
+                        or sum(i.file_size for i in doc.infolist()) > 50000000
+                        or any(i.flag_bits & 1 for i in doc.infolist())):
+                    raise ValueError()
+            Document(BytesIO(content))
+        except (BadZipFile, PackageNotFoundError, XMLSyntaxError, ValueError, RuntimeError, KeyError):
+            abort(400, "DOCX is damaged or unsupported.")
+    else:
+        abort(400, "Only PDF and DOCX resumes are supported.")
+
+
+def register_hr(app, catalog, store, resume_root, report_path, effective_records, rubric_rows, revisions, runs,
+                configured_rubric_context, evaluation_provider, scoped_records):
+    def hr_admin():
+        secret = app.config.get("HR_APPROVAL_TOKEN")
+        if (app.config["DEMO_MODE"] or not secret or secret == app.config["API_TOKEN"]
+                or not compare_digest(request.headers.get("X-HR-Token", "").encode(), secret.encode())):
+            abort(403, "Separate HR administrator authorization required.")
+
+    @app.post("/api/jobs/<key>/rubric")
+    def create_local_rubric(key):
+        hr_admin()
+        employer = app.config.get("EMPLOYER_ID")
+        if not employer or not app.config.get("RUBRIC_APPROVALS"):
+            abort(409, "Configure employer identity and a private HR approval registry first.")
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or set(data) != {"version", "criteria"}:
+            abort(400)
+        with runs.exclusive(), catalog.locked() as rows:
+            job = rows.get(key)
+            if not job or not job["local"] or job["archived"] or job.get("rubric"):
+                abort(409, "Use the existing HR rubric revision workflow for configured postings.")
+            try:
+                rubric = JobRubric(job_id=job["job_id"], description=job["description"], **data)
+                updated = Posting.model_validate(job | {"rubric": rubric, "rubric_employer": employer})
+            except ValueError:
+                abort(400, "Provide a description, unique criteria, and weights totalling 100.")
+            rows[key] = updated.model_dump(mode="json")
+            write_json(catalog.path, rows)
+        return jsonify(status="configured", fingerprint=rubric.fingerprint), 201
+
+    def process_manual(application, ext, content):
+        rubrics, employer = configured_rubric_context()
+        rubric = rubrics.get(application.job_id)
+        block = None
+        if not app.config["BROWSER_AI_AUTHORIZED"]:
+            block = "External evaluation of CVs awaits explicit HR authorization."
+        elif not employer or application.employer_id != employer:
+            block = "The applicant has no matching configured employer identity."
+        elif not rubric or rubric.description != application.job_description:
+            block = "Configure the HR-approved rubric and job description for this posting."
+        else:
+            model = app.config["GEMINI_MODEL"] or app.config["OPENAI_MODEL"]
+            if not model:
+                block = "Configure an HR-approved evaluation provider and its credentials."
+            else:
+                try:
+                    block = rubric_approval_reason((rubric,), employer_id=employer,
+                        provider="gemini" if app.config["GEMINI_MODEL"] else "openai",
+                        model=model, approvals=load_rubric_approvals(app.config["RUBRIC_APPROVALS"]))
+                except EvaluationError as error:
+                    block = str(error)
+        if rubric and rubric.description != application.job_description:
+            rubric = None
+        provider, block = evaluation_provider(block)
+        digest = hashlib.sha256(content).hexdigest()
+        item = CollectedApplication(application, rubric, "upload" + ext,
+                                   lambda p: p.write_bytes(content), lambda: digest)
+        collect_and_report([item], store=store, resume_root=resume_root, report_path=report_path,
+                           provider=provider, evaluation_block=block, report_records=effective_records)
+        saved = next(r for r in scoped_records() if r.application.key == application.key)
+        return jsonify(status=saved.status, evaluation_status=saved.evaluation_status,
+                       application_id=hashlib.sha256(json.dumps(application.key).encode()).hexdigest())
+
     @app.post("/api/jobs/<key>/applicants")
     def upload(key):
         if app.config["DEMO_MODE"]:
@@ -65,34 +158,51 @@ def register_hr(app, catalog, store, resume_root, report_path, effective_records
         file = request.files.get("resume")
         name = request.form.get("name", "").strip()
         if not file or not 1 <= len(name) <= 150:
-            abort(400)
+            abort(400, "Enter applicant name and select a resume.")
         ext = Path(file.filename).suffix.lower()
-        content = file.read()
-        if ext == ".docx":
-            try:
-                with ZipFile(BytesIO(content)) as doc:
-                    if ("word/document.xml" not in doc.namelist() or len(doc.infolist()) > 2000
-                            or sum(i.file_size for i in doc.infolist()) > 50000000):
-                        abort(400)
-            except BadZipFile:
-                abort(400)
-        elif ext != ".pdf" or not content.startswith(b"%PDF-"):
-            abort(400)
+        content = file.read(10 * 1024 * 1024 + 1)
+        _validate_manual_document(ext, content)
         with runs.exclusive(), catalog.locked() as rows:
             job = rows.get(key)
             if not job or not job["local"] or job["archived"]:
-                abort(409)
+                abort(409, "Resume intake requires an active local posting.")
             digest = hashlib.sha256(content).hexdigest()
-            a = Application(source="manual", job_id=job["job_id"], application_id=digest,
+            a = Application(source="manual", employer_id=app.config.get("EMPLOYER_ID"),
+                            job_id=job["job_id"], application_id=digest,
                             candidate_name=name, job_title=job["job_title"],
                             job_description=job["description"] or None, applied_at=datetime.now(UTC))
-            if any(r.application.key == a.key for r in store.records()):
-                abort(409)
-            _reject_redirected_path(resume_root)
-            item = CollectedApplication(a, None, "upload" + ext, lambda p: p.write_bytes(content))
-            collect_and_report([item], store=store, resume_root=resume_root, report_path=report_path,
-                               report_records=effective_records)
-        return jsonify(status="saved"), 201
+            existing = next((r for r in scoped_records() if r.application.key == a.key), None)
+            if existing:
+                if (existing.evaluation or existing.migration_conflict or existing.resume_conflict
+                        or existing.application.employer_id != a.employer_id
+                        or resolve_archived_resume(resume_root, existing.resume_path)):
+                    abort(409, "This resume already exists for the posting. Open the applicant to retry processing.")
+                # Interrupted archival: exact bytes/identity can repair the existing record.
+                return process_manual(existing.application, ext, content), 200
+            return process_manual(a, ext, content), 201
+
+    @app.post("/api/applications/<application_id>/retry")
+    def retry_manual(application_id):
+        if app.config["DEMO_MODE"]:
+            abort(403)
+        with runs.exclusive(), catalog.locked() as rows:
+            record = next((r for r in scoped_records() if hashlib.sha256(
+                json.dumps(r.application.key).encode()).hexdigest() == application_id), None)
+            if not record:
+                abort(404)
+            job = rows.get(identity(record))
+            if (record.application.source != "manual" or not job or job["archived"]
+                    or record.evaluation or record.migration_conflict or record.resume_conflict):
+                abort(409, "Only incomplete manual applications in active postings may retry.")
+            path = resolve_archived_resume(resume_root, record.resume_path)
+            if not path:
+                abort(409, "Original resume is unavailable; HR must restore it before retrying.")
+            with path.open("rb") as file:
+                content = file.read(10 * 1024 * 1024 + 1)
+            if hashlib.sha256(content).hexdigest() != record.application.application_id:
+                abort(409, "Archived original failed integrity verification.")
+            _validate_manual_document(path.suffix.lower(), content)
+            return process_manual(record.application, path.suffix.lower(), content)
 
     @app.get("/api/export/bundle")
     def bundle():
@@ -126,10 +236,9 @@ def register_hr(app, catalog, store, resume_root, report_path, effective_records
 
     @app.post("/api/rubric/decision")
     def decision():
-        secret = app.config.get("HR_APPROVAL_TOKEN")
+        hr_admin()
         path = app.config.get("RUBRIC_APPROVALS")
-        if (app.config["DEMO_MODE"] or not secret or secret == app.config["API_TOKEN"] or not path
-                or not compare_digest(request.headers.get("X-HR-Token", "").encode(), secret.encode())):
+        if not path:
             abort(403)
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict) or payload.get("action") not in ("approve", "revoke", "revise"):

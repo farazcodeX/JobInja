@@ -98,7 +98,17 @@ class ScanRuns:
 
     def exclusive(self):
         """Hold the same cross-process lock as a scan during HR policy changes."""
-        return self._acquire()
+        # A terminal scan outcome is atomically saved immediately before the
+        # worker closes its lock. Allow that short release window without
+        # accepting concurrent operations during an active scan.
+        deadline = monotonic() + 0.25
+        while True:
+            try:
+                return self._acquire()
+            except RunInProgress:
+                if any(row["status"] == "running" for row in self._read().values()) or monotonic() >= deadline:
+                    raise
+                sleep(0.01)
 
     def _recover(self, runs: dict[str, dict]) -> None:
         # The caller owns the worker lock. A persisted running row therefore

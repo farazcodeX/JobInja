@@ -183,7 +183,8 @@ def _process_items(items, run, resume_root, provider, require_current_source,
                 and provider is not None and record.evaluation_blocked_reason is None):
             try:
                 rubric = item.rubric
-                evaluation = evaluate_resume(record.extracted_text, rubric, provider, cache_scope=key[0])
+                evaluation = evaluate_resume(record.extracted_text, rubric, provider, cache_scope=(f"manual:{record.application.employer_id}"
+                    if key[0] == "manual" and record.application.employer_id else key[0]))
                 if (evaluation.job_id != rubric.job_id or evaluation.rubric_version != rubric.version
                         or evaluation.application_key not in (None, key)):
                     raise EvaluationError("Evaluation does not match the application and approved rubric.")
