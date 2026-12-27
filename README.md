@@ -44,16 +44,31 @@ Demo Mode is the recommended first run and presentation path. It uses synthetic 
 5. Use the sidebar to explore applicants, recruitment postings, the HR pipeline, scan history, evaluations, reports, and system status.
 6. Press `Ctrl+C` in the terminal window to stop the server.
 
-The launcher creates `.venv` only when it does not exist. It checks every exact Demo Mode package pin, reports missing or mismatched distributions by name, and installs only when validation fails. It does not reinstall packages on every launch. The launcher also refuses to start a second local server when port 3000 is occupied. If a local `wheelhouse/` directory exists, it installs from that directory without contacting the network.
+The launcher discovers its own checkout (including spaces and non-ASCII paths), selects CPython 3.13, validates the project `.venv`, and creates it only when absent. Existing broken environments are preserved; rename one manually only after reading the diagnostics. It checks exact package versions, imports and `pip check`; installation uses the existing requirements, never a blanket upgrade. A supplied `wheelhouse/` enables offline installation. Missing Linux ensurepip requires distro venv support or the complete offline pip wheelhouse.
 
 ### Linux / macOS
 
 ```bash
-chmod +x start.sh
-./start.sh
+bash start.sh
 ```
 
-Open <http://127.0.0.1:3000> and stop the process with `Ctrl+C`.
+Open <http://127.0.0.1:3000>. Windows 10/11 and Linux are the validation targets; macOS is not certified. Use `Ctrl+C` to stop. The launcher owns the process and waits for shutdown; it never terminates an unrelated Python process. Do not close the terminal until shutdown is reported. The same checkout cannot launch twice, even on different ports.
+
+### Local diagnostics and authorized real mode
+
+| Action | Windows (Command Prompt) | Linux |
+|---|---|---|
+| Default Demo Mode | `start.bat` | `bash start.sh` |
+| Preflight only (no install/start) | `start.bat --check` | `bash start.sh --check` |
+| Skip package installation | `start.bat --no-install` | `bash start.sh --no-install` |
+| Explicit alternative port | `start.bat --port 3001` | `bash start.sh --port 3001` |
+| Authorized real mode | `start.bat --mode real` | `bash start.sh --mode real` |
+
+Real mode uses only the existing OS environment settings documented in `.env.example`; it never reads or overwrites `.env`, enables external AI, or changes authorization. Configure `JOBINJA_API_TOKEN` using your private OS/secret manager before launching. The existing factory allows manual intake/review without a collection source; employer collection requires the existing contract and browser state. The launcher binds strictly to `127.0.0.1`, not a public interface. Real-mode token authentication is unchanged. No employer login or provider calls happen during preflight.
+
+For employer collection the launcher checks the pinned Playwright package, the selected browser (bundled Chromium, `JOBINJA_CHROMIUM`, or `JOBINJA_BROWSER_CHANNEL=msedge`/`chrome`), and a blank-page startup. It does not silently download a browser. Use `.venv\Scripts\python.exe -m playwright install chromium` (Windows) or `.venv/bin/python -m playwright install chromium` (Linux) if required; download needs network and substantial disk space. Browser startup does not validate JobInja login.
+
+Preflight prints PASS/WARNING/BLOCKED/NOT_APPLICABLE with corrective actions. Sanitized per-run logs are in `data/launcher/`; raw access logs, private index URLs, secrets, and applicant text are intentionally not retained. If the private log directory is unavailable, the console remains available. A failed package installation reports the exit code and safe failure category; correct network/index/permissions and retry without deleting data. A busy port is never changed automatically. If storage is unsafe or an existing environment is damaged, stop and preserve it; never reset data to fix startup. The launcher is a local development server, not a production deployment or an unattended collection scheduler.
 
 ### Demo isolation
 
