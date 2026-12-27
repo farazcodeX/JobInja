@@ -124,6 +124,9 @@ function reasonFa(message) {
     [/registry/i,"فایل مجوزهای منابع انسانی را بررسی کنید."],
     [/rubric|approval/i,"معیارهای این موقعیت و مجوز ارزیابی منابع انسانی را بررسی کنید."],
     [/provider|API_KEY/i,"تنظیمات سرویس ارزیابی و دسترسی آن را بررسی کنید."],
+    [/PDF is damaged|DOCX is damaged/i,"فایل آسیب‌دیده، غیرقابل خواندن یا محافظت شده است."],
+    [/already exists/i,"این رزومه قبلاً ثبت شده است؛ برای تلاش مجدد به پرونده متقاضی بروید."],
+    [/10 MiB/i,"اندازه رزومه باید حداکثر ۱۰ مگابایت باشد."],
     [/resume|download/i,"فایل رزومه و دسترسی به آن را بررسی کنید."],
     [/share/i,"دسترسی به پوشه مشترک گزارش‌ها را بررسی کنید."],
   ];
@@ -336,11 +339,26 @@ async function openDetails(id) {
     addDetail(body, "شناسه‌های منبع", [item.employer_id, item.job_id, item.source_application_id]
       .filter(Boolean).join(" · "));
     if (item.resume_metadata) {
-      const { filename, file_type, size_bytes, archived_at } = item.resume_metadata;
+      const { filename, file_type, size_bytes, archived_at, page_count } = item.resume_metadata;
       addDetail(body, "فایل بایگانی‌شده", [
         filename, file_type, `${displayNumber(size_bytes)} بایت`,
+        page_count != null ? `${displayNumber(page_count)} صفحه` : "",
         runTime.format(new Date(archived_at)),
       ].filter(Boolean).join(" · "));
+    }
+    if (item.extracted_characters) addDetail(body, "متن استخراج‌شده", `${displayNumber(item.extracted_characters)} نویسه`);
+    if (item.retry_available) {
+      const retry=element("button","تلاش مجدد پردازش");
+      retry.type="button"; retry.onclick=async()=>{
+        retry.disabled=true;
+        try {
+          const response=await request(`/api/applications/${encodeURIComponent(id)}/retry`,{method:"POST"});
+          if (!response.ok) throw new Error(reasonFa((await response.json()).error));
+          await refresh(current);
+          await openDetails(id);
+        } catch(error) { showError(error,current); }
+        finally { retry.disabled=false; }
+      }; body.append(retry);
     }
     addDetail(body, "شرح شغل", item.job_description || "شرح شغل هنوز ثبت نشده است.");
     const approval = item.rubric_approval;
@@ -610,7 +628,10 @@ function showErrorLocal(error) { showError(error); }
 async function mutate(path,method,data) {
   const upload = data instanceof FormData;
   const r = await request(path, {method, headers:upload?{}:{"Content-Type":"application/json"},body:upload?data:JSON.stringify(data)});
-  if (!r.ok) throw new Error(r.status===409 ? "رکورد تکراری است یا تغییر مجاز نیست." : "اطلاعات و اندازه فایل را بررسی کنید.");
+  if (!r.ok) {
+    const result=await r.json().catch(()=>({}));
+    throw new Error(result.error ? reasonFa(result.error) : "اطلاعات و اندازه فایل را بررسی کنید.");
+  }
   byId("job-search").value="";
   await Promise.all([loadJobs(),refresh(session)]);
 }
@@ -620,12 +641,12 @@ function manage(title, fields, save) {
   byId("manage-error").textContent="";
   host.replaceChildren();
   for (const [name,text,type="text",value=""] of fields) {
-    const label=element("label",text), input=element("input");
-    input.type=type; input.name=name; input.required=name!=="description";
+    const label=element("label",text), input=element(type==="textarea"?"textarea":"input");
+    if(type!=="textarea") input.type=type; input.name=name; input.required=name!=="description";
     if (type==="number") { input.min=1; input.max=100; }
     if (type==="file") input.accept=".pdf,.docx";
     else input.value=value || "";
-    input.maxLength=name==="description"?4000:name==="name"?150:200;
+    input.maxLength=(name==="description"||name==="criteria")?4000:name==="name"?150:200;
     label.append(input);host.append(label);
   }
   form.onsubmit=async e=>{
@@ -643,7 +664,7 @@ function manage(title, fields, save) {
 }
 function editJob(job) {
   manage(job?"ویرایش موقعیت داخلی":"موقعیت شغلی جدید",[
-    ["job_title","عنوان موقعیت","text",job?.job_title],["description","شرح موقعیت","text",job?.description]
+    ["job_title","عنوان موقعیت","text",job?.job_title],["description","شرح موقعیت","textarea",job?.description]
   ], form=>mutate("/api/jobs"+(job?"/"+job.posting_key:""), job?"PATCH":"POST",Object.fromEntries(form)));
 }
 byId("new-job").addEventListener("click",()=>editJob());
@@ -682,13 +703,25 @@ async function loadJobs(current = session) {
     const card = recordItem(
       job.job_title, description + " · " + job.job_id + " · " + (job.posting_key || "").slice(0,8),
       { value: job.posting_status, label: job.archived ? "بایگانی داخلی" :
-        job.local ? "داخلی" : "وضعیت آگهی از منبع دریافت نشده" }, action,
+        job.local ? "داخلی · فعال" : "وضعیت آگهی از منبع دریافت نشده" }, action,
     );
     const controls = element("div", "", "job-actions");
     const path = "/api/jobs/" + job.posting_key;
     const change = data => mutate(path, "PATCH", data).catch(showErrorLocal);
     controls.append(control("ویرایش", () => editJob(job)), control(job.archived ? "بازگشایی" : "بایگانی", () => {
       if (job.archived || confirm("این موقعیت در پنل داخلی بایگانی شود؟")) change({archived: !job.archived});
+    }));
+    if (job.local && !job.archived && !demoMode && !job.rubric_configured) controls.append(control("تنظیم معیارهای ارزیابی", () => {
+      manage("معیارهای موقعیت · نیازمند تأیید جداگانه HR",[["token","رمز مسئول تأیید","password"],
+        ["version","نسخه معیارها","text","v1"],["criteria","هر خط: وزن | معیار (مجموع وزن‌ها ۱۰۰)","textarea"]],async form=>{
+        const criteria=form.get("criteria").trim().split(/\n/).map((line,i)=>{
+          const [weight,...parts]=line.split("|");
+          return {id:`criterion-${i+1}`,weight:Number(weight.trim()),requirement:parts.join("|").trim()};
+        });
+        const response=await request(path+"/rubric",{method:"POST",headers:{"Content-Type":"application/json","X-HR-Token":form.get("token")},body:JSON.stringify({version:form.get("version"),criteria})});
+        if(!response.ok) throw new Error("شناسه کارفرما، رمز مسئول، شرح موقعیت و مجموع وزن‌ها را بررسی کنید.");
+        await loadJobs(); await refresh(session);
+      });
     }));
     if (job.local && !job.archived && !demoMode) controls.append(control("ثبت متقاضی", () =>
       manage("ثبت متقاضی · " + job.job_title, [["name","نام متقاضی"],["resume","رزومه PDF یا DOCX","file"]],
@@ -963,6 +996,7 @@ async function loadSystem(current = session) {
       const text = element("div");
       text.append(element("strong", labels[key] || key));
       text.append(element("small", descriptions[key] || "وضعیت محلی سرویس."));
+      if (key === "evaluation_provider" && service.provider) text.append(element("small", [service.provider, service.model].filter(Boolean).join(" / ")));
       const state = element("span", systemLabels[service.status] || service.status, "system-state");
       state.dataset.state = service.status;
       card.append(text, state);
