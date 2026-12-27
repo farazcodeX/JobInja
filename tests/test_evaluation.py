@@ -137,9 +137,10 @@ def test_invalid_rubric(criteria):
 
 def test_openai_adapter_requests_strict_output_without_storage():
     client = Mock()
-    client.responses.create.return_value = SimpleNamespace(status="completed", output_text="{}")
+    answer = assessment(criterion("python", "met", "Built Python reporting tools."))
+    client.responses.create.return_value = SimpleNamespace(status="completed", output_text=json.dumps(answer))
 
-    assert OpenAIEvaluationProvider("test-model", client=client).assess("rules", "{}") == "{}"
+    assert json.loads(OpenAIEvaluationProvider("test-model", client=client).assess("rules", "{}")) == answer
 
     request = client.responses.create.call_args.kwargs
     assert request["model"] == "test-model"
@@ -218,3 +219,11 @@ def test_openai_provider_fails_closed_when_sdk_is_unavailable(monkeypatch):
     monkeypatch.setattr(provider_module, "OpenAI", None)
     with pytest.raises(EvaluationError, match="pinned OpenAI SDK"):
         OpenAIEvaluationProvider("approved-model")
+
+
+@pytest.mark.parametrize("value", [None, "{}", "x" * 1_000_001])
+def test_openai_rejects_invalid_completed_response(value):
+    client = Mock()
+    client.responses.create.return_value = SimpleNamespace(status="completed", output_text=value)
+    with pytest.raises(EvaluationError, match="invalid response"):
+        OpenAIEvaluationProvider("synthetic", client=client).assess("rules", "{}")

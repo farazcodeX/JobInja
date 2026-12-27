@@ -34,7 +34,7 @@ from jobinja.health import (
     employer_session_status, hr_rubric_status, n8n_status,
 )
 from jobinja.jobinja_export import ExportBundle, load_bundle
-from jobinja.resume import resolve_archived_resume
+from jobinja.resume import MAX_RESUME_BYTES, resolve_archived_resume, validate_pdf_document
 from jobinja.private_directory import directory_writable, private_directory
 from jobinja.reporting import export_report
 from jobinja.publication import publish, publication_destination
@@ -583,9 +583,12 @@ def create_app(
                     "archived_at": datetime.fromtimestamp(saved.st_mtime, UTC).isoformat(),
                 }
                 if path.suffix.lower() == ".pdf":
+                    resume_metadata["page_count"] = None
                     try:
-                        with pymupdf.open(path) as document:
-                            resume_metadata["page_count"] = document.page_count if document.is_pdf and not document.needs_pass else None
+                        if saved.st_size <= MAX_RESUME_BYTES:
+                            with pymupdf.open(path) as document:
+                                validate_pdf_document(document)
+                                resume_metadata["page_count"] = document.page_count
                     except (ValueError, RuntimeError, OSError):
                         resume_metadata["page_count"] = None
         issue = record.review_issue

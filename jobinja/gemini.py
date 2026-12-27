@@ -8,7 +8,7 @@ import os
 import re
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from threading import RLock
 from urllib.error import HTTPError
@@ -52,12 +52,17 @@ class GeminiProvider:
             data=json.dumps(payload).encode(),
             headers={"Content-Type": "application/json", "x-goog-api-key": self._key},
         )
+        self.last_usage = {"prompt_tokens": None, "output_tokens": None, "total_tokens": None}
         started = time.monotonic()
         for attempt in range(2):
+            delay = 1
             try:
                 with self._client.open(request, timeout=30) as response:
                     http_status = getattr(response, "status", None)
-                    response_data = json.loads(response.read(1_000_001))
+                    raw = response.read(1_000_001)
+                    if len(raw) > 1_000_000:
+                        raise ValueError("Provider response exceeds limit.")
+                    response_data = json.loads(raw)
                 candidate = response_data["candidates"][0]
                 usage = response_data.get("usageMetadata", {})
                 self.last_usage = {
@@ -81,7 +86,16 @@ class GeminiProvider:
             except HTTPError as error:
                 logger.warning("gemini_request_http_error model=%s http_status=%s duration_ms=%d",
                                self.model, error.code, int((time.monotonic() - started) * 1000))
+                retry_after = error.headers.get("Retry-After") if error.headers else None
                 error.close()
+                # Never ignore a longer server-directed retry delay. A later
+                # explicit retry is safer than blocking or hammering a quota.
+                if retry_after is not None:
+                    if not retry_after.isascii() or not retry_after.isdecimal() or len(retry_after) > 2:
+                        raise ProviderRequestError("Gemini", error.code) from None
+                    delay = max(1, int(retry_after))
+                    if delay > 5:
+                        raise ProviderRequestError("Gemini", error.code) from None
                 if attempt or error.code not in (429, 500, 502, 503, 504):
                     raise ProviderRequestError("Gemini", error.code) from None
             except (OSError, http.client.HTTPException) as error:
@@ -92,7 +106,7 @@ class GeminiProvider:
             except (ValueError, KeyError, IndexError, TypeError, AttributeError, ValidationError):
                 break
             if not attempt:
-                time.sleep(1)
+                time.sleep(delay)
         logger.warning("gemini_request_failed model=%s duration_ms=%d", self.model,
                        int((time.monotonic() - started) * 1000))
         raise EvaluationError("Gemini request failed or returned an invalid assessment.")
@@ -150,15 +164,24 @@ class CachedEvaluationProvider:
 
     @contextmanager
     def _connection(self):
-        connection = self._connect()
+        connection = None
         try:
+            connection = self._connect()
             yield connection
             connection.commit()
+        except sqlite3.Error:
+            if connection is not None:
+                with suppress(sqlite3.Error):
+                    connection.rollback()
+            raise EvaluationError("Assessment cache is temporarily unavailable; review or retry.") from None
         except BaseException:
-            connection.rollback()
+            if connection is not None:
+                with suppress(sqlite3.Error):
+                    connection.rollback()
             raise
         finally:
-            connection.close()
+            if connection is not None:
+                connection.close()
 
     def _key(self, instructions: str, input_json: str, cache_scope: str) -> str:
         material = {
@@ -175,7 +198,7 @@ class CachedEvaluationProvider:
         # No employer scope means no cache: never share results across unknown tenants.
         return self.provider.assess(instructions, input_json)
 
-    def assess_for_scope(self, instructions, input_json, *, cache_scope: str | None):
+    def assess_for_scope(self, instructions, input_json, *, cache_scope: str | None, validate=None):
         if not isinstance(cache_scope, str) or not cache_scope.strip():
             return self.provider.assess(instructions, input_json)
         key = self._key(instructions, input_json, cache_scope)
@@ -185,8 +208,11 @@ class CachedEvaluationProvider:
             ).fetchone()
             if row:
                 try:
-                    validated = ProviderAssessment.model_validate_json(row[0]).model_dump_json()
-                except ValidationError:
+                    assessment = ProviderAssessment.model_validate_json(row[0])
+                    if validate is not None:
+                        validate(assessment)
+                    validated = assessment.model_dump_json()
+                except (ValidationError, EvaluationError):
                     connection.execute("DELETE FROM assessments WHERE cache_key = ?", (key,))
                 else:
                     logger.info("gemini_assessment_cache_hit model=%s", self.model)
@@ -195,7 +221,10 @@ class CachedEvaluationProvider:
         response = self.provider.assess(instructions, input_json)
         self._provider_calls += 1
         try:
-            validated = ProviderAssessment.model_validate_json(response).model_dump_json()
+            assessment = ProviderAssessment.model_validate_json(response)
+            if validate is not None:
+                validate(assessment)
+            validated = assessment.model_dump_json()
         except ValidationError:
             raise EvaluationError("Invalid assessment response. Review or retry the evaluation.") from None
         usage = getattr(self.provider, "last_usage", {}) or {}
