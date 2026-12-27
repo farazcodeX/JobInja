@@ -1,6 +1,5 @@
 """Private per-user directories for employer files and browser session state."""
 
-import base64
 import os
 from pathlib import Path
 import stat
@@ -12,31 +11,8 @@ class PrivateDirectoryError(ValueError):
     """The directory could not be restricted to the current user."""
 
 
-_WINDOWS_ACL = """
-$ErrorActionPreference = 'Stop'
-$path = $env:JOBINJA_ACL_PATH
-$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
-try { $acl = Get-Acl -LiteralPath $path } catch { exit 23 }
-try {
-    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value) { exit 21 }
-    $allowed = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) |
-        Where-Object { $_.AccessControlType -eq 'Allow' })
-    if (!$allowed.Count -or @($allowed | Where-Object {
-        $_.IdentityReference.Value -ne $sid.Value
-    }).Count) { exit 22 }
-} catch { exit 24 }
-"""
-
-
-def _create_private_windows_directory(path: Path) -> None:
-    """Create the final directory with a protected, current-user-only DACL.
-
-    Set the descriptor at creation, not after data could be written. Windows'
-    Python mkdir(0700) grants administrator/system access as well, which is not
-    sufficient for this application's stricter private-directory policy.
-    """
-    import ctypes
-    from ctypes import wintypes
+def _windows_current_sid() -> str:
+    """Get the current token's SID without recording an account name."""
     import re
 
     system = Path(os.environ["SystemRoot"]) / "System32"
@@ -45,7 +21,13 @@ def _create_private_windows_directory(path: Path) -> None:
     matches = re.findall(rb"S-1-(?:[0-9]+-)*[0-9]+", identity)
     if len(matches) != 1:
         raise PrivateDirectoryError("Could not identify the Windows directory owner.")
-    sid = matches[0].decode("ascii")
+    return matches[0].decode("ascii")
+
+
+def _create_private_windows_directory(path: Path, sid: str) -> None:
+    """Create the final directory atomically with a current-user-only DACL."""
+    import ctypes
+    from ctypes import wintypes
 
     class SecurityAttributes(ctypes.Structure):
         _fields_ = [("nLength", wintypes.DWORD),
@@ -80,6 +62,90 @@ def _create_private_windows_directory(path: Path) -> None:
 
 
 
+def _verify_private_windows_directory(path: Path, sid: str) -> None:
+    """Read the actual NTFS owner and DACL without PowerShell or changing them."""
+    import ctypes
+    from ctypes import wintypes
+
+    class ACLSizeInfo(ctypes.Structure):
+        _fields_ = [("AceCount", wintypes.DWORD), ("AclBytesInUse", wintypes.DWORD),
+                    ("AclBytesFree", wintypes.DWORD)]
+
+    class ACEHeader(ctypes.Structure):
+        _fields_ = [("AceType", wintypes.BYTE), ("AceFlags", wintypes.BYTE),
+                    ("AceSize", wintypes.WORD)]
+
+    pointer = ctypes.c_void_p
+    ppointer = ctypes.POINTER(pointer)
+    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    query = advapi.GetNamedSecurityInfoW
+    query.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ppointer, ppointer,
+                      ppointer, ppointer, ppointer]
+    query.restype = wintypes.DWORD
+    convert = advapi.ConvertStringSidToSidW
+    convert.argtypes = [wintypes.LPCWSTR, ppointer]
+    convert.restype = wintypes.BOOL
+    equal = advapi.EqualSid
+    equal.argtypes = [pointer, pointer]
+    equal.restype = wintypes.BOOL
+    valid = advapi.IsValidSid
+    valid.argtypes = [pointer]
+    valid.restype = wintypes.BOOL
+    sid_length = advapi.GetLengthSid
+    sid_length.argtypes = [pointer]
+    sid_length.restype = wintypes.DWORD
+    acl_info = advapi.GetAclInformation
+    acl_info.argtypes = [pointer, pointer, wintypes.DWORD, wintypes.DWORD]
+    acl_info.restype = wintypes.BOOL
+    get_ace = advapi.GetAce
+    get_ace.argtypes = [pointer, wintypes.DWORD, ppointer]
+    get_ace.restype = wintypes.BOOL
+    free = kernel.LocalFree
+    free.argtypes = [pointer]
+    free.restype = pointer
+
+    owner, dacl, descriptor, current = pointer(), pointer(), pointer(), pointer()
+    if not convert(sid, ctypes.byref(current)):
+        raise PrivateDirectoryError("Windows directory owner identity could not be validated.")
+    try:
+        # SE_FILE_OBJECT and OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION.
+        result = query(str(path), 1, 5, ctypes.byref(owner), None,
+                       ctypes.byref(dacl), None, ctypes.byref(descriptor))
+        if result:
+            raise PrivateDirectoryError(f"Windows private directory ACL could not be read (error {result}).")
+        if not owner.value or not equal(owner, current):
+            raise PrivateDirectoryError("Windows private directory owner does not match the current user.")
+        info = ACLSizeInfo()
+        if not dacl.value or not acl_info(dacl, ctypes.byref(info), ctypes.sizeof(info), 2):
+            raise PrivateDirectoryError("Windows private directory has no verifiable access list.")
+        allowed = False
+        for index in range(info.AceCount):
+            ace = pointer()
+            if not get_ace(dacl, index, ctypes.byref(ace)) or not ace.value:
+                raise PrivateDirectoryError("Windows private directory has an invalid access entry.")
+            header = ACEHeader.from_address(ace.value)
+            # Basic deny ACEs cannot grant access. Reject unsupported/conditional
+            # ACE variants rather than guessing whether they grant access.
+            if header.AceType == 1:
+                continue
+            if header.AceType != 0 or header.AceSize < 16:
+                raise PrivateDirectoryError("Windows private directory has an unsupported access entry.")
+            trustee = pointer(ace.value + 8)  # ACE_HEADER + ACCESS_MASK
+            if not valid(trustee) or sid_length(trustee) > header.AceSize - 8:
+                raise PrivateDirectoryError("Windows private directory has an invalid access identity.")
+            if not equal(trustee, current):
+                raise PrivateDirectoryError("Windows private directory grants access to another identity.")
+            allowed = True
+        if not allowed:
+            raise PrivateDirectoryError("Windows private directory has no permitted access for the current user.")
+    finally:
+        if descriptor.value:
+            free(descriptor)
+        free(current)
+
+
+
 def private_directory(path: Path) -> Path:
     try:
         path = Path(os.path.abspath(os.fspath(path)))
@@ -89,32 +155,16 @@ def private_directory(path: Path) -> Path:
             if cursor.is_symlink() or cursor.is_junction():
                 raise PrivateDirectoryError("Use a private directory without redirected path components.")
         if os.name == "nt":
+            sid = _windows_current_sid()
             if not path.exists():
-                _create_private_windows_directory(path)
+                _create_private_windows_directory(path, sid)
         else:
             path.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = path.resolve(strict=True)
         if not path.is_dir():
             raise PrivateDirectoryError("The configured private path must be a directory.")
         if os.name == "nt":
-            # EncodedCommand avoids Windows argument quoting/PowerShell
-            # parsing differences; the path remains a literal environment value.
-            encoded = base64.b64encode(_WINDOWS_ACL.encode("utf-16-le")).decode("ascii")
-            result = subprocess.run(
-                ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-                env=os.environ | {
-                    "JOBINJA_ACL_PATH": str(path),
-                },
-                capture_output=True, check=False, timeout=15,
-            )
-            if result.returncode:
-                message = {
-                    21: "Windows private directory owner does not match the current user.",
-                    22: "Windows private directory grants access to another identity.",
-                    23: "Windows private directory ACL could not be read.",
-                    24: "Windows private directory ACL could not be evaluated.",
-                }.get(result.returncode, "Windows private directory ACL verification failed.")
-                raise PrivateDirectoryError(message)
+            _verify_private_windows_directory(path, sid)
         elif path.stat().st_uid != os.getuid() or stat.S_IMODE(path.stat().st_mode) & 0o077:
             raise PrivateDirectoryError("Use a directory owned by the current user with mode 0700.")
     except (OSError, RuntimeError, subprocess.SubprocessError):
