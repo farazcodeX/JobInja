@@ -51,12 +51,34 @@ function element(tag, value = "", className) {
   return node;
 }
 
+function isolated(tag, text, className, direction = "auto") {
+  const node = element(tag, text, className);
+  node.dir = direction;
+  return node;
+}
+
+function tokens(values, direction = "auto") {
+  const node = element("p");
+  values.filter(Boolean).forEach((value, index) => {
+    if (index) node.append(document.createTextNode(" · "));
+    node.append(isolated("bdi", value, null, direction));
+  });
+  return node;
+}
+
 function notice(message, error = false) {
   const node = byId("notice");
   node.textContent = message;
   node.classList.toggle("error", error);
   node.setAttribute("role", error ? "alert" : "status");
   node.hidden = !message;
+  if (details.open) {
+    const feedback = byId("detail-feedback");
+    feedback.textContent = message;
+    feedback.classList.toggle("error", error);
+    feedback.setAttribute("role", error ? "alert" : "status");
+    feedback.hidden = !message;
+  }
 }
 
 function signOut(message = "") {
@@ -157,10 +179,11 @@ function renderRows(items) {
     const row = element("tr");
     row.className = "applicant-row";
     const name = element("td");
-    name.append(element("span", item.candidate_name, "candidate-name"));
-    name.append(element("span", item.job_title, "compact-job"));
+    name.append(isolated("bdi", item.candidate_name, "candidate-name"));
+    name.append(isolated("bdi", item.job_title, "compact-job"));
     name.dataset.label = "متقاضی";
-    const job = element("td", item.job_title);
+    const job = element("td");
+    job.append(isolated("bdi", item.job_title));
     job.dataset.label = "عنوان شغل";
     const score = element("td", displayNumber(item.score));
     score.dataset.label = "امتیاز";
@@ -202,11 +225,26 @@ function applicationQuery() {
 async function loadList(current = session, initialListing = null, initialQuery = null) {
   const version = ++listVersion;
   const query = applicationQuery();
-  const listing = initialListing && initialQuery === query.toString()
-    ? initialListing : await json(`/api/applications?${query}`, current);
-  if (version === listVersion && current === session) {
-    pageState.total = listing.total;
-    renderRows(listing.applications);
+  const region = rows.closest(".table-wrap");
+  const message = byId("list-message");
+  region.setAttribute("aria-busy", "true");
+  message.textContent = "در حال بارگذاری…";
+  message.hidden = false;
+  try {
+    const listing = initialListing && initialQuery === query.toString()
+      ? initialListing : await json(`/api/applications?${query}`, current);
+    if (version === listVersion && current === session) {
+      pageState.total = listing.total;
+      renderRows(listing.applications);
+    }
+  } catch (error) {
+    if (version === listVersion && current === session) {
+      message.textContent = "دریافت فهرست ناموفق بود. فیلترها را تغییر دهید یا دوباره تلاش کنید.";
+      message.hidden = false;
+      throw error;
+    }
+  } finally {
+    if (version === listVersion && current === session) region.setAttribute("aria-busy", "false");
   }
 }
 
@@ -281,6 +319,7 @@ function workflowEditor(item, current) {
   stageLabel.append(stage);
   const noteLabel = element("label", "یادداشت داخلی HR (اختیاری)");
   const note = document.createElement("textarea");
+  note.dir = "auto";
   note.maxLength = 500;
   note.value = item.workflow_note || "";
   note.placeholder = "یادداشت کوتاه برای پیگیری این متقاضی";
@@ -312,19 +351,34 @@ function workflowEditor(item, current) {
   return editor;
 }
 
+function restoreDialogFocus(opener) {
+  if (opener?.isConnected && !opener.closest("[hidden]")) opener.focus();
+  else document.querySelector(".app-page:not([hidden]) h1")?.focus({ preventScroll: true });
+}
+
+function showDetails() {
+  if (details.open) return;
+  const opener = document.activeElement;
+  const feedback = byId("detail-feedback");
+  feedback.textContent = "";
+  feedback.hidden = true;
+  details.addEventListener("close", () => restoreDialogFocus(opener), { once: true });
+  details.showModal();
+}
+
 async function openDetails(id) {
   const current = session;
   const version = ++detailVersion;
   const body = byId("detail-body");
   byId("detail-title").textContent = "جزئیات درخواست";
   body.replaceChildren(element("p", "در حال دریافت اطلاعات…"));
-  if (!details.open) details.showModal();
+  showDetails();
   try {
     const item = await json(`/api/applications/${encodeURIComponent(id)}`, current);
     if (!details.open || version !== detailVersion || current !== session) return;
     byId("detail-title").textContent = item.candidate_name;
     const meta = element("div", "", "detail-note");
-    meta.append(element("strong", item.job_title), badge(item.status));
+    meta.append(isolated("strong", item.job_title), badge(item.status));
     if (item.score != null) meta.append(element("span", `امتیاز ${displayNumber(item.score)} از ۱۰۰`));
     if (item.applied_at) meta.append(element("span", displayDate(item.applied_at)));
     body.replaceChildren(meta);
@@ -336,15 +390,14 @@ async function openDetails(id) {
         [reviewStages[step.stage],step.updated_at && runTime.format(new Date(step.updated_at)),step.note].filter(Boolean).join(" · ")));
       body.append(history);
     }
-    addDetail(body, "شناسه‌های منبع", [item.employer_id, item.job_id, item.source_application_id]
-      .filter(Boolean).join(" · "));
+    addDetail(body, "شناسه‌های منبع", tokens([item.employer_id, item.job_id, item.source_application_id], "ltr"));
     if (item.resume_metadata) {
       const { filename, file_type, size_bytes, archived_at, page_count } = item.resume_metadata;
-      addDetail(body, "فایل بایگانی‌شده", [
+      addDetail(body, "فایل بایگانی‌شده", tokens([
         filename, file_type, `${displayNumber(size_bytes)} بایت`,
         page_count != null ? `${displayNumber(page_count)} صفحه` : "",
         runTime.format(new Date(archived_at)),
-      ].filter(Boolean).join(" · "));
+      ]));
     }
     if (item.extracted_characters) addDetail(body, "متن استخراج‌شده", `${displayNumber(item.extracted_characters)} نویسه`);
     if (item.retry_available) {
@@ -583,7 +636,14 @@ function activatePage(name, options = {}) {
     else button.removeAttribute("aria-current");
   });
   const title = document.querySelector(`#page-${name} h1`);
-  if (title) title.focus({ preventScroll: true });
+  if (title) {
+    window.scrollTo(0, 0);
+    title.focus({ preventScroll: true });
+    const nav = document.querySelector(".nav-item.active");
+    if (nav && nav.parentElement.scrollWidth > nav.parentElement.clientWidth) {
+      nav.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }
   const current = session;
   const loaders = {
     jobs: loadJobs, pipeline: loadPipeline, scans: loadScans,
@@ -595,7 +655,7 @@ function activatePage(name, options = {}) {
 function recordItem(title, description, state, action) {
   const item = element("div", "", "record-item");
   const main = element("div", "", "record-main");
-  main.append(element("strong", title));
+  main.append(isolated("strong", title));
   if (description) main.append(element("small", description));
   const meta = element("div", "", "record-meta");
   if (state) {
@@ -603,7 +663,12 @@ function recordItem(title, description, state, action) {
     status.dataset.status = state.value;
     meta.append(status);
   }
-  if (action) meta.append(action);
+  if (action) {
+    if (!action.hasAttribute("aria-label") && action.textContent === "جزئیات") {
+      action.setAttribute("aria-label", `جزئیات ${title}`);
+    }
+    meta.append(action);
+  }
   item.append(main, meta);
   return item;
 }
@@ -643,6 +708,7 @@ function manage(title, fields, save) {
   for (const [name,text,type="text",value=""] of fields) {
     const label=element("label",text), input=element(type==="textarea"?"textarea":"input");
     if(type!=="textarea") input.type=type; input.name=name; input.required=name!=="description";
+    if (type === "text" || type === "textarea") input.dir = "auto";
     if (type==="number") { input.min=1; input.max=100; }
     if (type==="file") input.accept=".pdf,.docx";
     else input.value=value || "";
@@ -658,7 +724,8 @@ function manage(title, fields, save) {
     } catch(error) { byId("manage-error").textContent=error.message; }
     finally {button.disabled=false;}
   };
-  dialog.onclose=()=>{host.replaceChildren();form.onsubmit=null;};
+  const opener = document.activeElement;
+  dialog.onclose=()=>{host.replaceChildren();form.onsubmit=null;restoreDialogFocus(opener);};
   byId("cancel-manage").onclick=()=>dialog.close();
   dialog.showModal();
 }
@@ -669,11 +736,45 @@ function editJob(job) {
 }
 byId("new-job").addEventListener("click",()=>editJob());
 
+const collectionVersions = new WeakMap();
+async function collectionRequest(hosts, current, fetchResult) {
+  const key = hosts[0];
+  const version = (collectionVersions.get(key) || 0) + 1;
+  collectionVersions.set(key, version);
+  const isCurrent = () => current === session && collectionVersions.get(key) === version;
+  for (const host of hosts) {
+    host.setAttribute("aria-busy", "true");
+    const status = element("p", "در حال بارگذاری…", "muted");
+    status.setAttribute("role", "status");
+    host.replaceChildren(status);
+  }
+  try {
+    const result = await fetchResult();
+    if (!isCurrent()) return null;
+    if (key.dataset.loadFailed === "true") {
+      delete key.dataset.loadFailed;
+      if (byId("notice").textContent === "دریافت اطلاعات ناموفق بود. دوباره تلاش کنید.") notice("");
+    }
+    return result;
+  } catch (error) {
+    if (!isCurrent()) return null;
+    key.dataset.loadFailed = "true";
+    for (const host of hosts) {
+      const status = element("p", "دریافت اطلاعات ناموفق بود. دوباره تلاش کنید.", "error");
+      status.setAttribute("role", "alert");
+      host.replaceChildren(status);
+    }
+    throw error;
+  } finally {
+    if (isCurrent()) hosts.forEach(host => host.setAttribute("aria-busy", "false"));
+  }
+}
+
 async function loadJobs(current = session) {
   const host = byId("job-list");
-  host.replaceChildren(element("p", "در حال بارگذاری…", "muted"));
-  const result = await json("/api/jobs", current);
-  if (current !== session) return;
+  byId("jobs-count").textContent = "";
+  const result = await collectionRequest([host], current, () => json("/api/jobs", current));
+  if (!result) return;
   host.replaceChildren();
   byId("jobs-count").textContent = `${displayNumber(result.total)} موقعیت`;
   if (!result.jobs.length) {
@@ -739,11 +840,10 @@ async function loadJobs(current = session) {
 async function loadPipeline(current = session) {
   const summary = byId("pipeline-summary");
   const host = byId("pipeline-list");
-  summary.replaceChildren(element("p", "در حال بارگذاری…", "muted"));
-  host.replaceChildren();
-  const result = await json("/api/pipeline", current);
-  if (current !== session) return;
+  const result = await collectionRequest([summary, host], current, () => json("/api/pipeline", current));
+  if (!result) return;
   summary.replaceChildren();
+  host.replaceChildren();
   if (!result.total) {
     summary.append(element("p", "برای ساخت مسیر استخدام، ابتدا درخواست‌های مجاز را وارد کنید.", "muted"));
     host.append(element("p", "متقاضی‌ای برای نمایش وجود ندارد.", "muted"));
@@ -792,12 +892,12 @@ async function openScanDetails(runId) {
   const body = byId("detail-body");
   byId("detail-title").textContent = "جزئیات اجرای اسکن";
   body.replaceChildren(element("p", "در حال دریافت اطلاعات…", "muted"));
-  if (!details.open) details.showModal();
+  showDetails();
   try {
     const run = await json(`/api/scans/${encodeURIComponent(runId)}`, current);
     if (!details.open || version !== detailVersion || current !== session) return;
     body.replaceChildren();
-    addDetail(body, "شناسه اجرا", run.run_id || "—");
+    addDetail(body, "شناسه اجرا", tokens([run.run_id || "—"], "ltr"));
     addDetail(body, "وضعیت", scanStateLabels[run.status] || run.status || "نامشخص");
     addDetail(body, "نوع داده", run.source === "demo" ? "داده آزمایشی" : run.source === "real" ? "داده عملیاتی" : "اجرای قدیمی با منبع نامشخص");
     addDetail(body, "شروع", run.started_at ? runTime.format(new Date(run.started_at)) : "—");
@@ -829,9 +929,8 @@ async function openScanDetails(runId) {
 
 async function loadScans(current = session) {
   const host = byId("scan-history");
-  host.replaceChildren(element("p", "در حال بارگذاری…", "muted"));
-  const result = await json("/api/scans", current);
-  if (current !== session) return;
+  const result = await collectionRequest([host], current, () => json("/api/scans", current));
+  if (!result) return;
   host.replaceChildren();
   if (!result.scans.length) {
     host.append(element("p", "هنوز سابقه‌ای برای اسکن ثبت نشده است.", "muted"));
@@ -858,11 +957,13 @@ async function loadScans(current = session) {
 }
 
 async function loadEvaluations(current = session) {
-  const [result, rubricResult] = await Promise.all([
-    json("/api/evaluations", current), json("/api/rubric", current),
-  ]);
-  if (current !== session) return;
   const host = byId("evaluation-list");
+  const rubrics = byId("rubric-list");
+  const data = await collectionRequest([host, rubrics], current, () => Promise.all([
+    json("/api/evaluations", current), json("/api/rubric", current),
+  ]));
+  if (!data) return;
+  const [result, rubricResult] = data;
   host.replaceChildren();
   if (!result.evaluations.length) host.append(element("p", "درخواستی برای ارزیابی وجود ندارد.", "muted"));
   for (const item of result.evaluations) {
@@ -880,7 +981,6 @@ async function loadEvaluations(current = session) {
       action,
     ));
   }
-  const rubrics = byId("rubric-list");
   rubrics.replaceChildren();
   if (!rubricResult.rubrics.length) {
     rubrics.append(element("p", "Rubric شغلی در تنظیمات فعلی پیدا نشد. ارزیابی رسمی تا ثبت Rubric و تأیید HR مسدود می‌ماند.", "muted"));
@@ -944,8 +1044,8 @@ async function loadEvaluations(current = session) {
 
 async function loadReports(current = session) {
   const host = byId("report-list");
-  const result = await json("/api/reports", current);
-  if (current !== session) return;
+  const result = await collectionRequest([host], current, () => json("/api/reports", current));
+  if (!result) return;
   host.replaceChildren();
   if (!result.reports.length) {
     host.append(element("p", "گزارشی آماده نیست. پس از ثبت درخواست‌ها می‌توانید فایل اکسل بسازید.", "muted"));
@@ -966,10 +1066,9 @@ async function loadReports(current = session) {
 
 async function loadSystem(current = session) {
   const host = byId("system-grid");
-  if (current === session) host.setAttribute("aria-busy", "true");
-  try {
-    const result = await json("/api/system/health", current);
-    if (current !== session) return;
+  const result = await collectionRequest([host], current, () => json("/api/system/health", current));
+  if (!result) return;
+  {
     host.replaceChildren();
     const labels = {
       flask: "Flask API", storage: "فضای ذخیره‌سازی", cv_archive: "بایگانی رزومه",
@@ -1002,8 +1101,6 @@ async function loadSystem(current = session) {
       card.append(text, state);
       host.append(card);
     }
-  } finally {
-    if (current === session) host.setAttribute("aria-busy", "false");
   }
 }
 

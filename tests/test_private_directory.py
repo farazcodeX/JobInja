@@ -39,3 +39,25 @@ def test_directory_writable_performs_a_temporary_write_probe(tmp_path, monkeypat
     monkeypatch.setattr("jobinja.private_directory.NamedTemporaryFile", denied)
     assert not directory_writable(target)
     assert list(target.iterdir()) == []
+
+
+def test_private_directory_can_be_reopened_without_acl_changes(tmp_path):
+    target = private_directory(tmp_path / "private دوباره")
+    (target / "synthetic.txt").write_text("synthetic", encoding="utf-8")
+    assert private_directory(target) == target
+    assert (target / "synthetic.txt").read_text(encoding="utf-8") == "synthetic"
+
+
+def test_existing_directory_with_broader_access_is_rejected_not_rewritten(tmp_path):
+    import subprocess
+    target = private_directory(tmp_path / "synthetic-broader")
+    if os.name == "nt":
+        subprocess.run(["icacls.exe", str(target), "/grant", "*S-1-1-0:(RX)"],
+                       capture_output=True, check=True, timeout=15)
+    else:
+        target.chmod(0o755)
+    with pytest.raises(PrivateDirectoryError):
+        private_directory(target)
+    # A second check must still fail; verification must not alter existing ACLs.
+    with pytest.raises(PrivateDirectoryError):
+        private_directory(target)

@@ -248,6 +248,22 @@ _EMAIL = re.compile(r"[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}")
 _IRAN_MOBILE = re.compile(r"(?<!\w)(?:\+۹۸|\+98|0098|۰۰۹۸|[0۰])[ -]*[9۹](?:[ -]*\d){9}(?!\w)")
 
 
+def validate_assessment_evidence(
+    assessment: ProviderAssessment, rubric: JobRubric, resume_text: str,
+) -> dict[str, CriterionAssessment]:
+    """Reject missing/duplicate criteria and invented evidence before caching or scoring."""
+    by_id = {item.criterion_id: item for item in assessment.criteria}
+    if len(by_id) != len(assessment.criteria) or by_id.keys() != {
+        item.id for item in rubric.criteria
+    }:
+        raise EvaluationError("Assessment must contain each rubric criterion exactly once.")
+    normalized_resume = " ".join(resume_text.split())
+    for item in assessment.criteria:
+        if item.status != "insufficient_evidence" and " ".join(item.evidence.split()) not in normalized_resume:
+            raise EvaluationError("Assessment evidence must appear in the supplied resume.")
+    return by_id
+
+
 def evaluate_resume(
     resume_text: str, rubric: JobRubric, provider: EvaluationProvider, *,
     cache_scope: str | None = None,
@@ -263,19 +279,16 @@ def evaluate_resume(
     )
     try:
         cached_assess = getattr(provider, "assess_for_scope", None)
-        response = (cached_assess(_INSTRUCTIONS, payload, cache_scope=cache_scope)
+        response = (cached_assess(_INSTRUCTIONS, payload, cache_scope=cache_scope,
+                                     validate=lambda assessment: validate_assessment_evidence(assessment, rubric, redacted_text))
                     if callable(cached_assess) else provider.assess(_INSTRUCTIONS, payload))
+        if not isinstance(response, (str, bytes)) or len(response) > 1_000_000:
+            raise EvaluationError("Invalid assessment response. Review or retry the evaluation.")
         assessment = ProviderAssessment.model_validate_json(response)
     except ValidationError:
         raise EvaluationError("Invalid assessment response. Review or retry the evaluation.") from None
 
-    by_id = {item.criterion_id: item for item in assessment.criteria}
-    if len(by_id) != len(assessment.criteria) or by_id.keys() != {
-        item.id for item in rubric.criteria
-    }:
-        raise EvaluationError("Assessment must contain each rubric criterion exactly once.")
-
-    normalized_resume = " ".join(redacted_text.split())
+    by_id = validate_assessment_evidence(assessment, rubric, redacted_text)
     results = []
     missing_ids = []
     coverage = 0
@@ -283,8 +296,6 @@ def evaluate_resume(
         item = by_id[criterion.id]
         if item.status == "insufficient_evidence":
             missing_ids.append(criterion.id)
-        elif " ".join(item.evidence.split()) not in normalized_resume:
-            raise EvaluationError("Assessment evidence must appear in the supplied resume.")
         else:
             coverage += criterion.weight
 
