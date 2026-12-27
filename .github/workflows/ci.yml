@@ -40,6 +40,10 @@ jobs:
           python tests/browser_hr_acceptance.py
           python tests/browser_manual_intake.py --chromium "$JOBINJA_TEST_CHROMIUM" --screenshots "$RUNNER_TEMP/manual-screenshots"
           python tests/run_release_acceptance.py --chromium "$JOBINJA_TEST_CHROMIUM" --screenshots "$RUNNER_TEMP/release-screenshots"
+      - name: Run Sprint III visual, font and accessibility acceptance
+        run: |
+          npm install --prefix "$RUNNER_TEMP/visual-tools" --no-audit --no-fund axe-core@4.10.3
+          python tests/browser_visual_acceptance.py --chromium "$JOBINJA_TEST_CHROMIUM" --screenshots "$RUNNER_TEMP/visual-screenshots" --axe "$RUNNER_TEMP/visual-tools/node_modules/axe-core/axe.min.js"
       - name: Preserve synthetic browser evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -48,6 +52,7 @@ jobs:
           path: |
             ${{ runner.temp }}/release-screenshots
             ${{ runner.temp }}/manual-screenshots
+            ${{ runner.temp }}/visual-screenshots
           if-no-files-found: ignore
           retention-days: 7
   windows-local:
