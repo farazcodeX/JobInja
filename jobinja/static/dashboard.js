@@ -98,6 +98,10 @@ function signOut(message = "") {
   byId("next-page").disabled = true;
   byId("page-label").textContent = "";
   byId("list-message").hidden = true;
+  byId("ops-probe-result").hidden = true;
+  byId("ops-probe-result").replaceChildren();
+  byId("system-grid").replaceChildren();
+  byId("ops-summary").replaceChildren();
   if (details.open) details.close();
   byId("workspace").hidden = true;
   byId("logout").hidden = true;
@@ -607,19 +611,100 @@ async function refreshScan(current, refreshRecords = true) {
 const pageTitles = {
   overview: "نمای کلی", applicants: "متقاضیان", jobs: "موقعیت‌های شغلی",
   pipeline: "مسیر استخدام", scans: "اجرای اسکن‌ها",
-  evaluations: "ارزیابی و Rubric", reports: "گزارش‌ها", system: "وضعیت سیستم",
+  evaluations: "ارزیابی و Rubric", reports: "گزارش‌ها", system: "مرکز عملیات",
 };
 const scanStateLabels = {
   running: "در حال اجرا", completed: "موفق", partial: "ناتمام",
   verification_required: "نیازمند تأیید", failed: "ناموفق", busy: "در انتظار",
 };
-const systemLabels = {
-  available: "فعال", configured: "پیکربندی‌شده", not_configured: "تنظیم نشده",
-  not_created: "هنوز ایجاد نشده", unavailable: "در دسترس نیست", blocked: "مسدود",
-  not_used_in_demo: "در حالت نمایشی استفاده نمی‌شود",
-  requires_verification: "نیازمند تأیید",
-  degraded: "دارای اختلال",
+const opsStates = {
+  READY: "آماده", DEGRADED: "دارای اختلال", BLOCKED: "مسدود",
+  NOT_CONFIGURED: "تنظیم نشده", DISABLED: "غیرفعال",
+  ACTION_REQUIRED: "نیازمند اقدام", NOT_VERIFIED: "تأیید نشده",
 };
+const opsNames = {
+  runtime: "اجرای برنامه و Python", dependencies: "وابستگی‌های اصلی", storage: "فضای خصوصی داده",
+  snapshots: "سلامت داده‌های JSON", archive: "بایگانی رزومه", pdf: "استخراج PDF",
+  docx: "استخراج DOCX", excel: "تولید اکسل", browser: "Playwright و مرورگر",
+  employer: "منبع کارفرما و موقعیت‌ها", session: "نشست کارفرما", provider: "ارائه‌دهنده و مدل AI",
+  rubric: "معیارهای ارزیابی و نسخه‌ها", approval: "اعتبار تأیید HR",
+  external_authorization: "مجوز پردازش بیرونی", share: "اشتراک گزارش HR",
+  n8n: "اتصال n8n", backup: "مقصد پشتیبان", restore: "اعتبار پشتیبان و بازیابی",
+};
+// Fixed explanations and recovery directions. No raw errors or config values are rendered.
+const opsReasons = {
+  runtime_supported: "برنامه پاسخ می‌دهد و نسخه هدف Python اجرا شده است.",
+  runtime_non_target: "برنامه پاسخ می‌دهد اما نسخه Python با نسخه هدف ۳.۱۳ متفاوت است.",
+  runtime_unsupported: "نسخه Python پشتیبانی‌شده نیست.",
+  dependencies_match: "تمام نسخه‌های وابستگی‌های اصلی با نسخه‌های تثبیت‌شده مطابقت دارند.",
+  dependencies_missing: "یک یا چند وابستگی اصلی نصب نشده است.",
+  dependencies_mismatch: "نسخه یک یا چند وابستگی با نسخه تثبیت‌شده متفاوت است.",
+  private_writable: "دسترسی نوشتن موقت در فضای خصوصی بررسی شد.",
+  unsafe_or_unwritable: "مسیر ذخیره‌سازی در دسترس، خصوصی یا قابل نوشتن نیست.",
+  new_archive: "بایگانی هنوز ایجاد نشده است؛ اولین ثبت مجاز آن را ایجاد می‌کند.",
+  snapshot_valid: "ساختار و محدوده داده‌های JSON موجود بررسی شد؛ فایل‌های هنوز ایجاد نشده به‌عنوان داده تازه در نظر گرفته شدند.",
+  snapshot_invalid: "حداقل یک فایل داده یا محدوده کارفرما معتبر یا قابل خواندن نیست.",
+  snapshot_limit: "حجم یک فایل از سقف بررسی سریع ۱۶ مگابایت بیشتر است؛ سلامت آن تأیید نشد.",
+  synthetic_pass: "ساخت و خواندن فایل کوچک ساختگی در پوشه موقت موفق بود.",
+  synthetic_failed: "آزمون ساخت یا خواندن فایل ساختگی ناموفق بود.",
+  browser_dependency_missing: "بسته Playwright نصب نیست.",
+  browser_path_invalid: "مسیر اجرایی یا انتخاب هم‌زمان کانال و فایل مرورگر معتبر نیست.",
+  browser_not_selected: "وجود مرورگر پیش‌فرض به‌طور قطعی تأیید نشد.",
+  browser_installed_unverified: "فایل اجرایی مرورگر پیدا شد؛ اجرای واقعی هنوز آزموده نشده است.",
+  browser_channel_unverified: "کانال مرورگر تنظیم شده؛ نصب و اجرای آن تأیید نشده است.",
+  browser_missing: "فایل اجرایی مرورگر پیدا نشد.",
+  contract_valid_unverified: "ساختار قرارداد محلی معتبر است؛ دسترسی زنده بررسی نشده است.",
+  contract_invalid: "قرارداد یا فایل ورودی مجاز در دسترس یا معتبر نیست.",
+  manifest_unverified: "فایل ورودی وجود دارد؛ صحت محتوای آن در فرایند ورود داده بررسی می‌شود.",
+  employer_missing: "هویت کارفرما نیاز به تنظیم دارد.",
+  manual_only: "منبع مرورگری تنظیم نشده؛ ثبت دستی موقعیت و متقاضی قابل استفاده است.",
+  session_unverified: "پروفایل محلی موجود است؛ ورود کارفرما تأیید نشده است.",
+  session_missing: "پروفایل مرورگر کارفرما ایجاد یا تنظیم نشده است.",
+  session_invalid: "پروفایل مسیر خصوصی معتبر ندارد.",
+  demo_isolated: "برای حفاظت از داده واقعی، این قابلیت در حالت نمایشی فعال نیست.",
+  provider_missing: "یک مدل یا کلید ارائه‌دهنده تنظیم نشده است.",
+  provider_dependency_missing: "وابستگی ارائه‌دهنده نصب نشده است.",
+  gemini_unverified: "کلید و مدل Gemini تنظیم شده‌اند؛ اتصال و سهمیه بررسی نشده است.",
+  openai_unverified: "کلید و مدل OpenAI تنظیم شده‌اند؛ اتصال و سهمیه بررسی نشده است.",
+  rubric_missing: "معیار معتبر برای موقعیت‌های فعلی پیدا نشد.",
+  rubric_invalid: "معیارهای فعال قابل تأیید نیستند.",
+  rubric_available: "معیارهای فعال با قواعد هویت و نسخه جاری پیدا شدند.",
+  approval_valid: "تمام معیارهای فعال دارای تأیید معتبر برای نسخه و مدل فعلی هستند.",
+  approval_missing_or_invalid: "حداقل یک تأیید فعال موجود، معتبر یا مطابق نسخه و مدل نیست.",
+  approval_registry_invalid: "فایل خصوصی ثبت تأییدها معتبر یا قابل بررسی نیست.",
+  authorization_missing: "مجوز صریح پردازش بیرونی فعال نیست.",
+  authorization_enabled: "مجوز پردازش بیرونی در تنظیمات فعال است؛ اعتبار تأیید هر موقعیت مستقل بررسی می‌شود.",
+  optional_missing: "این اتصال اختیاری تنظیم نشده است.",
+  share_invalid: "مقصد اشتراک وجود ندارد، قابل دسترسی نیست یا از فضای خصوصی جدا نیست.",
+  share_unverified: "مقصد جداگانه تنظیم شده و بررسی اولیه مسیر انجام شده است؛ انتشار و دسترسی HR آزمایش نشده است.",
+  n8n_invalid: "نشانی امن n8n معتبر نیست؛ نباید شامل اطلاعات ورود یا پارامتر محرمانه باشد.",
+  n8n_unverified: "نشانی امن تنظیم شده؛ اتصال، احراز هویت و اجرای گردش کار آزمایش نشده است.",
+  backup_invalid: "مقصد مستقل و خصوصی پشتیبان معتبر یا قابل دسترسی نیست.",
+  backup_unverified: "مقصد مستقل و خصوصی بررسی شد؛ نوشتن پشتیبان یا اعتبار نسخه تأیید نشده است.",
+  restore_unverified: "مدرک اعتبارسنجی پشتیبان و بازیابی ایزوله در این بررسی وجود ندارد.",
+};
+const opsRecovery = {
+  runtime: ["اجرای نسخه نادرست می‌تواند باعث ناسازگاری شود.", "اپراتور: Python 3.13 و محیط مجازی را مطابق راهنمای راه‌اندازی انتخاب کند."],
+  dependencies: ["پردازش سند، ذخیره یا ساخت گزارش ممکن است کار نکند.", "اپراتور: در محیط مجازی requirements.txt یا requirements-demo.txt و سپس python -m pip check را اجرا کند."],
+  storage: ["ثبت یا بازیابی داده قابل اتکا نیست.", "اپراتور: پوشه خصوصی مستقل و مالکیت/ACL را بررسی کند؛ مسیر هدایت‌شده یا عمومی را استفاده نکند."],
+  snapshots: ["اطمینان از سوابق فعلی ممکن نیست.", "اپراتور: بدون حذف فایل، از داده نسخه پشتیبان بگیرد و JSON یا هویت کارفرما را با ابزارهای بازیابی معتبر بررسی کند."],
+  archive: ["اصل رزومه ممکن است ذخیره یا دریافت نشود.", "اپراتور: پوشه خصوصی داده را بررسی کند؛ اگر اولین اجراست ثبت مجاز یا آزمون نمایشی را انجام دهد."],
+  pdf: ["استخراج متن PDF ممکن است کار نکند.", "اپراتور: نصب PyMuPDF را بررسی کند و آزمون را دوباره اجرا کند."],
+  docx: ["استخراج متن DOCX ممکن است کار نکند.", "اپراتور: python-docx و lxml را بررسی کند؛ فایل خراب/رمزدار را به‌عنوان نتیجه موفق نپذیرد."],
+  excel: ["ساخت گزارش محلی ممکن است ناموفق شود.", "اپراتور: openpyxl و فضای خصوصی را بررسی کند؛ سپس از بخش گزارش‌ها دوباره تلاش کند."],
+  browser: ["جمع‌آوری مرورگری تا نصب و اجرای مرورگر تأیید نمی‌شود؛ ثبت دستی مستقل است.", "اپراتور: requirements-browser.txt و python -m playwright install chromium را اجرا کند. آزمون مرورگر آفلاین این صفحه را با اجازه اجرا کنید."],
+  employer: ["جمع‌آوری خودکار بدون منبع معتبر ممکن نیست.", "داخل برنامه: ثبت دستی موقعیت؛ اپراتور: قرارداد/فایل ورودی مجاز و هویت کارفرما را بررسی کند."],
+  session: ["ورود به پنل کارفرما هنوز تأیید نشده است.", "اپراتور مجاز: در مرورگر امن ورود و CAPTCHA یا MFA را دستی انجام دهد؛ هرگز کنترل‌ها را دور نزند."],
+  provider: ["ارزیابی AI ممکن نیست یا اتصال آن مشخص نیست؛ ثبت دستی و اکسل مستقل‌اند.", "اپراتور: فقط یک مدل و کلید را در محیط امن تنظیم کند. اتصال زنده را جداگانه با مجوز و بدون CV واقعی بررسی کند."],
+  rubric: ["امتیاز معتبر نیازمند معیارهای فعال و نسخه مشخص است.", "داخل برنامه: در موقعیت‌ها و بخش ارزیابی معیارهای هر موقعیت را تنظیم و بررسی کنید."],
+  approval: ["امتیاز بدون تأیید معتبر نمایش یا صادر نمی‌شود.", "داخل برنامه: مسئول مجاز HR در بخش ارزیابی نسخه، مدل و تاریخ اعتبار را جداگانه تأیید کند."],
+  external_authorization: ["ارسال CV کارفرما به AI تا مجوز صریح مجاز نیست.", "اپراتور: پس از مجوز صریح و مستند HR، تنظیم پردازش بیرونی را بررسی کند."],
+  share: ["اشتراک اختیاری است؛ گزارش خصوصی محلی باقی می‌ماند.", "اپراتور: پوشه مستقل و دسترسی HR را بررسی کند؛ انتشار واقعی فقط با مجوز."],
+  n8n: ["زمان‌بندی اختیاری است؛ اجرای محلی مستقل باقی می‌ماند.", "اپراتور: تنظیم URL امن، احراز هویت و اجرای مجاز گردش کار را جداگانه بررسی کند."],
+  backup: ["بدون مقصد معتبر، نسخه مستقل از داده اصلی تأیید نشده است.", "اپراتور: مقصد خصوصی جداگانه را تنظیم کند و طبق راهنمای پشتیبان‌گیری اعتبارسنجی کند."],
+  restore: ["بدون بازیابی ایزوله، امکان بازیابی پس از حادثه اثبات نشده است.", "اپراتور: با jobinja_backup.py و دستور verify اعتبار نسخه را بررسی کند؛ سپس restore را فقط در پوشه جدید ایزوله اجرا کند."],
+};
+
 
 function activatePage(name, options = {}) {
   if (!pageTitles[name]) return;
@@ -1064,45 +1149,135 @@ async function loadReports(current = session) {
   }
 }
 
+function applyOpsFilter() {
+  const selected = byId("ops-filter").value;
+  const cards = [...byId("system-grid").querySelectorAll(".system-item")];
+  for (const card of cards) {
+    card.hidden = selected === "core" ? card.dataset.required !== "true" :
+      selected === "attention" ? ["READY", "DISABLED"].includes(card.dataset.state) : false;
+  }
+  byId("ops-filter-empty").hidden = !cards.length || cards.some(card => !card.hidden);
+}
+
 async function loadSystem(current = session) {
   const host = byId("system-grid");
-  const result = await collectionRequest([host], current, () => json("/api/system/health", current));
-  if (!result) return;
-  {
-    host.replaceChildren();
-    const labels = {
-      flask: "Flask API", storage: "فضای ذخیره‌سازی", cv_archive: "بایگانی رزومه",
-      evaluation_provider: "ارائه‌دهنده ارزیابی", hr_rubric: "Rubric و تأیید HR",
-      browser_contract: "قرارداد مرورگر کارفرما", browser_runtime: "مرورگر Chromium",
-      employer_session: "نشست کارفرما", backup_destination: "مقصد پشتیبان‌گیری",
-      n8n: "اتصال n8n", hr_share: "پوشه مشترک HR",
-    };
-    const descriptions = {
-      flask: "این صفحه از سرور Flask پاسخ دریافت کرده است.",
-      storage: "آزمون نوشتن موقت و همگام‌سازی فضای داده.",
-      cv_archive: "وضعیت دسترسی به پوشه خصوصی رزومه‌ها.",
-      evaluation_provider: "کلید و مدل تنظیم شده‌اند؛ اتصال زنده در این صفحه آزمایش نمی‌شود.",
-      hr_rubric: "اعتبار نسخه Rubric و تأیید فعال HR بررسی شده است.",
-      browser_contract: "فایل قرارداد محلی اعتبارسنجی شده؛ دسترسی زنده پنل بررسی نشده است.",
-      browser_runtime: "مسیر اجرایی یا کانال مرورگر تنظیم شده؛ اجرای مرورگر تأیید نشده است.",
-      employer_session: "پروفایل مرورگر موجود است؛ احراز هویت پنل نیازمند بررسی است.",
-      backup_destination: "آزمون دسترسی نوشتن به مقصد خصوصی پشتیبان‌گیری.",
-      n8n: "نشانی امن تنظیم شده؛ اتصال و احراز هویت زنده بررسی نشده است.",
-      hr_share: "دسترسی نوشتن سرور بررسی شده؛ باز شدن لینک‌ها در رایانه HR نیازمند تأیید است.",
-    };
-    for (const [key, service] of Object.entries(result.services || {})) {
-      const card = element("div", "", "system-item");
-      const text = element("div");
-      text.append(element("strong", labels[key] || key));
-      text.append(element("small", descriptions[key] || "وضعیت محلی سرویس."));
-      if (key === "evaluation_provider" && service.provider) text.append(element("small", [service.provider, service.model].filter(Boolean).join(" / ")));
-      const state = element("span", systemLabels[service.status] || service.status, "system-state");
-      state.dataset.state = service.status;
-      card.append(text, state);
-      host.append(card);
-    }
+  const checked = byId("ops-checked-at");
+  const overall = byId("ops-overall");
+  checked.textContent = "در حال بررسی محلی…";
+  overall.textContent = "بررسی نشده";
+  overall.dataset.state = "NOT_VERIFIED";
+  byId("ops-summary").replaceChildren();
+  byId("ops-filter-empty").hidden = true;
+  let result;
+  try {
+    result = await collectionRequest([host], current, () => json("/api/operations", current));
+  } catch (error) {
+    if (current === session) checked.textContent = "بررسی ناموفق بود؛ نتیجه‌ای تأیید نشد.";
+    throw error;
   }
+  if (!result || current !== session) return;
+  const checks = result.checks;
+  const core = checks.filter(item => item.required);
+  const ready = core.filter(item => item.state === "READY").length;
+  const attention = checks.filter(item => !["READY","DISABLED"].includes(item.state)).length;
+  const status = core.some(item => item.state === "BLOCKED") ? "BLOCKED" :
+    core.every(item => item.state === "READY") ? "READY" : "DEGRADED";
+  overall.textContent = opsStates[status];
+  overall.dataset.state = status;
+  checked.textContent = "آخرین بررسی محلی: " + runTime.format(new Date(result.checked_at)) +
+    (result.mode === "demo" ? " · حالت نمایشی" : " · حالت واقعی");
+  for (const [value, label] of [
+    [displayNumber(ready) + " از " + displayNumber(core.length), "قابلیت اصلی آماده"],
+    [displayNumber(attention), "نیازمند پیگیری یا تأیید"],
+    [displayNumber(checks.length), "زیرسامانه بررسی‌شده"],
+  ]) {
+    const metric = element("div", "", "ops-metric");
+    metric.append(element("strong", value), element("span", label));
+    byId("ops-summary").append(metric);
+  }
+  host.replaceChildren();
+  for (const service of checks) {
+    const card = element("article", "", "system-item");
+    card.dataset.required = String(service.required);
+    card.dataset.state = service.state;
+    card.dataset.check = service.id;
+    const heading = element("div", "", "ops-card-heading");
+    heading.append(element("h3", opsNames[service.id]));
+    const state = element("span", opsStates[service.state], "system-state");
+    state.dataset.state = service.state;
+    heading.append(state);
+    const description = element("p", opsReasons[service.reason], "ops-card-scope");
+    card.append(heading, element("p", service.required ? "قابلیت اصلی · محلی" :
+      "وابسته به فرایند یا اتصال اختیاری", "ops-card-scope"), description);
+    if (service.id === "runtime") {
+      const runtime = element("p", "Python " + result.python.join(".") + " · " + result.platform, "ops-card-scope");
+      runtime.dir = "ltr";
+      card.append(runtime);
+    }
+    const recovery = element("details", "", "ops-card-recovery");
+    recovery.append(element("summary", service.state === "READY" ? "جزئیات بررسی" : "اثر و راهکار"));
+    const [impact, action] = opsRecovery[service.id];
+    recovery.append(element("p", impact), element("p", action));
+    if (service.id === "dependencies") {
+      const list = element("ul");
+      for (const pkg of result.packages) {
+        const row = element("li");
+        row.append(isolated("bdi", pkg.name + " " + pkg.expected, null, "ltr"),
+          document.createTextNode(" — " + opsStates[pkg.state]));
+        list.append(row);
+      }
+      recovery.append(list);
+    }
+    card.append(recovery);
+    host.append(card);
+  }
+  applyOpsFilter();
 }
+
+const probeLabels = {pdf:"PDF", docx:"DOCX", persistence:"ماندگاری داده", duplicates:"عدم ثبت تکراری",
+  excel:"اکسل", history:"تاریخچه", isolation:"جداسازی داده", browser_reporting:"گزارش آمادگی مرورگر"};
+async function runOpsProbe(kind) {
+  const current = session;
+  const prompt = kind === "browser" ? "مرورگر آفلاین با پروفایل موقت اجرا شود؟" :
+    "آزمون نمایشی مستقل با اسناد کاملاً ساختگی اجرا شود؟";
+  if (!confirm(prompt)) return;
+  const feedback = byId("ops-probe-result");
+  const buttons = [byId("probe-browser"),byId("probe-demo")];
+  buttons.forEach(button => button.disabled = true);
+  feedback.hidden = false;
+  delete feedback.dataset.result;
+  feedback.textContent = "آزمون محلی در حال اجراست…";
+  try {
+    const response = await request("/api/operations/probe/" + kind, {
+      method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({confirm:true})
+    }, current);
+    const result = await response.json();
+    if (current !== session) return;
+    if (response.status === 409) {
+      feedback.textContent = "آزمون دیگری در حال اجراست. بعداً دوباره تلاش کنید.";
+      feedback.dataset.result = "failed";
+      return;
+    }
+    const passed = response.ok && result.passed === true;
+    feedback.dataset.result = passed ? "passed" : "failed";
+    feedback.replaceChildren(element("strong", passed ? "آزمون موفق" :
+      result.reason === "timeout" ? "مهلت آزمون پایان یافت" : "آزمون ناموفق"));
+    if (result.checked_at) feedback.append(element("p", runTime.format(new Date(result.checked_at))));
+    for (const [key, ok] of Object.entries(result.checks || {})) {
+      if (probeLabels[key]) feedback.append(element("p", probeLabels[key] + " — " + (ok ? "موفق" : "ناموفق")));
+    }
+    if (!passed) feedback.append(element("p", "راهنمای رفع مشکل زیرسامانه را بررسی کنید و سپس دوباره تلاش کنید."));
+  } catch (error) {
+    if (current === session && error.name !== "AbortError") {
+      feedback.dataset.result = "failed";
+      feedback.textContent = "پاسخ آزمون در دسترس نیست؛ نتیجه‌ای تأیید نشد.";
+    }
+  } finally { buttons.forEach(button => button.disabled = false); }
+}
+byId("ops-filter").addEventListener("change", applyOpsFilter);
+byId("support-report").addEventListener("click", event => download("/api/operations/support", "jobinja-support.json", event.currentTarget));
+byId("probe-browser").addEventListener("click", () => runOpsProbe("browser"));
+byId("probe-demo").addEventListener("click", () => runOpsProbe("demo"));
 
 document.querySelectorAll(".nav-item").forEach((button) => {
   button.addEventListener("click", () => activatePage(button.dataset.page));
@@ -1234,8 +1409,23 @@ byId("logout").addEventListener("click", () => signOut());
 byId("export").addEventListener("click", (event) => download("/api/export", "report.xlsx", event.currentTarget));
 
 async function initializeWorkspace(current) {
-  const stats = await json("/api/dashboard", current);
-  await refresh(current, stats);
+  try {
+    const stats = await json("/api/dashboard", current);
+    await refresh(current, stats);
+  } catch (error) {
+    if (current !== session || error.name === "AbortError") throw error;
+    // A corrupt store can prevent normal dashboard data loading; retain the
+    // Operations Center only after the protected endpoint accepts the session.
+    await json("/api/operations", current);
+    if (current !== session) return;
+    byId("gate").hidden = true;
+    byId("workspace").hidden = false;
+    byId("logout").hidden = demoMode;
+    byId("token").value = "";
+    notice("بارگذاری داده‌های اصلی ناموفق بود. مرکز عملیات را بررسی کنید.", true);
+    activatePage("system");
+    return;
+  }
   if (current !== session) return;
   byId("gate").hidden = true;
   byId("workspace").hidden = false;

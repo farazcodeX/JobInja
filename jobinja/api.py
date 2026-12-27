@@ -8,6 +8,10 @@ import hashlib
 from hmac import compare_digest
 import json
 import os
+import subprocess
+import sys
+import tempfile
+from threading import Lock
 import pymupdf
 from pathlib import Path
 from statistics import mean
@@ -22,6 +26,7 @@ except ImportError:  # OpenAI is optional for local demo mode.
 from werkzeug.exceptions import HTTPException
 
 from jobinja.postings import Catalog, identity
+from jobinja import operations
 from jobinja.hr import register_hr, Revisions
 from jobinja.collection import collect_and_report
 from jobinja.employer_collection import collect_received_resume
@@ -877,6 +882,77 @@ def create_app(
                 except (OSError, ValueError):
                     abort(503, "The private report was generated, but HR share publication failed.")
         return jsonify(status="completed", application_count=len(safe_records), shared=bool(share)), 201
+
+    # New operations surface is independent of the legacy health API. It does
+    # not run scans, evaluate CVs, publish reports or acquire business write locks.
+    diagnostics_gate = Lock()
+
+    def operating_report():
+        def validate_stores():
+            scoped_records()
+            catalog.read()
+            workflow_store.entries()
+            revisions.read()
+            runs.validate_snapshot()
+        return operations.report(
+            app.config, data_dir,
+            store_paths=(store.path, catalog.path, workflow_store.path,
+                         data_dir / scan_store_name, revisions.path),
+            validate_stores=validate_stores, rubric_context=configured_rubric_context,
+            rubric_rows=rubric_status_rows,
+        )
+
+    @app.get("/api/operations")
+    def operations_status():
+        return jsonify(operating_report())
+
+    @app.get("/api/operations/support")
+    def operations_support():
+        response = jsonify(operations.support_report(operating_report()))
+        response.headers["Content-Disposition"] = 'attachment; filename="jobinja-support.json"'
+        return response
+
+    @app.post("/api/operations/probe/<kind>")
+    def operations_probe(kind):
+        if kind not in {"browser", "demo"}:
+            abort(404)
+        consent = request.get_json(silent=True)
+        if not isinstance(consent, dict) or set(consent) != {"confirm"} or consent["confirm"] is not True:
+            abort(400, "Explicit local diagnostic confirmation required.")
+        if not diagnostics_gate.acquire(blocking=False):
+            return jsonify(error="Diagnostic already running."), 409
+        try:
+            # Remove live credentials and configuration from the isolated worker.
+            env = {k: v for k, v in os.environ.items()
+                   if not k.startswith(("JOBINJA_", "OPENAI_", "GEMINI_"))}
+            if kind == "browser":
+                for name in ("JOBINJA_CHROMIUM", "JOBINJA_BROWSER_CHANNEL"):
+                    if os.getenv(name):
+                        env[name] = os.environ[name]
+            with tempfile.TemporaryDirectory(prefix="jobinja-ops-worker-") as scratch:
+                try:
+                    command = [sys.executable, "-m", "jobinja.operations",
+                               "--browser-check" if kind == "browser" else "--demo-smoke",
+                               "--scratch", scratch]
+                    result = subprocess.run(command, env=env, capture_output=True,
+                                            timeout=20, check=False)
+                    parsed = json.loads(result.stdout)
+                    passed = result.returncode == 0 and parsed.get("passed") is True
+                    # Reconstruct a completely fixed response; subprocess stdout
+                    # and stderr are never returned even if the worker fails.
+                    keys = ("pdf", "docx", "persistence", "duplicates", "excel", "history", "isolation", "browser_reporting")
+                    checks = {key: parsed.get("checks", {}).get(key) is True for key in keys} if kind == "demo" else {}
+                    if kind == "demo":
+                        passed &= all(checks.values())
+                    reason = "completed" if passed else "failed"
+                except subprocess.TimeoutExpired:
+                    passed, reason, checks = False, "timeout", {}
+                except (OSError, ValueError, TypeError, AttributeError):
+                    passed, reason, checks = False, "failed", {}
+            return jsonify(passed=bool(passed), reason=reason, checks=checks,
+                           checked_at=datetime.now(UTC).isoformat()), 200 if passed else 503
+        finally:
+            diagnostics_gate.release()
 
     @app.get("/api/system/health")
     def system_health():

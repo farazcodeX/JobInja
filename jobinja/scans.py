@@ -83,6 +83,10 @@ class ScanRuns:
         except ValueError:
             raise InvalidStore("Scan history has an invalid schema.") from None
 
+    def validate_snapshot(self) -> None:
+        """Validate the persisted history without recovery, locks or mutation."""
+        self._read()
+
     def _acquire(self) -> TextIO:
         path = _reject_redirected_path(self._lock_path)
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
