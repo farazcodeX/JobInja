@@ -10,6 +10,7 @@ from jobinja import scans
 from jobinja.employer_collection import EmployerAuthenticationRequired
 from jobinja.intake_errors import BrowserLaunchError
 from jobinja.scans import ScanOutcome, ScanRuns
+from jobinja.storage import RunInProgress
 
 
 def finish(runs, run_id):
@@ -178,3 +179,40 @@ def test_demo_scan_history_rejects_unmarked_or_real_records(tmp_path):
     }), encoding="utf-8")
     with pytest.raises(InvalidStore, match="synthetic source marker"):
         ScanRuns(path, source="demo").history(limit=1)
+
+
+def test_export_exclusive_waits_for_terminal_lock_but_refuses_active_scan(tmp_path, monkeypatch):
+    path = tmp_path / "scans.json"
+    first, second = ScanRuns(path), ScanRuns(path)
+    finish_work, terminal_written, release_lock = Event(), Event(), Event()
+    original_write = scans.write_json
+
+    def hold_terminal_write(path, runs):
+        original_write(path, runs)
+        if any(row["status"] == "completed" for row in runs.values()):
+            terminal_written.set()
+            assert release_lock.wait(5)
+
+    def work():
+        assert finish_work.wait(5)
+        return 0
+
+    def allow_release(seconds):
+        release_lock.set()
+        time.sleep(seconds)
+
+    monkeypatch.setattr(scans, "write_json", hold_terminal_write)
+    monkeypatch.setattr(scans, "sleep", allow_release)
+    run, _ = first.start(work)
+    try:
+        with pytest.raises(RunInProgress):
+            second.exclusive()
+        assert not release_lock.is_set()
+        finish_work.set()
+        assert terminal_written.wait(5)
+        assert second.get(run["run_id"])["status"] == "completed"
+        with second.exclusive():
+            assert release_lock.is_set()
+    finally:
+        finish_work.set()
+        release_lock.set()
