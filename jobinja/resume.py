@@ -42,13 +42,15 @@ def validate_docx_archive(source) -> None:
         ):
             raise InvalidResume("DOCX archive has an invalid structure or exceeds safe limits.")
         for member in members:
-            name = member.filename
+            # ZipInfo may sanitize embedded NUL or normalize Windows separators.
+            # Validate the original name before trusting that normalized value.
+            name = member.orig_filename
             parts = name.rstrip("/").split("/")
             if (
                 member.flag_bits & 1
                 or member.compress_type not in (ZIP_STORED, ZIP_DEFLATED)
                 or stat.S_ISLNK(member.external_attr >> 16)
-                or "\\" in name
+                or "\\" in name or "\x00" in name
                 or any(part in {"", ".", ".."} or ":" in part for part in parts)
             ):
                 raise InvalidResume("DOCX archive contains unsupported or unsafe entries.")

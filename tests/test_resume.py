@@ -168,7 +168,11 @@ def test_docx_archive_rejects_unsafe_or_duplicate_entries_before_parsing(tmp_pat
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
         with ZipFile(path, "a") as doc:
-            doc.writestr(entry, "synthetic")
+            doc.writestr(entry.replace("\\", "/"), "synthetic")
+    # zipfile normalizes os.sep on Windows; use the actual hostile filename
+    # bytes in both ZIP headers so the security test is identical everywhere.
+    if "\\" in entry:
+        path.write_bytes(path.read_bytes().replace(entry.replace("\\", "/").encode(), entry.encode()))
     result = extract_resume(path)
     assert result.status == ExtractionStatus.FAILED
     assert "archive" in result.reason

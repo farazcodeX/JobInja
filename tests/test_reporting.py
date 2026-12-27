@@ -127,6 +127,7 @@ def test_export_refuses_unsafe_resume_links_without_dropping_rows(tmp_path, path
 
 
 def test_demo_is_repeatable_and_exports_two_original_resumes(tmp_path):
+    tmp_path = tmp_path / "private-demo"
     store = JsonApplicationStore(tmp_path / "demo-applications.json")
 
     for _ in range(2):
@@ -211,6 +212,7 @@ def test_unreadable_archived_file_is_not_linked(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("missing_count", [1, 2])
 def test_collection_report_preserves_evaluations_with_unavailable_archives(tmp_path, missing_count):
+    tmp_path = tmp_path / "private-demo"
     report = run_demo(tmp_path)
     store = JsonApplicationStore(tmp_path / "demo-applications.json")
     records = store.records()

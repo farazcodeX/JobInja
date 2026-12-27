@@ -47,3 +47,7 @@ Ten repetitions per Flask test-client route; P95 nearest rank, Python tracemallo
 - Native Windows and CPython 3.13 execution require GitHub Actions. Local Unix shell syntax checked; real Flask subprocess worked using 3.12.16, not the strict 3.13 shell launcher.
 - Existing backup/restore and n8n contract tests are synthetic/offline; no encrypted production backup acquisition, live n8n connectivity, provider billing/keys, employer authentication, or deployment.
 - No claims of exhaustive penetration testing or full concurrency/fault matrix; no changes to application architecture, branding or AI 1 branch.
+
+## Native Windows CI follow-up
+
+First pushed workflow run 52069779095 exposed nine native directory/ACL failures and one platform-normalized malformed ZIP fixture (79 passed, 10 failed). Rather than permitting other identities, new directories now get an explicit current-user-only DACL and owner, with encoded PowerShell arguments and safe reason codes; existing directory ACLs are verified, never silently rewritten. The archive validator checks original ZIP entry names before platform normalization. Synthetic report tests now let the application create private child directories. Added Unicode private-directory reopen regression. Follow-up Linux full suite: 339 passed, 6 skipped (17.38s; before the final original-ZIP-name check, which was separately focused-tested). Native CI rerun required.

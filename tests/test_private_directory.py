@@ -39,3 +39,10 @@ def test_directory_writable_performs_a_temporary_write_probe(tmp_path, monkeypat
     monkeypatch.setattr("jobinja.private_directory.NamedTemporaryFile", denied)
     assert not directory_writable(target)
     assert list(target.iterdir()) == []
+
+
+def test_private_directory_can_be_reopened_without_acl_changes(tmp_path):
+    target = private_directory(tmp_path / "private دوباره")
+    (target / "synthetic.txt").write_text("synthetic", encoding="utf-8")
+    assert private_directory(target) == target
+    assert (target / "synthetic.txt").read_text(encoding="utf-8") == "synthetic"
