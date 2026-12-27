@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable
 import os
+from io import BytesIO
 from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
@@ -52,6 +53,56 @@ def _resume_link(resume_path: str | None, resume_root: Path, workbook_dir: Path)
     return quote(relative, safe="/")
 
 
+def _append_literal_row(sheet: Worksheet, values) -> None:
+    sheet.append(_INVALID_XML.sub("", value) if isinstance(value, str) else value for value in values)
+    for cell in sheet[sheet.max_row]:
+        if isinstance(cell.value, str):
+            # Force literal string cell type even for formula-like or multiline text.
+            cell.data_type = "s"
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+
+
+def export_hr_workload(rows, metrics) -> BytesIO:
+    """Scope-limited workload workbook: no CV/notes/names, paths or secret material."""
+    workbook = Workbook()
+    summary = workbook.active
+    summary.title = "وضعیت بررسی"
+    _append_literal_row(summary, ("شاخص", "مقدار"))
+    for key, value in metrics.items():
+        if isinstance(value, (int,str)):
+            _append_literal_row(summary,(key,value))
+    stages = workbook.create_sheet("مراحل")
+    _append_literal_row(stages,("مرحله","تعداد"))
+    for key,value in metrics["stage_counts"].items():
+        _append_literal_row(stages,(key,value))
+    activity = workbook.create_sheet("فعالیت")
+    _append_literal_row(activity,("روز UTC","تعداد فعالیت"))
+    for day,count in metrics["activity_by_day"].items():
+        _append_literal_row(activity,(day,count))
+    queue = workbook.create_sheet("صف بررسی")
+    _append_literal_row(queue,("شناسه درخواست","شناسه موقعیت","عنوان موقعیت","مرحله","تاریخ درخواست",
+                               "سابقه انتظار (روز)","وضعیت تأیید","امتیاز معتبر","تعداد یادداشت"))
+    for row in rows:
+        _append_literal_row(queue,tuple(row.get(key) for key in ("id","posting_id","job_title","review_stage",
+            "applied_at","age_days","approval_state","score","note_count")))
+    for sheet in workbook:
+        sheet.sheet_view.rightToLeft = True
+        sheet.freeze_panes = "A2"
+        for cell in sheet[1]:
+            cell.font = Font(bold=True,color="FFFFFF")
+            cell.fill = PatternFill(fill_type="solid",fgColor="40369F")
+        for column in range(1,sheet.max_column+1):
+            sheet.column_dimensions[get_column_letter(column)].width = 28
+        sheet.auto_filter.ref = sheet.dimensions
+    stream = BytesIO()
+    try:
+        workbook.save(stream)
+    finally:
+        workbook.close()
+    stream.seek(0)
+    return stream
+
+
 def _add_row(
     sheet: Worksheet, row_number: int, record: ApplicationRecord, resume_root: Path, workbook_dir: Path
 ) -> None:
@@ -83,13 +134,7 @@ def _add_row(
         evidence_text(evaluation.strengths) if evaluation else None,
         evidence_text(evaluation.weaknesses) if evaluation else None,
     )
-    sheet.append(_INVALID_XML.sub("", value) if isinstance(value, str) else value for value in values)
-    for column in range(1, len(values) + 1):
-        cell = sheet.cell(row_number, column)
-        if isinstance(cell.value, str):
-            # Applicant-supplied values must remain literal Excel text.
-            cell.data_type = "s"
-            cell.alignment = Alignment(vertical="top", wrap_text=True)
+    _append_literal_row(sheet, values)
 
     if link:
         cell = sheet.cell(row_number, 3)

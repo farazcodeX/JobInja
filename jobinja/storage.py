@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 import errno
 import json
@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
 from typing import Annotated, Literal, TextIO
+from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -203,8 +204,95 @@ class WorkflowChange(_StorageModel):
     note: Annotated[str, Field(max_length=500)] | None = None
 
 
+# Terminal decisions can be reopened only by an explicit review action.
+FINAL_STAGES = frozenset({ReviewStage.HIRED, ReviewStage.REJECTED})
+PENDING_STAGES = frozenset(set(ReviewStage) - FINAL_STAGES)
+ActorScope = Literal["workspace", "demo", "local"]
+Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+EventId = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
+
+
+class WorkflowConflict(RuntimeError):
+    """The expected persisted review revision is stale."""
+
+
+class ReviewNote(_StorageModel):
+    id: EventId
+    text: Annotated[str, Field(min_length=1, max_length=1000)]
+    created_at: datetime
+    modified_at: datetime
+    actor_scope: ActorScope
+
+
+class ReviewEvent(_StorageModel):
+    schema_version: Literal[1] = 1
+    id: EventId
+    revision: Annotated[int, Field(ge=1)]
+    timestamp: datetime
+    kind: Literal["stage_changed", "decision_recorded", "reopened", "decision_corrected",
+                  "legacy_note_changed", "note_created", "note_edited", "note_removed"]
+    application_id: Digest
+    posting_id: Digest | None
+    actor_scope: ActorScope
+    previous_stage: ReviewStage
+    resulting_stage: ReviewStage
+    note_id: EventId | None = None
+    legacy_note_changed: bool = False
+    evaluation_state: Literal["completed", "blocked", "failed", "pending", "demo", "unknown"] = "unknown"
+    approval_state: Literal["available", "unavailable", "demo", "unknown"] = "unknown"
+
+
 class WorkflowEntry(WorkflowChange):
     history: tuple[WorkflowChange, ...] = ()
+    # Existing version-1 snapshots need no migration or fabricated audit rows.
+    revision: Annotated[int, Field(ge=0)] = 0
+    notes: tuple[ReviewNote, ...] = ()
+    activity: tuple[ReviewEvent, ...] = ()
+    legacy_history_count: Annotated[int, Field(ge=0)] = 0
+
+    @model_validator(mode="after")
+    def validate_activity(self):
+        if self.revision != len(self.activity):
+            raise ValueError("Incomplete review activity.")
+        identifiers = set()
+        note_states = {}
+        seen_notes = set()
+        last_stage = self.activity[0].previous_stage if self.activity else self.stage
+        for revision, event in enumerate(self.activity, 1):
+            if (event.revision != revision or event.id in identifiers
+                    or event.previous_stage != last_stage or event.timestamp.utcoffset() != timedelta(0)):
+                raise ValueError("Invalid review event sequence.")
+            identifiers.add(event.id)
+            last_stage = event.resulting_stage
+            if event.kind.startswith("note_"):
+                if not event.note_id or event.previous_stage != event.resulting_stage or event.legacy_note_changed:
+                    raise ValueError("Invalid note activity.")
+                if event.kind == "note_created":
+                    if event.note_id in seen_notes:
+                        raise ValueError("Duplicate note identity.")
+                    note_states[event.note_id] = (event.timestamp,event.timestamp,event.actor_scope)
+                    seen_notes.add(event.note_id)
+                elif event.note_id not in note_states or note_states[event.note_id][2] != event.actor_scope:
+                    raise ValueError("Unknown note identity or actor scope.")
+                elif event.kind == "note_removed":
+                    del note_states[event.note_id]
+                else:
+                    created, _, actor = note_states[event.note_id]
+                    note_states[event.note_id] = (created,event.timestamp,actor)
+            else:
+                if event.note_id is not None:
+                    raise ValueError("Unexpected note reference.")
+                previous, following = event.previous_stage, event.resulting_stage
+                expected = ("legacy_note_changed" if previous == following else
+                            "decision_corrected" if previous in FINAL_STAGES and following in FINAL_STAGES else
+                            "reopened" if previous in FINAL_STAGES else
+                            "decision_recorded" if following in FINAL_STAGES else "stage_changed")
+                if event.kind != expected or (expected == "legacy_note_changed" and not event.legacy_note_changed):
+                    raise ValueError("Invalid stage activity.")
+        current_notes = {n.id:(n.created_at,n.modified_at,n.actor_scope) for n in self.notes}
+        if (last_stage != self.stage or note_states != current_notes or len(self.notes) != len(current_notes)):
+            raise ValueError("Review and event state disagree.")
+        return self
 
 
 class _WorkflowSnapshot(_StorageModel):
@@ -213,7 +301,8 @@ class _WorkflowSnapshot(_StorageModel):
 
     @model_validator(mode="after")
     def validate_application_ids(self) -> "_WorkflowSnapshot":
-        if any(not re.fullmatch(r"[a-f0-9]{64}", key) for key in self.entries):
+        if any(not re.fullmatch(r"[a-f0-9]{64}", key) or any(event.application_id != key for event in entry.activity)
+               for key, entry in self.entries.items()):
             raise ValueError("Workflow entries must use canonical application identifiers.")
         return self
 
@@ -247,11 +336,55 @@ class JsonWorkflowStore:
     def get(self, application_id: str) -> WorkflowEntry:
         return self._read().entries.get(application_id, WorkflowEntry())
 
-    def update(
-        self, application_id: str, stage: ReviewStage | str, note: str | None = None,
-    ) -> WorkflowEntry:
+    def _mutate(self, application_id, expected_revision, posting_id, actor_scope, evaluation_state, approval_state, change):
         if not re.fullmatch(r"[a-f0-9]{64}", application_id):
             raise ValueError("Invalid canonical application identifier.")
+        if expected_revision is not None and (type(expected_revision) is not int or expected_revision < 0):
+            raise ValueError("Invalid review revision.")
+        _reject_redirected_path(self.path)
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock_path = self.path.with_name(f"{self.path.name}.lock")
+        _reject_redirected_path(lock_path)
+        with lock_path.open("a") as lock:
+            _lock_file(lock)
+            snapshot = self._read()
+            existed = application_id in snapshot.entries
+            previous = snapshot.entries.get(application_id, WorkflowEntry())
+            # Unversioned legacy clients may initiate a review, but cannot overwrite
+            # any versioned action (including a note). Internal local callers retain
+            # historical compatibility; every HTTP mutation supplies its actor scope.
+            if expected_revision is None:
+                if actor_scope != "local" and existed:
+                    raise WorkflowConflict("Review changed; refresh before saving.")
+            elif previous.revision != expected_revision:
+                raise WorkflowConflict("Review changed; refresh before saving.")
+            if any(e.posting_id not in (None, posting_id) for e in previous.activity) and posting_id is not None:
+                raise InvalidStore("Review posting identity has changed.")
+            now = datetime.now(UTC)
+            changes, kind, note_id, legacy_note_changed = change(previous, now)
+            if kind is None:
+                return previous
+            revision = previous.revision + 1
+            event = ReviewEvent(id=uuid4().hex, revision=revision, timestamp=now, kind=kind,
+                                application_id=application_id, posting_id=posting_id, actor_scope=actor_scope,
+                                previous_stage=previous.stage, resulting_stage=changes.get("stage", previous.stage),
+                                note_id=note_id, legacy_note_changed=legacy_note_changed,
+                                evaluation_state=evaluation_state, approval_state=approval_state)
+            legacy_count = previous.legacy_history_count if previous.revision else len(previous.history) + int(previous.updated_at is not None)
+            entry = WorkflowEntry.model_validate(previous.model_dump() | changes | {
+                "revision": revision, "activity": previous.activity + (event,), "legacy_history_count":legacy_count})
+            entries = dict(snapshot.entries)
+            entries[application_id] = entry
+            updated = _WorkflowSnapshot(version=1, entries=entries)
+            # One atomic replace under the canonical workflow lock: never a separate
+            # audit write or out-of-sync transaction. Read-time schema validation
+            # fails closed instead of silently reconstructing missing events.
+            write_json(self.path, updated.model_dump(mode="json"))
+            return entry
+
+    def update(self, application_id: str, stage: ReviewStage | str, note: str | None = None,
+               *, expected_revision=None, posting_id=None, actor_scope="local",
+               evaluation_state="unknown", approval_state="unknown", reopen=False, preserve_note=False) -> WorkflowEntry:
         try:
             selected_stage = stage if isinstance(stage, ReviewStage) else ReviewStage(stage)
         except (TypeError, ValueError):
@@ -262,26 +395,71 @@ class JsonWorkflowStore:
             note = note.strip() or None
             if note is not None and len(note) > 500:
                 raise ValueError("Workflow note must be 500 characters or fewer.")
+        if type(reopen) is not bool:
+            raise ValueError("Invalid correction confirmation.")
 
-        _reject_redirected_path(self.path)
-        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        lock_path = self.path.with_name(f"{self.path.name}.lock")
-        _reject_redirected_path(lock_path)
-        with lock_path.open("a") as lock:
-            _lock_file(lock)
-            snapshot = self._read()
-            previous = snapshot.entries.get(application_id)
-            history = previous.history + (WorkflowChange(stage=previous.stage,
-                updated_at=previous.updated_at, note=previous.note),) if previous else ()
-            entry = WorkflowEntry(
-                history=history,
-                stage=selected_stage, updated_at=datetime.now().astimezone(), note=note,
-            )
-            entries = dict(snapshot.entries)
-            entries[application_id] = entry
-            updated = _WorkflowSnapshot(version=1, entries=entries)
-            write_json(self.path, updated.model_dump(mode="json"))
-            return entry
+        def change(previous, now):
+            selected_note = previous.note if preserve_note else note
+            changed_note = selected_note != previous.note
+            if selected_stage == previous.stage and not changed_note:
+                return {}, None, None, False
+            if previous.stage in FINAL_STAGES and selected_stage != previous.stage:
+                if not reopen or selected_stage not in {ReviewStage.REVIEWING, ReviewStage.NEEDS_HR_REVIEW, *FINAL_STAGES}:
+                    raise ValueError("Final decision requires explicit authorized reopening or correction.")
+                kind = "decision_corrected" if selected_stage in FINAL_STAGES else "reopened"
+            elif selected_stage == previous.stage:
+                kind = "legacy_note_changed"
+            elif selected_stage in FINAL_STAGES:
+                kind = "decision_recorded"
+            else:
+                kind = "stage_changed"
+            history = previous.history + ((WorkflowChange(stage=previous.stage,
+                updated_at=previous.updated_at, note=previous.note),) if previous.updated_at is not None else ())
+            return {"stage":selected_stage, "updated_at":now, "note":selected_note,
+                    "history":history}, kind, None, changed_note
+        return self._mutate(application_id, expected_revision, posting_id, actor_scope, evaluation_state, approval_state, change)
+
+    def update_note(self, application_id, action, *, expected_revision, posting_id, actor_scope,
+                    evaluation_state, approval_state="unknown", note_id=None, text=None):
+        if action not in {"create", "edit", "remove"}:
+            raise ValueError("Unsupported note action.")
+        if type(expected_revision) is not int or expected_revision < 0:
+            raise ValueError("Review revision is required.")
+        if action != "remove":
+            if not isinstance(text, str) or not 1 <= len(text.strip()) <= 1000:
+                raise ValueError("Provide a note of 1–1000 characters.")
+            text = text.strip()
+        if action == "create":
+            if note_id is not None:
+                raise ValueError("Note identity is generated by the server.")
+            note_id = uuid4().hex
+        elif not isinstance(note_id, str) or not re.fullmatch(r"[a-f0-9]{32}", note_id):
+            raise ValueError("Invalid note identifier.")
+
+        def change(previous, now):
+            notes = list(previous.notes)
+            existing = next((n for n in notes if n.id == note_id), None)
+            if action == "create":
+                notes.append(ReviewNote(id=note_id, text=text, created_at=now, modified_at=now, actor_scope=actor_scope))
+            else:
+                if existing is None:
+                    raise KeyError("Note not found.")
+                # The existing token is shared, so the only honest actor identity
+                # is its authenticated scope, never an invented user name.
+                if existing.actor_scope != actor_scope:
+                    raise PermissionError("Note belongs to another actor scope.")
+                index = notes.index(existing)
+                if action == "edit":
+                    if existing.text == text:
+                        return {}, None, None, False
+                    notes[index] = ReviewNote(id=note_id, text=text, created_at=existing.created_at,
+                                              modified_at=now, actor_scope=actor_scope)
+                else:
+                    notes.pop(index)
+            kind = {"create":"note_created", "edit":"note_edited", "remove":"note_removed"}[action]
+            return {"notes":tuple(notes)}, kind, note_id, False
+
+        return self._mutate(application_id, expected_revision, posting_id, actor_scope, evaluation_state, approval_state, change)
 
 
 class _Snapshot(_StorageModel):

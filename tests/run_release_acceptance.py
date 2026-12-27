@@ -228,7 +228,7 @@ def browser_check(browser, url, width, height, screenshots=None):
     assert downloaded.value.path().read_bytes().startswith(b"PK")
     dialog.locator(".workflow-editor select").select_option("reviewing")
     dialog.locator(".workflow-editor textarea").fill("Synthetic release review")
-    dialog.locator(".workflow-editor button").click()
+    dialog.locator(".workflow-editor button.primary").click()
     expect(page.locator("#notice")).to_contain_text("ذخیره شد")
     expect(dialog.locator(".workflow-editor select")).to_have_value("reviewing")
     page.keyboard.press("Escape")

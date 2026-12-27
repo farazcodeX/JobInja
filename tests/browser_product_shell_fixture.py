@@ -187,7 +187,7 @@ def main() -> int:
                     page.locator("#details[open]").wait_for(state="visible")
                     page.locator('.workflow-editor select').select_option("shortlisted")
                     page.locator('.workflow-editor textarea').fill("برای مصاحبه فنی")
-                    page.locator('.workflow-editor button').click()
+                    page.locator('.workflow-editor button.primary').click()
                     page.wait_for_function(
                         "() => document.querySelector('#notice').textContent.includes('ذخیره شد')",
                         timeout=3000,

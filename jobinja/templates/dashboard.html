@@ -46,6 +46,7 @@
           <nav id="primary-nav" class="primary-nav">
             <button type="button" class="nav-item active" data-page="overview" aria-current="page"><span class="nav-icon" aria-hidden="true">⌂</span><span>نمای کلی</span></button>
             <button type="button" class="nav-item" data-page="applicants"><span class="nav-icon" aria-hidden="true">♙</span><span>متقاضیان</span></button>
+            <button type="button" class="nav-item" data-page="workbench"><span class="nav-icon" aria-hidden="true">✓</span><span>میز بررسی HR</span></button>
             <button type="button" class="nav-item" data-page="jobs"><span class="nav-icon" aria-hidden="true">▣</span><span>موقعیت‌های شغلی</span></button>
             <button type="button" class="nav-item" data-page="pipeline"><span class="nav-icon" aria-hidden="true">⇢</span><span>مسیر استخدام</span></button>
             <button type="button" class="nav-item" data-page="scans"><span class="nav-icon" aria-hidden="true">◷</span><span>اجرای اسکن‌ها</span></button>
@@ -146,6 +147,34 @@
               </div>
               <nav class="pagination" aria-label="صفحه‌بندی فهرست متقاضیان"><button type="button" id="previous-page" class="quiet" disabled>قبلی</button><span id="page-label" class="muted" aria-live="polite"></span><button type="button" id="next-page" class="quiet" disabled>بعدی</button></nav>
             </section>
+          </section>
+
+          <section id="page-workbench" class="app-page" hidden aria-labelledby="hr-title">
+            <div class="module-heading"><div><h1 id="hr-title" tabindex="-1">میز بررسی منابع انسانی</h1><p>رسیدگی به متقاضیان، ثبت تصمیم و پیگیری فعالیت‌ها.</p></div><div class="module-actions"><button type="button" id="hr-refresh" class="secondary">↻ به‌روزرسانی</button><button type="button" id="hr-export" class="quiet">گزارش اکسل</button></div></div>
+            <article class="panel-card hr-overview" aria-labelledby="hr-metrics-title">
+              <div class="panel-heading"><div><h2 id="hr-metrics-title">وضعیت صف انتخاب‌شده</h2><p class="section-subtitle">رد یا استخدام، بررسی تکمیل‌شده محسوب می‌شود؛ باز کردن پرونده به‌تنهایی تکمیل نیست.</p></div></div>
+              <div id="hr-metrics" class="hr-metrics" aria-live="polite"></div>
+              <details id="hr-workload"><summary>فعالیت و حجم کار</summary>
+                <div id="hr-activity-metrics"></div><p class="section-subtitle">بازه فعالیت بر اساس روز UTC و شامل هر دو تاریخ است. تعداد فعالیت، تعداد افراد یا بهره‌وری افراد نیست؛ حساب مشترک هویت فردی ندارد.</p>
+              </details>
+            </article>
+            <article class="panel-card" aria-labelledby="hr-queue-title">
+              <div class="panel-heading"><div><h2 id="hr-queue-title">صف روزانه بررسی</h2><p class="section-subtitle">اول موارد نیازمند بازبینی یا اطلاعات ناقص، سپس مرحله و قدمت ثبت‌شده. امتیاز مبنای اولویت نیست.</p></div><span id="hr-count" role="status" class="result-count"></span></div>
+              <form id="hr-filters" class="hr-filters">
+                <div class="filter-field"><label for="hr-search">جست‌وجو</label><input id="hr-search" name="q" type="search" maxlength="150" placeholder="نام، عنوان یا شناسه"></div>
+                <div class="filter-field"><label for="hr-view">نمای صف</label><select id="hr-view" name="view"><option value="pending">در انتظار بررسی</option><option value="all">همه متقاضیان</option><option value="new">جدید</option><option value="reviewing">در حال بررسی</option><option value="attention">نیازمند پیگیری</option><option value="decision">در انتظار تصمیم (فهرست نهایی)</option><option value="approval">تأیید ارزیابی نامعتبر / ناموجود</option><option value="completed">بررسی تکمیل‌شده</option></select></div>
+                <details id="hr-advanced" class="hr-advanced"><summary>فیلترهای بیشتر و بازه فعالیت</summary><div class="hr-advanced-grid">
+                <div class="filter-field"><label for="hr-posting">موقعیت شغلی</label><select name="posting" id="hr-posting"><option value="">همه موقعیت‌ها</option></select></div>
+                <div class="filter-field"><label for="hr-stage">مرحله استخدام</label><select name="stage" id="hr-stage"><option value="">همه مراحل</option></select></div>
+                <div class="filter-field"><label for="hr-sort">ترتیب</label><select name="sort" id="hr-sort"><option value="priority">اولویت پیگیری</option><option value="oldest">قدیمی‌ترین درخواست</option><option value="newest">جدیدترین درخواست</option></select></div>
+                <div class="filter-field"><label for="hr-from">فعالیت از (UTC)</label><input type="date" name="start" id="hr-from"></div>
+                <div class="filter-field"><label for="hr-through">فعالیت تا (UTC)</label><input type="date" name="end" id="hr-through"></div>
+                </div></details>
+                <div class="module-actions"><button type="submit" class="primary">اعمال فیلتر</button><button type="button" id="hr-clear" class="quiet">پاک کردن</button></div>
+              </form>
+              <div id="hr-queue" class="record-list" aria-busy="false"><p role="status" class="muted">در حال دریافت اطلاعات…</p></div>
+              <nav class="pagination" aria-label="صفحه‌بندی صف بررسی"><button type="button" id="hr-prev-page" class="quiet" disabled>قبلی</button><span id="hr-page" class="muted" role="status"></span><button type="button" id="hr-next-page" class="quiet" disabled>بعدی</button></nav>
+            </article>
           </section>
 
           <section id="page-jobs" class="app-page" hidden aria-labelledby="jobs-title">

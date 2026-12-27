@@ -28,6 +28,7 @@ from werkzeug.exceptions import HTTPException
 from jobinja.postings import Catalog, identity
 from jobinja import operations
 from jobinja.hr import register_hr, Revisions
+from jobinja.workbench import register_workbench, approval_state, approved_postings
 from jobinja.collection import collect_and_report
 from jobinja.employer_collection import collect_received_resume
 from jobinja.application_query import SORT_ORDERS, sort_application_records
@@ -46,7 +47,7 @@ from jobinja.publication import publish, publication_destination
 from jobinja.scans import ScanOutcome, ScanRuns, summarize_scan
 from jobinja.storage import (
     ApplicationRecord, InvalidStore, JsonApplicationStore, JsonWorkflowStore,
-    ReviewStage, RunInProgress, WorkflowEntry,
+    ReviewStage, RunInProgress, WorkflowEntry, WorkflowConflict,
 )
 
 
@@ -606,6 +607,7 @@ def create_app(
             **application_summary(record, resume_available=path is not None,
                                   workflow_entries={application_id: workflow}),
             workflow_note=workflow.note,
+            workflow_revision=workflow.revision,
             workflow_history=[step.model_dump(mode="json") for step in reversed(workflow.history)],
             employer_id=record.application.employer_id,
             source_application_id=record.application.application_id,
@@ -629,6 +631,8 @@ def create_app(
     catalog.register(app, store, scoped_records)
     register_hr(app, catalog, store, resume_root, report_path, effective_records, rubric_status_rows, revisions, runs,
                 configured_rubric_context, evaluation_provider, scoped_records)
+    register_workbench(app, workflow_store, effective_records, find_record, effective_record,
+                       _application_id, rubric_status_rows, resume_root)
 
     @app.get("/api/pipeline")
     def recruitment_pipeline():
@@ -654,21 +658,27 @@ def create_app(
     def update_application_workflow(application_id):
         record = find_record(application_id)
         payload = request.get_json(silent=True)
-        if not isinstance(payload, dict) or set(payload) - {"stage", "note"} or "stage" not in payload:
+        if not isinstance(payload, dict) or set(payload) - {"stage", "note", "revision", "reopen"} or "stage" not in payload:
             abort(400, "Provide a recruitment stage and an optional note.")
         if payload.get("note") is not None and not isinstance(payload.get("note"), str):
             abort(400, "Workflow note must be text.")
         try:
-            entry = workflow_store.update(application_id, payload["stage"], payload.get("note"))
+            visible = effective_record(record)
+            entry = workflow_store.update(application_id, payload["stage"], payload.get("note"),
+                expected_revision=payload.get("revision"), posting_id=identity(record),
+                actor_scope="demo" if app.config["DEMO_MODE"] else "workspace",
+                evaluation_state="demo" if app.config["DEMO_MODE"] else visible.evaluation_status,
+                approval_state=approval_state(app,visible,approved_postings(rubric_status_rows)),
+                reopen=payload.get("reopen", False), preserve_note="note" not in payload)
         except ValueError as error:
             abort(400, str(error))
-        except RunInProgress:
-            abort(503, "Another workflow update is being saved. Please retry.")
+        except (WorkflowConflict, RunInProgress):
+            abort(409, "Review changed; refresh before saving.")
         return jsonify(
             application_id=_application_id(record),
             stage=entry.stage.value,
             updated_at=entry.updated_at.isoformat() if entry.updated_at else None,
-            note=entry.note,
+            note=entry.note, revision=entry.revision,
         )
 
     @app.post("/api/scan")
