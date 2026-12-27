@@ -50,7 +50,7 @@ def recover(browser, root):
             if iteration == 0:
                 l(".workflow-editor select").select_option("reviewing")
                 l(".workflow-editor textarea").fill("Synthetic interview")
-                l(".workflow-editor button").click()
+                l(".workflow-editor button.primary").click()
                 expect(l("#notice")).to_contain_text("ذخیره شد")
             expect(l(".workflow-editor textarea")).to_have_value("Synthetic interview")
             page.keyboard.press("Escape")

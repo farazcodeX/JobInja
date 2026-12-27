@@ -83,7 +83,7 @@ def main():
                     expect(page.get_by_text('امتیاز ۱۰۰ از ۱۰۰',exact=True)).to_be_visible()
                     l('.workflow-editor select').select_option('shortlisted')
                     l('.workflow-editor textarea').fill('Synthetic browser review')
-                    l('.workflow-editor button').click()
+                    l('.workflow-editor button.primary').click()
                     expect(l('#notice')).to_contain_text('ذخیره شد')
                     page.keyboard.press('Escape')
                 assert SyntheticProvider.calls==2

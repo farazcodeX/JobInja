@@ -102,6 +102,7 @@ function signOut(message = "") {
   byId("ops-probe-result").replaceChildren();
   byId("system-grid").replaceChildren();
   byId("ops-summary").replaceChildren();
+  clearHR();
   if (details.open) details.close();
   byId("workspace").hidden = true;
   byId("logout").hidden = true;
@@ -310,14 +311,16 @@ function addDetail(body, label, content) {
   body.append(section);
 }
 
-function workflowEditor(item, current) {
+function workflowEditor(item, current, reviewMode = false) {
   const editor = element("div", "", "workflow-editor");
   const stageLabel = element("label", "مرحله استخدام");
   const stage = document.createElement("select");
   stage.name = "review_stage";
   stage.setAttribute("aria-label", "مرحله استخدام متقاضی");
   for (const [value, label] of Object.entries(reviewStages)) {
-    stage.add(new Option(label, value));
+    const option = new Option(label, value);
+    option.disabled = ["hired","rejected"].includes(item.review_stage) && !["hired","rejected","reviewing","needs_hr_review"].includes(value);
+    stage.add(option);
   }
   stage.value = item.review_stage || "new";
   stageLabel.append(stage);
@@ -329,29 +332,36 @@ function workflowEditor(item, current) {
   note.placeholder = "یادداشت کوتاه برای پیگیری این متقاضی";
   noteLabel.append(note);
   const save = element("button", "ذخیره مرحله استخدام", "primary");
+  const stageFeedback=element("p","","error"); stageFeedback.setAttribute("role","alert"); stageFeedback.hidden=true;
   save.type = "button";
   save.addEventListener("click", async () => {
-    save.disabled = true;
+    const terminal = ["rejected","hired"].includes(item.review_stage) && stage.value !== item.review_stage;
+    if (terminal && !confirm("بازگشایی یا اصلاح تصمیم نهایی را تأیید می‌کنید؟")) return;
+    save.disabled = true; stageFeedback.hidden=true;
     try {
       const response = await request(`/api/applications/${encodeURIComponent(item.id)}/workflow`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ stage: stage.value, note: note.value }),
+        body: JSON.stringify({ stage: stage.value, note: note.value, revision: item.workflow_revision, reopen: terminal }),
       }, current);
       if (!response.ok) {
         const failure = await response.json().catch(() => ({}));
-        throw new Error(failure.error || "ذخیره مرحله استخدام ناموفق بود.");
+        if (response.status === 409) throw new Error("پرونده تغییر کرده است. قبل از ذخیره دوباره، آخرین وضعیت را باز کنید.");
+        throw new Error(reasonFa(failure.error) || "ذخیره مرحله استخدام ناموفق بود.");
       }
       notice("مرحله استخدام و یادداشت داخلی ذخیره شد.");
       await Promise.all([refresh(current), loadPipeline(current), loadJobs(current)]);
-      if (current === session && details.open) openDetails(item.id);
+      if (current === session && details.open) openDetails(item.id, reviewMode);
     } catch (error) {
-      showError(error, current);
+      if(reviewMode && error.name!=="AbortError" && current===session){stageFeedback.textContent=error.message;stageFeedback.hidden=false;}
+      else showError(error,current);
     } finally {
       save.disabled = false;
     }
   });
-  editor.append(stageLabel, noteLabel, save);
+  const reload = element("button", "دریافت آخرین وضعیت", "quiet");
+  reload.type = "button"; reload.onclick = () => openDetails(item.id, reviewMode);
+  editor.append(stageLabel, noteLabel, save, reload, stageFeedback);
   return editor;
 }
 
@@ -370,23 +380,44 @@ function showDetails() {
   details.showModal();
 }
 
-async function openDetails(id) {
+async function openDetails(id, reviewMode = false) {
   const current = session;
   const version = ++detailVersion;
   const body = byId("detail-body");
   byId("detail-title").textContent = "جزئیات درخواست";
   body.replaceChildren(element("p", "در حال دریافت اطلاعات…"));
   showDetails();
+  if(reviewMode) details.scrollTop=0;
   try {
-    const item = await json(`/api/applications/${encodeURIComponent(id)}`, current);
+    const [item, review] = await Promise.all([
+      json(`/api/applications/${encodeURIComponent(id)}`, current),
+      reviewMode ? json(`/api/hr/review/${encodeURIComponent(id)}?${hrReviewQuery || hrAppliedQuery}`, current) : null,
+    ]);
     if (!details.open || version !== detailVersion || current !== session) return;
     byId("detail-title").textContent = item.candidate_name;
+    if(reviewMode) { byId("detail-title").tabIndex=-1; byId("detail-title").focus({preventScroll:true}); }
     const meta = element("div", "", "detail-note");
     meta.append(isolated("strong", item.job_title), badge(item.status));
     if (item.score != null) meta.append(element("span", `امتیاز ${displayNumber(item.score)} از ۱۰۰`));
     if (item.applied_at) meta.append(element("span", displayDate(item.applied_at)));
     body.replaceChildren(meta);
-    addDetail(body, "مدیریت مرحله استخدام", workflowEditor(item, current));
+    if (review) {
+      if (item.workflow_revision !== review.revision) {
+        const reload = element("button","دریافت آخرین وضعیت","primary");
+        reload.onclick = () => openDetails(id,true);
+        body.append(element("p","پرونده در هنگام دریافت اطلاعات تغییر کرد. دوباره بررسی کنید."),reload);
+        return;
+      }
+      addDetail(body,"جابه‌جایی در صف", hrReviewNavigation(review,id));
+      if (item.resume_available && item.resume_url) {
+        const cv = element("button","دریافت اصل رزومه","secondary");
+        cv.onclick = () => download(item.resume_url,null,cv,body);
+        body.append(cv);
+      } else body.append(unavailableResume());
+      renderHRExtraction(body,review);
+    }
+    addDetail(body, "مدیریت مرحله استخدام", workflowEditor(item, current, reviewMode));
+    if (review) renderHRReview(body,item,review,current);
     if (item.workflow_history?.length) {
       const history=element("details");
       history.append(element("summary","سوابق تغییرات"));
@@ -412,7 +443,7 @@ async function openDetails(id) {
           const response=await request(`/api/applications/${encodeURIComponent(id)}/retry`,{method:"POST"});
           if (!response.ok) throw new Error(reasonFa((await response.json()).error));
           await refresh(current);
-          await openDetails(id);
+          await openDetails(id, reviewMode);
         } catch(error) { showError(error,current); }
         finally { retry.disabled=false; }
       }; body.append(retry);
@@ -463,19 +494,20 @@ async function openDetails(id) {
       addDetail(body, "ارزیابی", explanation);
     }
     if (item.issue) addDetail(body, "نیاز به پیگیری", reasonFa(item.issue.reason));
-    if (item.resume_available && item.resume_url) {
+    if (!reviewMode && item.resume_available && item.resume_url) {
       const button = element("button", "دریافت رزومه");
       button.type = "button";
       button.addEventListener("click", () => download(
         item.resume_url, null, button, body,
       ));
       body.append(button);
-    } else {
+    } else if (!reviewMode) {
       body.append(unavailableResume());
     }
   } catch (error) {
     if (current === session && version === detailVersion && details.open) {
       body.replaceChildren(element("p", error.message, "error"));
+      if (reviewMode) { const retry = element("button","تلاش مجدد","secondary"); retry.onclick=()=>openDetails(id,true); body.append(retry); }
     }
   }
 }
@@ -610,7 +642,7 @@ async function refreshScan(current, refreshRecords = true) {
 
 const pageTitles = {
   overview: "نمای کلی", applicants: "متقاضیان", jobs: "موقعیت‌های شغلی",
-  pipeline: "مسیر استخدام", scans: "اجرای اسکن‌ها",
+  workbench: "میز بررسی منابع انسانی", pipeline: "مسیر استخدام", scans: "اجرای اسکن‌ها",
   evaluations: "ارزیابی و Rubric", reports: "گزارش‌ها", system: "مرکز عملیات",
 };
 const scanStateLabels = {
@@ -729,10 +761,11 @@ function activatePage(name, options = {}) {
       nav.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
   }
+  if(name==="workbench") notice("");
   const current = session;
   const loaders = {
     jobs: loadJobs, pipeline: loadPipeline, scans: loadScans,
-    evaluations: loadEvaluations, reports: loadReports, system: loadSystem,
+    evaluations: loadEvaluations, reports: loadReports, system: loadSystem, workbench: loadHRQueue,
   };
   if (loaders[name]) loaders[name](current).catch((error) => showError(error, current));
 }
@@ -1278,6 +1311,183 @@ byId("ops-filter").addEventListener("change", applyOpsFilter);
 byId("support-report").addEventListener("click", event => download("/api/operations/support", "jobinja-support.json", event.currentTarget));
 byId("probe-browser").addEventListener("click", () => runOpsProbe("browser"));
 byId("probe-demo").addEventListener("click", () => runOpsProbe("demo"));
+
+const hrForm = byId("hr-filters");
+const hrState = {offset:0,limit:20,total:0,version:0};
+let hrAppliedQuery = new URLSearchParams(new FormData(hrForm)).toString();
+let hrReviewQuery = null;
+const hrReasons = {hr_required:"نیازمند بررسی HR", original_missing:"اصل رزومه ناموجود",
+  extraction_missing:"متن استخراج نشده", processing_issue:"اشکال پردازش", approval_unavailable:"تأیید ارزیابی نامعتبر یا ناموجود"};
+const hrEvents = {stage_changed:"تغییر مرحله",decision_recorded:"ثبت تصمیم نهایی",reopened:"بازگشایی بررسی",
+  decision_corrected:"اصلاح تصمیم",legacy_note_changed:"تغییر یادداشت مرحله",note_created:"ثبت یادداشت",
+  note_edited:"ویرایش یادداشت",note_removed:"حذف یادداشت"};
+for (const [value,label] of Object.entries(reviewStages)) hrForm.elements.stage.add(new Option(label,value));
+
+function clearHR() {
+  hrState.version++; hrState.offset = 0; hrState.total = 0;
+  hrForm.reset(); hrForm.elements.posting.replaceChildren(new Option("همه موقعیت‌ها",""));
+  hrAppliedQuery = new URLSearchParams(new FormData(hrForm)).toString(); hrReviewQuery = null;
+  byId("hr-queue").replaceChildren(); byId("hr-metrics").replaceChildren();
+  byId("hr-activity-metrics").replaceChildren(); byId("hr-count").textContent = "";
+  byId("hr-page").textContent = ""; byId("hr-prev-page").disabled = true; byId("hr-next-page").disabled = true;
+}
+function hrQuery(offset = hrState.offset) {
+  const params = new URLSearchParams(hrAppliedQuery);
+  params.set("offset", offset); params.set("limit",hrState.limit);
+  return params;
+}
+function hrMetric(value,label) {
+  const card = element("div","","hr-metric");
+  card.append(element("strong",displayNumber(value)),element("span",label)); return card;
+}
+function renderHRMetrics(metrics) {
+  byId("hr-metrics").replaceChildren(...[
+    ["total","کل متقاضیان در این فیلتر"],["pending","در انتظار اقدام"],
+    ["reviewing","در حال بررسی"],["completed","بررسی تکمیل‌شده"],
+  ].map(([key,label])=>hrMetric(metrics[key],label)));
+  const host=byId("hr-activity-metrics"), stats=element("div","","hr-report-details");
+  for (const [key,label] of [["awaiting_decision","آماده تصمیم"],["attention","نیازمند پیگیری"],
+    ["aging_7_days","انتظار ۷ روز یا بیشتر"],["unknown_age_pending","قدمت نامعلوم"],
+    ["decisions_recorded","رویداد تصمیم"],["actions","فعالیت ثبت‌شده"]]) {
+    stats.append(element("span",label + ": " + displayNumber(metrics[key])));
+  }
+  const stages=element("div","","hr-report-details");
+  for (const [stage,count] of Object.entries(metrics.stage_counts)) stages.append(element("span",reviewStages[stage]+": "+displayNumber(count)));
+  const days=element("ul","","hr-daily");
+  for (const [day,count] of Object.entries(metrics.activity_by_day).reverse()) days.append(element("li",day+" UTC — "+displayNumber(count)));
+  if (!days.children.length) days.append(element("li","فعالیتی در بازه انتخاب‌شده ثبت نشده است."));
+  host.replaceChildren(stats,element("h3","تفکیک مرحله"),stages,element("h3","فعالیت روزانه"),days);
+}
+async function loadHRQueue(current=session) {
+  const version=++hrState.version, host=byId("hr-queue");
+  host.setAttribute("aria-busy","true"); host.replaceChildren(element("p","در حال بارگذاری صف…","muted"));
+  byId("hr-metrics").replaceChildren(); byId("hr-activity-metrics").replaceChildren();
+  byId("hr-count").textContent=""; byId("hr-page").textContent="";
+  byId("hr-prev-page").disabled=true; byId("hr-next-page").disabled=true; byId("hr-export").disabled=true;
+  try {
+    let result=await json("/api/hr/queue?"+hrQuery(),current);
+    if(version!==hrState.version||current!==session)return;
+    if(hrState.offset>0 && hrState.offset>=result.total) {
+      hrState.offset=Math.max(0,Math.floor((result.total-1)/hrState.limit)*hrState.limit);
+      result=await json("/api/hr/queue?"+hrQuery(),current);
+      if(version!==hrState.version||current!==session)return;
+    }
+    const selected=new URLSearchParams(hrAppliedQuery).get("posting")||"";
+    const choices=Object.entries(result.posting_choices);
+    hrForm.elements.posting.replaceChildren(new Option("همه موقعیت‌ها",""),...choices.map(([key,title])=>new Option(title+" · "+key.slice(0,8),key)));
+    if(selected && !choices.some(([key])=>key===selected)) hrForm.elements.posting.add(new Option("موقعیت دیگر در داده موجود نیست",selected));
+    hrForm.elements.posting.value=selected;
+    hrState.total=result.total;
+    byId("hr-count").textContent=displayNumber(result.total)+" متقاضی";
+    byId("hr-page").textContent=result.total?displayNumber(hrState.offset+1)+" تا "+displayNumber(Math.min(result.total,hrState.offset+hrState.limit)):"بدون نتیجه";
+    byId("hr-prev-page").disabled=hrState.offset===0;
+    byId("hr-next-page").disabled=hrState.offset+hrState.limit>=hrState.total;
+    byId("hr-export").disabled=false;
+    renderHRMetrics(result.metrics);
+    host.replaceChildren();
+    for(const row of result.applications) {
+      const card=element("article","","record-item hr-queue-item");
+      card.dataset.applicationId=row.id;
+      const main=element("div","","record-main");
+      main.append(isolated("strong",row.candidate_name),isolated("p",row.job_title),element("p",reviewStages[row.review_stage]));
+      const meta=element("div","","hr-meta");
+      meta.append(element("span",row.age_days==null?"قدمت نامعلوم":displayNumber(row.age_days)+" روز انتظار (از "+(row.age_basis==="stage_updated"?"آخرین ثبت گردش‌کار":"ثبت درخواست")+")"),
+        element("span",row.score==null?"امتیاز معتبر در دسترس نیست":(demoMode?"امتیاز نمایشی: ":"امتیاز معتبر: ")+displayNumber(row.score)),
+        element("span",displayNumber(row.note_count)+" یادداشت"));
+      if(row.attention) meta.append(element("p",row.reasons.map(key=>hrReasons[key]).filter(Boolean).join("، "),"hr-reason"));
+      const button=element("button","بررسی پرونده","primary hr-open");
+      button.type="button"; button.setAttribute("aria-label","بررسی پرونده "+row.candidate_name);
+      button.onclick=()=>{hrReviewQuery=hrAppliedQuery;openDetails(row.id,true);};
+      card.append(main,meta,button); host.append(card);
+    }
+    if(!result.applications.length)host.append(element("p","متقاضی مطابق این فیلتر پیدا نشد.","list-message"));
+  } catch(error) {
+    if(current===session && version===hrState.version) {
+      const msg=element("p","صف در دسترس نیست. دوباره تلاش کنید یا مرکز عملیات را بررسی کنید.","error");
+      msg.setAttribute("role","alert");host.replaceChildren(msg);
+    }
+  } finally { if(current===session && version===hrState.version)host.setAttribute("aria-busy","false"); }
+}
+function hrReviewNavigation(review,id) {
+  const nav=element("div","","hr-review-nav");
+  const pos=element("p",review.position==null?"پرونده دیگر در صف فعال نیست. به صف برگردید.":displayNumber(review.position)+" از "+displayNumber(review.total)+" در صف فعال","hr-position");
+  pos.setAttribute("role","status");nav.append(pos);
+  for(const [label,key,name] of [["متقاضی قبلی","previous_id","hr-review-prev"],["متقاضی بعدی","next_id","hr-review-next"]]) {
+    const button=element("button",label,"secondary");button.id=name;button.disabled=!review[key];
+    button.onclick=()=>openDetails(review[key],true);nav.append(button);
+  }
+  const back=element("button","بازگشت به صف","quiet");back.id="hr-review-return";back.onclick=()=>details.close();nav.append(back);
+  return nav;
+}
+function renderHRReview(body,item,review,current) {
+  const notes=element("div","","hr-review-notes");
+  const editor=element("form","","hr-note-editor"), label=element("label","یادداشت جدید"), field=element("textarea");
+  field.id="hr-note-text";field.dir="auto";field.maxLength=1000;field.required=true;label.htmlFor=field.id;
+  const save=element("button","ثبت یادداشت","primary");save.type="submit";save.id="hr-note-save";
+  const cancel=element("button","انصراف از ویرایش","quiet");cancel.type="button";cancel.hidden=true;
+  let editing=null;
+  function reset() { editing=null;field.value="";label.textContent="یادداشت جدید";save.textContent="ثبت یادداشت";cancel.hidden=true; }
+  const feedback=element("p","","error"); feedback.id="hr-note-feedback"; feedback.setAttribute("role","alert");feedback.hidden=true;
+  function noteError(error) { if(error.name!=="AbortError"&&current===session){feedback.textContent=error.message;feedback.hidden=false;} }
+  cancel.onclick=()=>{reset();feedback.hidden=true;};editor.append(label,field,save,cancel,feedback);
+  async function mutate(method,noteId,text) {
+    const url="/api/hr/review/"+encodeURIComponent(item.id)+"/notes"+(noteId?"/"+encodeURIComponent(noteId):"");
+    const payload={revision:review.revision};
+    if(method!=="DELETE")payload.text=text;
+    const response=await request(url,{method,headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)},current);
+    if(response.status===409)throw new Error("پرونده توسط عملیات دیگری تغییر کرده است. آخرین وضعیت را باز کنید؛ متن شما ذخیره نشده است.");
+    if(!response.ok)throw new Error("یادداشت ذخیره نشد. مجوز و داده‌های واردشده را بررسی کنید.");
+    if(current===session&&details.open){notice("یادداشت و سابقه فعالیت ذخیره شد.");await openDetails(item.id,true);}
+  }
+  editor.onsubmit=async event=>{
+    event.preventDefault();save.disabled=true;feedback.hidden=true;
+    try { await mutate(editing?"PATCH":"POST",editing,field.value); }
+    catch(error){noteError(error);}finally{save.disabled=false;}
+  };
+  if(!review.notes.length)notes.append(element("p","یادداشت مستقلی ثبت نشده است.","muted"));
+  for(const note of review.notes) {
+    const card=element("article","","hr-note"), text=element("p",note.text);text.dir="auto";
+    const stamp=element("time",runTime.format(new Date(note.created_at))+" — ایجاد؛ "+runTime.format(new Date(note.modified_at))+" — آخرین تغییر");
+    stamp.dateTime=note.modified_at;card.append(text,stamp,element("p",note.actor_scope==="demo"?"حساب نمایشی":"دسترسی مشترک محیط کاری","muted"));
+    if(note.can_edit) {
+      const actions=element("div","","module-actions"), edit=element("button","ویرایش","quiet"), remove=element("button","حذف","quiet");
+      edit.onclick=()=>{editing=note.id;field.value=note.text;label.textContent="ویرایش یادداشت";save.textContent="ذخیره ویرایش";cancel.hidden=false;field.focus();};
+      remove.onclick=async()=>{if(!confirm("این یادداشت حذف شود؟ سابقه حذف باقی می‌ماند."))return;remove.disabled=true;
+        try{await mutate("DELETE",note.id);}catch(error){noteError(error);}finally{remove.disabled=false;}};
+      actions.append(edit,remove);card.append(actions);
+    }
+    notes.append(card);
+  }
+  notes.append(editor);addDetail(body,"یادداشت‌های HR",notes);
+  const timeline=element("ol","","hr-timeline");
+  for(const event of review.activity) {
+    const line=element("li"), time=element("time",runTime.format(new Date(event.timestamp)));time.dateTime=event.timestamp;
+    line.append(element("strong",hrEvents[event.kind]||event.kind),time,
+      element("p",reviewStages[event.previous_stage]+" ← "+reviewStages[event.resulting_stage]),
+      element("p",event.actor_scope==="demo"?"حساب نمایشی":event.actor_scope==="local"?"ابزار محلی — هویت فردی نامعلوم":"دسترسی مشترک محیط کاری"),
+      element("p",event.approval_state==="available"?"تأیید در زمان اقدام: معتبر":event.approval_state==="unavailable"?"تأیید در زمان اقدام: نامعتبر یا ناموجود":event.approval_state==="demo"?"تأیید نمایشی":"وضعیت تأیید ثبت نشده"));
+    timeline.append(line);
+  }
+  const activity=element("div");
+  if(!review.activity.length)activity.append(element("p","فعالیت جدیدی ثبت نشده است.","muted"));
+  if(review.legacy_history_count)activity.append(element("p","سوابق قدیمی در بخش سوابق تغییرات موجودند؛ هویت یا رویداد جدید برای آن‌ها ساخته نشده است."));
+  activity.append(timeline);addDetail(body,"تاریخچه فعالیت",activity);
+}
+function renderHRExtraction(body,review) {
+  const extracted=element("details");extracted.append(element("summary","پیش‌نمایش متن استخراج‌شده از رزومه"));
+  extracted.append(element("p","متن ثبت‌شده از سند اصلی؛ موقعیت صفحه در داده ذخیره نشده و این متن خلاصه AI نیست."));
+  if(review.extracted_text) {const preview=element("pre",review.extracted_text,"hr-extracted");preview.dir="auto";extracted.append(preview);}
+  else extracted.append(element("p","متن استخراج‌شده در دسترس نیست."));
+  if(review.extracted_truncated)extracted.append(element("p","نمایش به ۱۰۰٬۰۰۰ نویسه محدود است؛ اصل فایل را دریافت کنید."));
+  body.append(extracted);
+}
+hrForm.addEventListener("submit",event=>{event.preventDefault();hrAppliedQuery=new URLSearchParams(new FormData(hrForm)).toString();hrState.offset=0;loadHRQueue();});
+byId("hr-clear").onclick=()=>{hrForm.reset();hrAppliedQuery=new URLSearchParams(new FormData(hrForm)).toString();hrState.offset=0;loadHRQueue();};
+byId("hr-refresh").onclick=()=>loadHRQueue();
+byId("hr-prev-page").onclick=()=>{hrState.offset=Math.max(0,hrState.offset-hrState.limit);loadHRQueue();};
+byId("hr-next-page").onclick=()=>{if(hrState.offset+hrState.limit<hrState.total){hrState.offset+=hrState.limit;loadHRQueue();}};
+byId("hr-export").onclick=event=>download("/api/hr/report?"+hrQuery(),"hr-workload.xlsx",event.currentTarget);
+details.addEventListener("close",()=>{if(hrReviewQuery!==null){hrReviewQuery=null;if(session && !byId("page-workbench").hidden)loadHRQueue();}});
 
 document.querySelectorAll(".nav-item").forEach((button) => {
   button.addEventListener("click", () => activatePage(button.dataset.page));

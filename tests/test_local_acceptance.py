@@ -52,7 +52,7 @@ def test_demo_restore_twice_and_rescan(tmp_path):
     a = c.get("/api/applications").json["applications"][0]
     path = "/api/applications/"+a["id"]
     for stage in ("reviewing","hired"):
-        assert c.patch(path+"/workflow", json=dict(stage=stage,note=stage)).status_code == 200
+        assert c.patch(path+"/workflow", json=dict(stage=stage,note=stage,revision=c.get(path).json["workflow_revision"])).status_code == 200
     assert c.post("/api/jobs", json={"job_title":"HR"}).status_code == 201
     z = create_backup(d,tmp_path/"safe")["archive_path"]
     assert scan(c) == "completed"
