@@ -53,7 +53,7 @@ def _resume_link(resume_path: str | None, resume_root: Path, workbook_dir: Path)
 
 
 def _add_row(
-    sheet: Worksheet, record: ApplicationRecord, resume_root: Path, workbook_dir: Path
+    sheet: Worksheet, row_number: int, record: ApplicationRecord, resume_root: Path, workbook_dir: Path
 ) -> None:
     application = record.application
     evaluation = record.current_evaluation
@@ -84,14 +84,15 @@ def _add_row(
         evidence_text(evaluation.weaknesses) if evaluation else None,
     )
     sheet.append(_INVALID_XML.sub("", value) if isinstance(value, str) else value for value in values)
-    for cell in sheet[sheet.max_row]:
+    for column in range(1, len(values) + 1):
+        cell = sheet.cell(row_number, column)
         if isinstance(cell.value, str):
             # Applicant-supplied values must remain literal Excel text.
             cell.data_type = "s"
             cell.alignment = Alignment(vertical="top", wrap_text=True)
 
     if link:
-        cell = sheet.cell(sheet.max_row, 3)
+        cell = sheet.cell(row_number, 3)
         cell.hyperlink = link
         cell.style = "Hyperlink"
 
@@ -122,8 +123,8 @@ def export_report(
         cell.fill = PatternFill(fill_type="solid", fgColor="25445F")
         cell.alignment = Alignment(horizontal="center")
 
-    for record in records:
-        _add_row(sheet, record, root, output.parent)
+    for row_number, record in enumerate(records, start=2):
+        _add_row(sheet, row_number, record, root, output.parent)
     sheet.auto_filter.ref = sheet.dimensions
     if sheet.max_row > 1:
         sheet.conditional_formatting.add(
@@ -154,8 +155,10 @@ def export_cv_csv(records: Iterable[ApplicationRecord], directory: Path) -> Path
     import csv
 
     def safe(value):
-        text = str(value or "")
-        return "'" + text if text.lstrip().startswith(("=", "+", "-", "@")) else text
+        text = _INVALID_XML.sub("", str(value or ""))
+        # Formula prefixes remain unsafe after leading whitespace/control characters.
+        significant = re.sub(r"^[\s\ufeff]+", "", text)
+        return "'" + text if significant.startswith(("=", "+", "-", "@")) or text.startswith(("\t", "\r", "\n")) else text
 
     output = directory / "applications.csv"
     with NamedTemporaryFile(mode="w", encoding="utf-8-sig", newline="",

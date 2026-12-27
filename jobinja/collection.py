@@ -13,7 +13,7 @@ from jobinja.evaluation import EvaluationError, ProviderRequestError, Evaluation
 from jobinja.intake_errors import EmployerAuthenticationRequired, ResumeDownloadError
 from jobinja.publication import PublicationError, file_digest, publish
 from jobinja.reporting import export_cv_csv, export_report
-from jobinja.resume import ExtractionStatus, extract_resume, resolve_archived_resume
+from jobinja.resume import MAX_RESUME_BYTES, ExtractionStatus, extract_resume, resolve_archived_resume
 from jobinja.storage import Application, Checkpoint, JsonApplicationStore, ProcessingIssue, _reject_redirected_path
 
 
@@ -49,7 +49,7 @@ def _save_original(item: CollectedApplication, root: Path, digest: str | None, *
     destination = root / filename
     suffix = destination.suffix
     # Interrupted runs may have published these bytes before saving the checkpoint.
-    if destination.is_symlink():
+    if destination.is_symlink() or destination.is_junction():
         raise OSError("The archive target is a symbolic link.")
     if destination.is_file() and destination.stat().st_size:
         if digest is None or file_digest(destination) == digest:
@@ -62,8 +62,9 @@ def _save_original(item: CollectedApplication, root: Path, digest: str | None, *
     try:
         item.copy_resume(path)
         with path.open("r+b") as downloaded:
-            if not os.fstat(downloaded.fileno()).st_size:
-                raise OSError("The downloaded file was empty.")
+            size = os.fstat(downloaded.fileno()).st_size
+            if not size or size > MAX_RESUME_BYTES:
+                raise OSError("The downloaded file is empty or exceeds the 20 MiB size limit.")
             if digest is not None and hashlib.file_digest(downloaded, "sha256").hexdigest() != digest:
                 raise OSError("The source changed during collection.")
             os.fsync(downloaded.fileno())

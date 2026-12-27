@@ -216,3 +216,20 @@ def test_export_exclusive_waits_for_terminal_lock_but_refuses_active_scan(tmp_pa
     finally:
         finish_work.set()
         release_lock.set()
+
+
+def test_scan_store_rejects_redirected_ancestor(tmp_path):
+    from jobinja.storage import InvalidStore
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link = tmp_path / "redirect"
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlink creation unavailable.")
+    runs = ScanRuns(link / "scans.json")
+    with pytest.raises(InvalidStore, match="redirected"):
+        runs.history()
+    with pytest.raises(InvalidStore, match="redirected"):
+        runs.start(lambda: 0)
+    assert list(outside.iterdir()) == []

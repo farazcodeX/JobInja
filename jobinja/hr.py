@@ -17,7 +17,7 @@ import pymupdf
 from jobinja.collection import CollectedApplication, collect_and_report
 from jobinja.evaluation import JobRubric, RubricApproval, EvaluationError, load_rubric_approvals, rubric_approval_reason
 from jobinja.reporting import export_report
-from jobinja.resume import resolve_archived_resume
+from jobinja.resume import MAX_MANUAL_RESUME_BYTES, resolve_archived_resume, validate_docx_archive, validate_pdf_document
 from jobinja.storage import InvalidStore, Application, _lock_file, _reject_redirected_path, write_json
 from jobinja.postings import Posting, identity
 
@@ -62,26 +62,21 @@ class Revisions:
 
 
 def _validate_manual_document(ext, content):
-    if not content or len(content) > 10 * 1024 * 1024:
+    if not content or len(content) > MAX_MANUAL_RESUME_BYTES:
         abort(400, "Resume must be nonempty and at most 10 MiB.")
     if ext == ".pdf":
         if not content.startswith(b"%PDF-"):
             abort(400, "Resume is not a PDF.")
         try:
             with pymupdf.open(stream=content, filetype="pdf") as doc:
-                if not doc.is_pdf or doc.needs_pass or doc.is_repaired or not doc.page_count:
-                    raise ValueError()
+                validate_pdf_document(doc)
         except (ValueError, RuntimeError):
             abort(400, "PDF is damaged, empty, or password protected.")
     elif ext == ".docx":
         try:
-            with ZipFile(BytesIO(content)) as doc:
-                if ("word/document.xml" not in doc.namelist() or len(doc.infolist()) > 2000
-                        or sum(i.file_size for i in doc.infolist()) > 50000000
-                        or any(i.flag_bits & 1 for i in doc.infolist())):
-                    raise ValueError()
+            validate_docx_archive(BytesIO(content))
             Document(BytesIO(content))
-        except (BadZipFile, PackageNotFoundError, XMLSyntaxError, ValueError, RuntimeError, KeyError):
+        except (BadZipFile, PackageNotFoundError, XMLSyntaxError, ValueError, RuntimeError, KeyError, OSError, NotImplementedError, RecursionError):
             abort(400, "DOCX is damaged or unsupported.")
     else:
         abort(400, "Only PDF and DOCX resumes are supported.")
@@ -160,7 +155,7 @@ def register_hr(app, catalog, store, resume_root, report_path, effective_records
         if not file or not 1 <= len(name) <= 150:
             abort(400, "Enter applicant name and select a resume.")
         ext = Path(file.filename).suffix.lower()
-        content = file.read(10 * 1024 * 1024 + 1)
+        content = file.read(MAX_MANUAL_RESUME_BYTES + 1)
         _validate_manual_document(ext, content)
         with runs.exclusive(), catalog.locked() as rows:
             job = rows.get(key)
@@ -198,7 +193,7 @@ def register_hr(app, catalog, store, resume_root, report_path, effective_records
             if not path:
                 abort(409, "Original resume is unavailable; HR must restore it before retrying.")
             with path.open("rb") as file:
-                content = file.read(10 * 1024 * 1024 + 1)
+                content = file.read(MAX_MANUAL_RESUME_BYTES + 1)
             if hashlib.sha256(content).hexdigest() != record.application.application_id:
                 abort(409, "Archived original failed integrity verification.")
             _validate_manual_document(path.suffix.lower(), content)

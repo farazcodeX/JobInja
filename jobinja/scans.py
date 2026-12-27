@@ -13,7 +13,7 @@ from uuid import uuid4
 from jobinja.intake_errors import BrowserLaunchError, EmployerAuthenticationRequired, IncompleteIntake, ResumeDownloadError
 from jobinja.publication import PublicationError
 from jobinja.resume import resolve_archived_resume
-from jobinja.storage import Checkpoint, InvalidStore, RunInProgress, _lock_file, write_json
+from jobinja.storage import Checkpoint, InvalidStore, RunInProgress, _lock_file, _reject_redirected_path, write_json
 
 
 def scan_lock_path(path: Path) -> Path:
@@ -66,9 +66,8 @@ class ScanRuns:
 
     def _read(self) -> dict[str, dict]:
         try:
-            if self._path.is_symlink() or self._path.is_junction():
-                raise InvalidStore("Scan state path is redirected.")
-            runs = json.loads(self._path.read_text(encoding="utf-8"))
+            path = _reject_redirected_path(self._path)
+            runs = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(runs, dict) or any(
                 not isinstance(run, dict) or run.get("run_id") != run_id or "status" not in run
                 for run_id, run in runs.items()
@@ -85,10 +84,9 @@ class ScanRuns:
             raise InvalidStore("Scan history has an invalid schema.") from None
 
     def _acquire(self) -> TextIO:
-        self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if self._lock_path.is_symlink() or self._lock_path.is_junction():
-            raise InvalidStore("Scan lock path is redirected.")
-        lock = self._lock_path.open("a")
+        path = _reject_redirected_path(self._lock_path)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock = _reject_redirected_path(path).open("a")
         try:
             _lock_file(lock)
         except BaseException:

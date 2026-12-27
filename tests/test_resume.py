@@ -156,3 +156,59 @@ def test_archived_resume_resolver_accepts_only_regular_archive_files(tmp_path):
     assert resolve_archived_resume(archive, "candidate.pdf") == resume.resolve()
     for unsafe in ("../outside.pdf", "/etc/passwd", r"C:\\private.pdf", "folder//resume.pdf"):
         assert resolve_archived_resume(archive, unsafe) is None
+
+
+@pytest.mark.parametrize("entry", ["../outside.xml", "/absolute.xml", "word/../evil.xml",
+                                    r"word\evil.xml", "C:/evil.xml", "word/document.xml"])
+def test_docx_archive_rejects_unsafe_or_duplicate_entries_before_parsing(tmp_path, entry):
+    from zipfile import ZipFile
+    import warnings
+    path = tmp_path / "synthetic.docx"
+    Document().save(path)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        with ZipFile(path, "a") as doc:
+            doc.writestr(entry, "synthetic")
+    result = extract_resume(path)
+    assert result.status == ExtractionStatus.FAILED
+    assert "archive" in result.reason
+    assert not (tmp_path / "outside.xml").exists()
+
+
+def test_extraction_bounds_file_size_archive_and_page_count(tmp_path, monkeypatch):
+    from jobinja import resume
+    docx = tmp_path / "synthetic.docx"
+    Document().save(docx)
+    monkeypatch.setattr(resume, "MAX_RESUME_BYTES", 10)
+    assert "size limit" in extract_resume(docx).reason
+    monkeypatch.setattr(resume, "MAX_RESUME_BYTES", 10_000_000)
+    monkeypatch.setattr(resume, "MAX_DOCX_EXPANDED_BYTES", 10)
+    assert "safe limits" in extract_resume(docx).reason
+    pdf = tmp_path / "synthetic.pdf"
+    with pymupdf.open() as document:
+        document.new_page()
+        document.new_page()
+        document.save(pdf)
+    monkeypatch.setattr(resume, "MAX_PDF_PAGES", 1)
+    assert "page limit" in extract_resume(pdf).reason
+
+
+def test_archive_rejects_single_backslash_and_null(tmp_path):
+    from jobinja.resume import resolve_archived_resume
+    assert resolve_archived_resume(tmp_path, "bad\x00.pdf") is None
+    if __import__("os").name != "nt":
+        name = r"file\name.pdf"
+        (tmp_path / name).write_bytes(b"synthetic")
+        assert resolve_archived_resume(tmp_path, name) is None
+
+
+def test_parser_failure_redacts_private_error(tmp_path, monkeypatch):
+    from jobinja import resume
+    path = tmp_path / "synthetic.pdf"
+    path.write_bytes(b"synthetic")
+    def fail(_):
+        raise ValueError("private path /confidential/file.pdf")
+    monkeypatch.setattr(resume, "_read_pdf", fail)
+    result = extract_resume(path)
+    assert result.status == ExtractionStatus.FAILED
+    assert result.reason == "Could not read the document."

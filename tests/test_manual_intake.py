@@ -140,3 +140,57 @@ def test_interrupted_archive_can_be_restored_by_exact_reupload(tmp_path):
         assert restored.application.key==original.application.key and restored.extracted_text==original.extracted_text
         assert (config['DATA_DIR']/'resumes'/restored.resume_path).read_bytes()==contents
         assert upload().status_code==409
+
+
+def test_unsafe_docx_upload_leaves_no_application(tmp_path):
+    from zipfile import ZipFile
+    data = BytesIO(documents()["resume.docx"])
+    with ZipFile(data, "a") as archive:
+        archive.writestr("../outside.xml", "synthetic")
+    data.seek(0)
+    with create_app(settings(tmp_path) | {"BROWSER_AI_AUTHORIZED": False}).test_client() as client:
+        key = client.post("/api/jobs", headers=AUTH, json={"job_title": "Synthetic role"}).json["posting_key"]
+        endpoint = f"/api/jobs/{key}/applicants"
+        response = client.post(endpoint, headers=AUTH, data={"name": "Synthetic", "resume": (data, "resume.docx")})
+        assert response.status_code == 400
+        assert client.get("/api/applications", headers=AUTH).json["total"] == 0
+    assert not (tmp_path / "outside.xml").exists()
+
+
+def test_concurrent_duplicate_uploads_commit_exactly_one_application(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    import jobinja.hr as hr
+
+    config = settings(tmp_path) | {"BROWSER_AI_AUTHORIZED": False}
+    app = create_app(config)
+    entered, release = Event(), Event()
+    collect = hr.collect_and_report
+
+    def blocked_collect(*args, **kwargs):
+        entered.set()
+        assert release.wait(10), "test must release the first upload"
+        return collect(*args, **kwargs)
+
+    monkeypatch.setattr(hr, "collect_and_report", blocked_collect)
+    with app.test_client() as client:
+        key = client.post("/api/jobs", headers=AUTH, json={"job_title": "Synthetic role"}).json["posting_key"]
+    content = documents()["resume.pdf"]
+
+    def upload():
+        with app.test_client() as client:
+            return client.post(f"/api/jobs/{key}/applicants", headers=AUTH,
+                data={"name": "Synthetic", "resume": (BytesIO(content), "resume.pdf")}).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(upload)
+        try:
+            assert entered.wait(10)
+            assert pool.submit(upload).result(timeout=10) == 409
+        finally:
+            release.set()
+        assert first.result(timeout=10) == 201
+    assert upload() == 409
+    records = JsonApplicationStore(config["DATA_DIR"] / "applications.json").records()
+    assert len(records) == 1
+    assert len(list((config["DATA_DIR"] / "resumes").glob("*.pdf"))) == 1

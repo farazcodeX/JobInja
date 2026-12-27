@@ -291,3 +291,34 @@ def test_report_export_refuses_symlinked_destination_and_parent(tmp_path):
     with pytest.raises(ValueError, match="redirected path components"):
         export_report([record], parent_link / "report.xlsx", resume_root=tmp_path)
     assert target.read_bytes() == b"synthetic existing file"
+
+
+@pytest.mark.parametrize("value", ["=1+1", "+1+1", "-1+1", "@SUM(1,2)", "\ufeff =1+1",
+                                   "\x01=1+1", "\n=1+1", "\tordinary"])
+def test_csv_export_escapes_formula_and_control_prefixes(tmp_path, value):
+    import csv
+    from jobinja.reporting import export_cv_csv
+    record = _record("sample.pdf")
+    record = record.model_copy(update={"application": record.application.model_copy(update={"candidate_name": value})})
+    path = export_cv_csv([record], tmp_path)
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        row, = csv.DictReader(stream)
+    assert row["candidate"].startswith("'")
+    assert "\x01" not in row["candidate"]
+
+
+def test_many_report_rows_preserve_literal_text_and_links(tmp_path):
+    root = tmp_path / "resumes"
+    root.mkdir()
+    (root / "sample.pdf").touch()
+    report = export_report([_record("sample.pdf")] * 101, tmp_path / "report.xlsx", resume_root=root)
+    book = load_workbook(report)
+    try:
+        sheet = book.active
+        assert sheet.max_row == 102
+        for row in (2, 51, 102):
+            assert sheet.cell(row, 1).data_type == "s"
+            assert sheet.cell(row, 3).hyperlink.target == "resumes/sample.pdf"
+        assert sheet.auto_filter.ref == "A1:P102"
+    finally:
+        book.close()

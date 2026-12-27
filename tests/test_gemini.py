@@ -231,3 +231,58 @@ def test_provider_failure_diagnostics(monkeypatch, status, reason, attempts):
         provider.assess("synthetic", "{}")
     assert "private detail" not in str(failure.value)
     assert provider._client.open.call_count == attempts
+
+
+def test_invalid_evidence_is_not_cached_and_retry_can_succeed(tmp_path):
+    from jobinja.gemini import CachedEvaluationProvider
+
+    answer = dict(summary_fa="متقاضی گزارش ساخته است. تجربه پایتون دارد.",
+                  score_reason_fa="تجربه مرتبط دارد.",
+                  criteria=[dict(criterion_id="python", status="met", evidence="invented evidence")])
+
+    class Provider:
+        name, model = "gemini", "fixture"
+        assess = Mock(side_effect=[json.dumps(answer), json.dumps(answer | {
+            "criteria": [dict(criterion_id="python", status="met", evidence=TEXT)]})])
+
+    raw = Provider()
+    provider = CachedEvaluationProvider(raw, tmp_path / "cache.sqlite3")
+    with pytest.raises(EvaluationError, match="must appear"):
+        evaluate_resume(TEXT, RUBRIC, provider, cache_scope="synthetic")
+    assert provider.cache_stats()["entries"] == 0
+    assert evaluate_resume(TEXT, RUBRIC, provider, cache_scope="synthetic").score == 100
+    assert raw.assess.call_count == 2
+
+
+def test_retry_after_large_quota_delay_does_not_retry(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+    provider = GeminiProvider("fixture")
+    provider._client.open = Mock(side_effect=HTTPError("", 429, "", {"Retry-After": "120"}, None))
+    with pytest.raises(EvaluationError, match="quota"):
+        provider.assess("rules", "{}")
+    assert provider._client.open.call_count == 1
+
+
+def test_oversized_provider_response_is_rejected(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+    provider = GeminiProvider("fixture")
+    provider._client.open = Mock(return_value=io.BytesIO(b" " * 1_000_001))
+    with pytest.raises(EvaluationError, match="invalid assessment"):
+        provider.assess("rules", "{}")
+    assert provider._client.open.call_count == 1
+
+
+def test_corrupt_cache_fails_closed_without_provider_request(tmp_path):
+    from jobinja.gemini import CachedEvaluationProvider
+
+    class Provider:
+        name, model = "gemini", "fixture"
+        assess = Mock(side_effect=AssertionError("Must not call provider when cache is corrupt."))
+
+    raw = Provider()
+    path = tmp_path / "cache.sqlite3"
+    path.write_bytes(b"synthetic corrupt database")
+    with pytest.raises(EvaluationError, match="cache is temporarily unavailable") as failure:
+        CachedEvaluationProvider(raw, path)
+    assert str(path) not in str(failure.value)
+    raw.assess.assert_not_called()

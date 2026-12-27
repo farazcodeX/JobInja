@@ -7,7 +7,7 @@ from pathlib import Path, PureWindowsPath
 import re
 import stat
 import unicodedata
-from zipfile import BadZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from docx import Document
 from docx.opc.exceptions import PackageNotFoundError
@@ -15,6 +15,52 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 from lxml.etree import XMLSyntaxError
 import pymupdf
+
+
+MAX_RESUME_BYTES = 20 * 1024 * 1024
+MAX_MANUAL_RESUME_BYTES = 10 * 1024 * 1024
+MAX_DOCX_MEMBERS = 2000
+MAX_DOCX_EXPANDED_BYTES = 50_000_000
+MAX_PDF_PAGES = 200
+MAX_EXTRACTED_CHARACTERS = 500_000
+
+
+class InvalidResume(ValueError):
+    """Fixed, safe diagnostics for rejected input documents."""
+
+
+def validate_docx_archive(source) -> None:
+    """Check ZIP metadata before python-docx allocates or parses any XML."""
+    with ZipFile(source) as archive:
+        members = archive.infolist()
+        names = {member.filename for member in members}
+        if (
+            len(members) > MAX_DOCX_MEMBERS
+            or len(names) != len(members)
+            or not {"word/document.xml", "[Content_Types].xml", "_rels/.rels"} <= names
+            or sum(member.file_size for member in members) > MAX_DOCX_EXPANDED_BYTES
+        ):
+            raise InvalidResume("DOCX archive has an invalid structure or exceeds safe limits.")
+        for member in members:
+            name = member.filename
+            parts = name.rstrip("/").split("/")
+            if (
+                member.flag_bits & 1
+                or member.compress_type not in (ZIP_STORED, ZIP_DEFLATED)
+                or stat.S_ISLNK(member.external_attr >> 16)
+                or "\\" in name
+                or any(part in {"", ".", ".."} or ":" in part for part in parts)
+            ):
+                raise InvalidResume("DOCX archive contains unsupported or unsafe entries.")
+
+
+def validate_pdf_document(document) -> None:
+    if not document.is_pdf:
+        raise InvalidResume("The file is not a PDF.")
+    if document.needs_pass:
+        raise InvalidResume("The PDF requires a password.")
+    if document.is_repaired or not 1 <= document.page_count <= MAX_PDF_PAGES:
+        raise InvalidResume("The PDF is damaged, empty, or exceeds the page limit.")
 
 
 class ExtractionStatus(StrEnum):
@@ -32,11 +78,16 @@ class ExtractionResult:
 
 def _read_pdf(path: Path) -> str:
     with pymupdf.open(path) as document:
-        if not document.is_pdf:
-            raise ValueError("The file is not a PDF.")
-        if document.needs_pass:
-            raise ValueError("The PDF requires a password.")
-        return "\n\n".join(page.get_text(sort=True) for page in document)
+        validate_pdf_document(document)
+        parts = []
+        size = 0
+        for page in document:
+            part = page.get_text(sort=True)
+            size += len(part) + 2
+            if size > MAX_EXTRACTED_CHARACTERS:
+                raise InvalidResume("Resume exceeds the extracted text limit.")
+            parts.append(part)
+        return "\n\n".join(parts)
 
 
 def _docx_text(blocks: list[Paragraph | Table]) -> list[str]:
@@ -56,6 +107,7 @@ def _docx_text(blocks: list[Paragraph | Table]) -> list[str]:
 
 
 def _read_docx(path: Path) -> str:
+    validate_docx_archive(path)
     return "\n".join(_docx_text(list(Document(path).iter_inner_content())))
 
 
@@ -76,16 +128,22 @@ def extract_resume(path: str | Path, *, min_text_characters: int = 40) -> Extrac
         return ExtractionResult(ExtractionStatus.FAILED, reason="Use a PDF or DOCX file.")
 
     try:
-        if path.stat().st_size == 0:
+        size = path.stat().st_size
+        if size == 0:
             return ExtractionResult(ExtractionStatus.FAILED, reason="The file is empty.")
-        text = _normalize(reader(path))
+        if size > MAX_RESUME_BYTES:
+            raise InvalidResume("Resume exceeds the 20 MiB size limit.")
+        raw_text = reader(path)
+        if len(raw_text) > MAX_EXTRACTED_CHARACTERS:
+            raise InvalidResume("Resume exceeds the extracted text limit.")
+        text = _normalize(raw_text)
     except FileNotFoundError:
         return ExtractionResult(ExtractionStatus.FAILED, reason="The file does not exist.")
-    except ValueError as error:
+    except InvalidResume as error:
         return ExtractionResult(ExtractionStatus.FAILED, reason=str(error))
     except (
         OSError, pymupdf.FileDataError, PackageNotFoundError, BadZipFile,
-        XMLSyntaxError, KeyError,
+        XMLSyntaxError, KeyError, ValueError, RuntimeError, NotImplementedError, RecursionError,
     ):
         return ExtractionResult(ExtractionStatus.FAILED, reason="Could not read the document.")
 
@@ -100,7 +158,7 @@ def extract_resume(path: str | Path, *, min_text_characters: int = 40) -> Extrac
 
 def resolve_archived_resume(root: Path, resume_path: str | None) -> Path | None:
     """Resolve a readable archive-relative regular file without following links."""
-    if not isinstance(resume_path, str) or not resume_path or "\\\\" in resume_path or "\\x00" in resume_path:
+    if not isinstance(resume_path, str) or not resume_path or "\\" in resume_path or "\x00" in resume_path:
         return None
     relative = PureWindowsPath(resume_path)
     raw_parts = resume_path.split("/")
