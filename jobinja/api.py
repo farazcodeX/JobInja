@@ -8,6 +8,7 @@ import hashlib
 from hmac import compare_digest
 import json
 import os
+import pymupdf
 from pathlib import Path
 from statistics import mean
 
@@ -136,8 +137,10 @@ def create_app(
     def scoped_records():
         records = store.records()
         scope = app.config["EMPLOYER_ID"] if not app.config["DEMO_MODE"] else None
-        if scope and any(r.application.key[0].startswith("jobinja:")
-                         and r.application.key[0] != f"jobinja:{scope}" for r in records):
+        if scope and any((r.application.key[0].startswith("jobinja:")
+                          and r.application.key[0] != f"jobinja:{scope}")
+                         or (r.application.source == "manual" and r.application.employer_id
+                             and r.application.employer_id != scope) for r in records):
             raise InvalidStore("Use a separate private data directory for each configured employer.")
         return records
 
@@ -304,6 +307,14 @@ def create_app(
                         result[posting.rubric.job_id] = posting.rubric
         except Exception:
             return {}, employer_id
+        # Local posting rubrics are explicitly bound to a configured employer, never inferred
+        # from a Jobinja application or an unauthenticated posting edit.
+        for row in catalog.read().values():
+            if row.get("rubric") and row.get("rubric_employer") == employer_id and employer_id:
+                rubric = JobRubric.model_validate(row["rubric"])
+                if rubric.job_id in result:
+                    return {}, employer_id  # A conflicting identity must remain blocked.
+                result[rubric.job_id] = rubric
         return revisions.apply(employer_id, result), employer_id
 
     def effective_record(
@@ -335,7 +346,7 @@ def create_app(
             active_model=gemini or model, active_employer_id=configured_employer,
             approval_registry_error=registry_error,
         )
-        if contract and not app.config["BROWSER_AI_AUTHORIZED"]:
+        if (contract or record.application.source == "manual") and not app.config["BROWSER_AI_AUTHORIZED"]:
             reason = "External evaluation of employer CVs awaits explicit HR authorization."
         if reason != record.evaluation_blocked_reason:
             return record.model_copy(update={"evaluation_blocked_reason": reason})
@@ -471,6 +482,19 @@ def create_app(
     def icon_probe():
         return "", 204
 
+    @app.get("/healthz")
+    def liveness():
+        return jsonify(status="alive")
+
+    @app.get("/api/readiness")
+    def readiness():
+        # Optional external integrations never determine basic application liveness.
+        scoped_records()
+        catalog.read()
+        workflow_store.entries()
+        ready = directory_writable(data_dir) and (not resume_root.exists() or directory_writable(resume_root))
+        return jsonify(status="ready" if ready else "unavailable"), 200 if ready else 503
+
     @app.get("/api/dashboard")
     def dashboard():
         records = effective_records()
@@ -558,8 +582,18 @@ def create_app(
                     "size_bytes": saved.st_size,
                     "archived_at": datetime.fromtimestamp(saved.st_mtime, UTC).isoformat(),
                 }
+                if path.suffix.lower() == ".pdf":
+                    try:
+                        with pymupdf.open(path) as document:
+                            resume_metadata["page_count"] = document.page_count if document.is_pdf and not document.needs_pass else None
+                    except (ValueError, RuntimeError, OSError):
+                        resume_metadata["page_count"] = None
         issue = record.review_issue
         evaluation = record.current_evaluation
+        local_job = catalog.read().get(identity(record))
+        retry_available = bool(not app.config["DEMO_MODE"] and path is not None
+            and record.application.source == "manual" and local_job and not local_job["archived"]
+            and not record.evaluation and not record.migration_conflict and not record.resume_conflict)
         return jsonify(
             **application_summary(record, resume_available=path is not None,
                                   workflow_entries={application_id: workflow}),
@@ -568,6 +602,8 @@ def create_app(
             employer_id=record.application.employer_id,
             source_application_id=record.application.application_id,
             resume_metadata=resume_metadata,
+            extracted_characters=len(record.extracted_text or ""),
+            retry_available=retry_available,
             job_description=record.application.job_description,
             evaluation=evaluation.model_dump(mode="json", exclude={"application_key", "rubric_fingerprint"})
             if evaluation else None,
@@ -583,7 +619,8 @@ def create_app(
         )
 
     catalog.register(app, store, scoped_records)
-    register_hr(app, catalog, store, resume_root, report_path, effective_records, rubric_status_rows, revisions, runs)
+    register_hr(app, catalog, store, resume_root, report_path, effective_records, rubric_status_rows, revisions, runs,
+                configured_rubric_context, evaluation_provider, scoped_records)
 
     @app.get("/api/pipeline")
     def recruitment_pipeline():
@@ -872,7 +909,9 @@ def create_app(
                            "flask": {"status": "available"},
                            "storage": {"status": "available" if data_ok else "unavailable"},
                            "cv_archive": {"status": "available" if resume_ok else "unavailable" if resume_exists else "not_created"},
-                           "evaluation_provider": {"status": "configured" if provider_configured else "not_configured"},
+                           "evaluation_provider": {"status": "configured" if provider_configured else "not_configured",
+                               "provider": "gemini" if gemini else "openai" if model else None,
+                               "model": gemini or model},
                            "hr_rubric": {"status": rubric_status},
                            "browser_contract": {"status": browser_contract_status(contract)},
                            "browser_runtime": {"status": browser_runtime_status(

@@ -93,7 +93,7 @@ class Application(_StorageModel):
 
     @property
     def key(self) -> tuple[str, str, str]:
-        if self.employer_id is not None or self.source in JOBINJA_SOURCES:
+        if self.source != "manual" and (self.employer_id is not None or self.source in JOBINJA_SOURCES):
             return jobinja_key(self.employer_id, self.job_id, self.application_id)
         return self.source, self.job_id, self.application_id
 

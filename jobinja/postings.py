@@ -6,7 +6,9 @@ import json
 from uuid import uuid4
 
 from flask import abort, jsonify, request
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
+
+from jobinja.evaluation import JobRubric
 
 from jobinja.storage import InvalidStore, _lock_file, _reject_redirected_path, write_json
 
@@ -27,6 +29,15 @@ class Posting(BaseModel):
     description: str = Field(max_length=4000, default="")
     archived: bool = False
     local: bool = False
+    rubric: JobRubric | None = None
+    rubric_employer: str | None = None
+
+    @model_validator(mode="after")
+    def validate_rubric(self):
+        if self.rubric is not None and (not self.local or not self.rubric_employer
+                or (self.rubric.job_id, self.rubric.description) != (self.job_id, self.description)):
+            raise ValueError("Rubric must match the local posting and configured employer.")
+        return self
 
 
 class Catalog:
@@ -41,7 +52,7 @@ class Catalog:
             rows = TypeAdapter(dict[str, Posting]).validate_json(path.read_bytes())
             if any(k != posting_key(v.scope, v.job_id) for k, v in rows.items()):
                 raise InvalidStore("Posting identity mismatch.")
-            return {k: v.model_dump() for k, v in rows.items()}
+            return {k: v.model_dump(mode="json") for k, v in rows.items()}
         except ValueError:
             raise InvalidStore("Invalid posting metadata.") from None
 
@@ -62,7 +73,7 @@ class Catalog:
     def listing(self, records):
         rows = self.read()
         result = {k: dict(v, posting_key=k, applicant_count=0, latest_application_at=None,
-                          sources=[], posting_status="not_reported", last_synced_at=None)
+                          sources=[], posting_status="active" if v["local"] and not v["archived"] else "archived" if v["local"] else "not_reported", last_synced_at=None)
                   for k, v in rows.items()}
         times = {}
         for record in records:
@@ -83,6 +94,8 @@ class Catalog:
                     row["latest_application_at"] = date.isoformat()
         for row in result.values():
             row.pop("scope", None)
+            row.pop("rubric_employer", None)
+            row["rubric_configured"] = bool(row.pop("rubric", None))
         return sorted(result.values(), key=lambda row: (row["archived"], row["job_title"].casefold(), row["posting_key"]))
 
     def register(self, app, store, scoped_records=None):
@@ -121,7 +134,9 @@ class Catalog:
                     del rows[key]
                 else:
                     try:
-                        rows[key] = Posting.model_validate(item | data).model_dump()
+                        if isinstance(data.get("description"), str) and data["description"].strip() != item.get("description"):
+                            item = item | {"rubric": None, "rubric_employer": None}
+                        rows[key] = Posting.model_validate(item | data).model_dump(mode="json")
                     except ValidationError:
                         abort(400)
                 write_json(self.path, rows)
