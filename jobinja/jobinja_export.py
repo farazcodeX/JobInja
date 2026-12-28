@@ -166,6 +166,28 @@ def main() -> None:
     store = JsonApplicationStore(data_dir / "applications.json",
                                  legacy_employer_id=os.getenv("JOBINJA_LEGACY_EMPLOYER_ID"))
 
+    def source_block(record):
+        if record.requires_external_authorization and os.getenv("JOBINJA_BROWSER_AI_AUTHORIZED") != "1":
+            return "External evaluation of CVs awaits explicit HR authorization."
+        return None
+
+    def authorize_evaluation(record, rubric, actual_provider):
+        if reason := source_block(record):
+            return reason
+        application = record.application
+        try:
+            bundle = ExportBundle.model_validate_json(args.manifest.read_text(encoding="utf-8"))
+            employer = bundle.employer_id or args.employer_id
+            current = next((p.rubric for p in bundle.postings if p.posting_id == application.job_id), None)
+            if (not employer or employer != application.employer_id
+                    or (args.employer_id and args.employer_id != employer)
+                    or current != rubric or (actual_provider.name, actual_provider.model) != ("openai", args.openai_model)):
+                return "The employer, rubric or provider/model changed; evaluation remains blocked."
+            return rubric_approval_reason((current,), employer_id=employer, provider="openai", model=args.openai_model,
+                approvals=load_rubric_approvals(os.getenv("JOBINJA_RUBRIC_APPROVALS")))
+        except (EvaluationError, OSError, ValueError):
+            return "The current HR rubric or approval registry is invalid; evaluation remains blocked."
+
     def approved_report_records():
         rows = store.records()
         bundle = ExportBundle.model_validate_json(args.manifest.read_text(encoding="utf-8"))
@@ -181,7 +203,7 @@ def main() -> None:
         if employer and any(row.application.key[0].startswith("jobinja:")
                             and row.application.key[0] != f"jobinja:{employer}" for row in rows):
             raise InvalidStore("Use separate private data directories for different employers.")
-        return tuple(row.model_copy(update={"evaluation_blocked_reason": saved_evaluation_block_reason(
+        return tuple(row.model_copy(update={"evaluation_blocked_reason": source_block(row) or saved_evaluation_block_reason(
             row, rubrics=rubrics, approvals=approvals, active_provider="openai" if args.openai_model else None,
             active_model=args.openai_model, active_employer_id=employer, approval_registry_error=error,
         )}) if row.evaluation is not None else row for row in rows)
@@ -192,7 +214,7 @@ def main() -> None:
             items, store=store,
             resume_root=data_dir / "resumes", report_path=data_dir / "report.xlsx",
             provider=provider, evaluation_block=block, hr_share=args.hr_share,
-            report_records=approved_report_records,
+            report_records=approved_report_records, evaluation_authorizer=authorize_evaluation,
         )
     except RunInProgress:
         parser.exit(1, "An import is already running.\n")

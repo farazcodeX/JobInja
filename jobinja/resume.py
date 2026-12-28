@@ -136,9 +136,13 @@ def extract_resume(path: str | Path, *, min_text_characters: int = 40) -> Extrac
         if size > MAX_RESUME_BYTES:
             raise InvalidResume("Resume exceeds the 20 MiB size limit.")
         raw_text = reader(path)
+        if not isinstance(raw_text, str) or re.search(r"[\x00\ud800-\udfff]", raw_text):
+            raise InvalidResume("The parser returned invalid text. Review the original document.")
         if len(raw_text) > MAX_EXTRACTED_CHARACTERS:
             raise InvalidResume("Resume exceeds the extracted text limit.")
         text = _normalize(raw_text)
+    except TimeoutError:
+        return ExtractionResult(ExtractionStatus.FAILED, reason="Document extraction timed out. Retry processing.")
     except FileNotFoundError:
         return ExtractionResult(ExtractionStatus.FAILED, reason="The file does not exist.")
     except InvalidResume as error:

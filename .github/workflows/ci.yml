@@ -50,6 +50,8 @@ jobs:
           python tests/browser_operations_acceptance.py --chromium "$JOBINJA_TEST_CHROMIUM" --screenshots "$RUNNER_TEMP/operations-screenshots" --axe "$RUNNER_TEMP/visual-tools/node_modules/axe-core/axe.min.js"
       - name: Run Sprint IV HR Workbench acceptance
         run: python tests/browser_workbench_acceptance.py --chromium "$JOBINJA_TEST_CHROMIUM" --screenshots "$RUNNER_TEMP/workbench-screenshots" --axe "$RUNNER_TEMP/visual-tools/node_modules/axe-core/axe.min.js"
+      - name: Run Sprint V-B product integration browser regression
+        run: python tests/browser_product_integration.py --chromium "$JOBINJA_TEST_CHROMIUM"
       - name: Preserve synthetic browser evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -81,6 +83,6 @@ jobs:
       - run: python -m pip check
       - run: python -m compileall -q jobinja scripts tests
       - name: Native Windows storage, ACL, upload, export and recovery tests
-        run: python -m pytest -q -ra tests/test_storage.py tests/test_workflow.py tests/test_private_directory.py tests/test_resume.py tests/test_reporting.py tests/test_manual_intake.py tests/test_scans.py tests/test_launchers.py tests/test_operations.py tests/test_workbench.py
+        run: python -m pytest -q -ra tests/test_storage.py tests/test_workflow.py tests/test_private_directory.py tests/test_resume.py tests/test_reporting.py tests/test_manual_intake.py tests/test_scans.py tests/test_launchers.py tests/test_operations.py tests/test_workbench.py tests/test_product_integration.py
       - name: Native batch launcher and loopback HTTP smoke
         run: python tests/launcher_http_smoke.py --windows-launcher

@@ -83,7 +83,7 @@ def _validate_manual_document(ext, content):
 
 
 def register_hr(app, catalog, store, resume_root, report_path, effective_records, rubric_rows, revisions, runs,
-                configured_rubric_context, evaluation_provider, scoped_records):
+                configured_rubric_context, evaluation_provider, scoped_records, authorize_evaluation):
     def hr_admin():
         secret = app.config.get("HR_APPROVAL_TOKEN")
         if (app.config["DEMO_MODE"] or not secret or secret == app.config["API_TOKEN"]
@@ -140,7 +140,8 @@ def register_hr(app, catalog, store, resume_root, report_path, effective_records
         item = CollectedApplication(application, rubric, "upload" + ext,
                                    lambda p: p.write_bytes(content), lambda: digest)
         collect_and_report([item], store=store, resume_root=resume_root, report_path=report_path,
-                           provider=provider, evaluation_block=block, report_records=effective_records)
+                           provider=provider, evaluation_block=block, report_records=effective_records,
+                           evaluation_authorizer=authorize_evaluation)
         saved = next(r for r in scoped_records() if r.application.key == application.key)
         return jsonify(status=saved.status, evaluation_status=saved.evaluation_status,
                        application_id=hashlib.sha256(json.dumps(application.key).encode()).hexdigest())

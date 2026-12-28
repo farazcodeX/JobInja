@@ -1,4 +1,4 @@
-"""Five-viewport visual and accessibility acceptance against real local Flask APIs.
+"""Multi-viewport visual and accessibility acceptance against real local Flask APIs.
 
 Synthetic records, real PDF/DOCX intake and persistence, substituted provider
 and scan outcomes only. --observe records pre-fix defects without accepting them.
@@ -24,7 +24,7 @@ from jobinja.intake_errors import EmployerAuthenticationRequired
 from run_release_acceptance import serve
 from test_manual_intake import AUTH, HR, SyntheticProvider, documents, settings
 
-VIEWPORTS = ((1440, 900), (1280, 800), (768, 1024), (390, 844), (375, 812))
+VIEWPORTS = ((1440, 900), (1280, 800), (1024, 768), (768, 1024), (390, 844), (375, 812), (360, 800))
 LONG_NAME = "آزمون‌گرِ ساختگی گزارش‌گیری و تحلیل داده (Synthetic Analyst ۱۲۳) test@example.invalid"
 LONG_JOB = "کارشناس ارشد گزارش‌گیری، تحلیل داده و پایش کیفیت (Python / SQL) — نسخه آزمایشی ۱۴۰۵"
 MODULES = {
@@ -75,6 +75,25 @@ def seed(app, config):
         while runs.get(row["run_id"])["status"] == "running":
             assert time.monotonic() < deadline
             time.sleep(.02)
+
+
+def symbol_contrast(page, selector):
+    """Measure dashboard symbols against their solid card or input backgrounds."""
+    return page.locator(selector).evaluate_all("""elements => {
+      function luminance(color) {
+        const [r,g,b] = color.match(/[0-9.]+/g).map(Number).map(n => n/255)
+          .map(c => c <= 0.04045 ? c/12.92 : ((c+0.055)/1.055)**2.4);
+        return 0.2126*r + 0.7152*g + 0.0722*b;
+      }
+      return elements.map(el => {
+        let surface = el.parentElement.querySelector('input') || el.parentElement;
+        while (getComputedStyle(surface).backgroundColor === 'rgba(0, 0, 0, 0)')
+          surface = surface.parentElement;
+        const fg = luminance(getComputedStyle(el).color);
+        const bg = luminance(getComputedStyle(surface).backgroundColor);
+        return (Math.max(fg,bg)+0.05)/(Math.min(fg,bg)+0.05);
+      });
+    }""")
 
 
 def inspect(page):
@@ -201,6 +220,10 @@ def main():
                         capture(module, width)
                         if width == 1440:
                             audit(module)
+                            if module in ("overview", "applicants"):
+                                selector = ".quick-links button > b" if module == "overview" else ".input-wrap > span"
+                                ratios = symbol_contrast(page, selector)
+                                check(ratios and min(ratios) >= 4.5, f"{module}: low symbol contrast {ratios}")
                         if module == "applicants":
                             check(page.locator("#result-count").is_visible(), f"{width}: result count hidden")
                             check(not inspect(page)["tableOverflow"] or all(x["client"] >= x["scroll"]-1 for x in inspect(page)["tableOverflow"]),

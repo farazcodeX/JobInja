@@ -34,6 +34,7 @@ let session = null;
 let listVersion = 0;
 const pageState = { offset: 0, limit: 50, total: 0 };
 let detailVersion = 0;
+let refreshVersion = 0;
 let filterTimer;
 let scanTimer;
 let scanVersion = 0;
@@ -235,6 +236,7 @@ async function loadList(current = session, initialListing = null, initialQuery =
   region.setAttribute("aria-busy", "true");
   message.textContent = "در حال بارگذاری…";
   message.hidden = false;
+  rows.replaceChildren();
   try {
     const listing = initialListing && initialQuery === query.toString()
       ? initialListing : await json(`/api/applications?${query}`, current);
@@ -272,20 +274,27 @@ function showMetrics(stats) {
       filters.elements.review_stage.value = stage;
       pageState.offset = 0;
       activatePage("applicants");
-      loadList(session).catch((error) => showError(error));
     });
     host.append(button);
   }
 }
 
 async function refresh(current, initialStats) {
+  const version = ++refreshVersion;
+  // Never leave previously authorized scores visible while authorization
+  // is being rechecked, including when a new request fails.
+  ++listVersion;
+  rows.replaceChildren();
+  byId("average").textContent = displayNumber(null);
+  byId("analyzed").textContent = displayNumber(null);
+  byId("export").disabled = true;
   const listQuery = applicationQuery();
   const [stats, listing, workbook] = await Promise.all([
     initialStats || json("/api/dashboard", current),
     json(`/api/applications?${listQuery}`, current),
     request("/api/export", { method: "HEAD" }, current),
   ]);
-  if (current !== session) return;
+  if (current !== session || version !== refreshVersion) return;
   showMetrics(stats);
   const jobs = filters.elements.posting_key;
   const previous = jobs.value;
@@ -335,6 +344,8 @@ function workflowEditor(item, current, reviewMode = false) {
   const stageFeedback=element("p","","error"); stageFeedback.setAttribute("role","alert"); stageFeedback.hidden=true;
   save.type = "button";
   save.addEventListener("click", async () => {
+    if (save.disabled) return;
+    const version = detailVersion;
     const terminal = ["rejected","hired"].includes(item.review_stage) && stage.value !== item.review_stage;
     if (terminal && !confirm("بازگشایی یا اصلاح تصمیم نهایی را تأیید می‌کنید؟")) return;
     save.disabled = true; stageFeedback.hidden=true;
@@ -349,9 +360,10 @@ function workflowEditor(item, current, reviewMode = false) {
         if (response.status === 409) throw new Error("پرونده تغییر کرده است. قبل از ذخیره دوباره، آخرین وضعیت را باز کنید.");
         throw new Error(reasonFa(failure.error) || "ذخیره مرحله استخدام ناموفق بود.");
       }
-      notice("مرحله استخدام و یادداشت داخلی ذخیره شد.");
+      if (current !== session) return;
+      if (details.open && version === detailVersion) notice("مرحله استخدام و یادداشت داخلی ذخیره شد.");
       await Promise.all([refresh(current), loadPipeline(current), loadJobs(current)]);
-      if (current === session && details.open) openDetails(item.id, reviewMode);
+      if (current === session && details.open && version === detailVersion) openDetails(item.id, reviewMode);
     } catch (error) {
       if(reviewMode && error.name!=="AbortError" && current===session){stageFeedback.textContent=error.message;stageFeedback.hidden=false;}
       else showError(error,current);
@@ -764,6 +776,7 @@ function activatePage(name, options = {}) {
   if(name==="workbench") notice("");
   const current = session;
   const loaders = {
+    overview: refresh, applicants: refresh,
     jobs: loadJobs, pipeline: loadPipeline, scans: loadScans,
     evaluations: loadEvaluations, reports: loadReports, system: loadSystem, workbench: loadHRQueue,
   };
@@ -912,7 +925,6 @@ async function loadJobs(current = session) {
       filters.elements.review_stage.value = "";
       pageState.offset = 0;
       activatePage("applicants");
-      loadList(current).catch((error) => showError(error, current));
     });
     const description = [
       `${displayNumber(job.applicant_count)} متقاضی`,
@@ -979,7 +991,6 @@ async function loadPipeline(current = session) {
       filters.elements.review_stage.value = group.stage;
       pageState.offset = 0;
       activatePage("applicants");
-      loadList(current).catch((error) => showError(error, current));
     });
     summary.append(button);
   }
@@ -1425,11 +1436,12 @@ function renderHRReview(body,item,review,current) {
   field.id="hr-note-text";field.dir="auto";field.maxLength=1000;field.required=true;label.htmlFor=field.id;
   const save=element("button","ثبت یادداشت","primary");save.type="submit";save.id="hr-note-save";
   const cancel=element("button","انصراف از ویرایش","quiet");cancel.type="button";cancel.hidden=true;
-  let editing=null;
+  let editing=null, pending=false;
+  const version=detailVersion;
   function reset() { editing=null;field.value="";label.textContent="یادداشت جدید";save.textContent="ثبت یادداشت";cancel.hidden=true; }
   const feedback=element("p","","error"); feedback.id="hr-note-feedback"; feedback.setAttribute("role","alert");feedback.hidden=true;
   function noteError(error) { if(error.name!=="AbortError"&&current===session){feedback.textContent=error.message;feedback.hidden=false;} }
-  cancel.onclick=()=>{reset();feedback.hidden=true;};editor.append(label,field,save,cancel,feedback);
+  cancel.onclick=()=>{if(pending)return;reset();feedback.hidden=true;};editor.append(label,field,save,cancel,feedback);
   async function mutate(method,noteId,text) {
     const url="/api/hr/review/"+encodeURIComponent(item.id)+"/notes"+(noteId?"/"+encodeURIComponent(noteId):"");
     const payload={revision:review.revision};
@@ -1437,12 +1449,12 @@ function renderHRReview(body,item,review,current) {
     const response=await request(url,{method,headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)},current);
     if(response.status===409)throw new Error("پرونده توسط عملیات دیگری تغییر کرده است. آخرین وضعیت را باز کنید؛ متن شما ذخیره نشده است.");
     if(!response.ok)throw new Error("یادداشت ذخیره نشد. مجوز و داده‌های واردشده را بررسی کنید.");
-    if(current===session&&details.open){notice("یادداشت و سابقه فعالیت ذخیره شد.");await openDetails(item.id,true);}
+    if(current===session&&details.open&&version===detailVersion){notice("یادداشت و سابقه فعالیت ذخیره شد.");await openDetails(item.id,true);}
   }
   editor.onsubmit=async event=>{
-    event.preventDefault();save.disabled=true;feedback.hidden=true;
+    event.preventDefault();if(pending)return;pending=true;save.disabled=true;feedback.hidden=true;
     try { await mutate(editing?"PATCH":"POST",editing,field.value); }
-    catch(error){noteError(error);}finally{save.disabled=false;}
+    catch(error){noteError(error);}finally{pending=false;save.disabled=false;}
   };
   if(!review.notes.length)notes.append(element("p","یادداشت مستقلی ثبت نشده است.","muted"));
   for(const note of review.notes) {
@@ -1451,9 +1463,9 @@ function renderHRReview(body,item,review,current) {
     stamp.dateTime=note.modified_at;card.append(text,stamp,element("p",note.actor_scope==="demo"?"حساب نمایشی":"دسترسی مشترک محیط کاری","muted"));
     if(note.can_edit) {
       const actions=element("div","","module-actions"), edit=element("button","ویرایش","quiet"), remove=element("button","حذف","quiet");
-      edit.onclick=()=>{editing=note.id;field.value=note.text;label.textContent="ویرایش یادداشت";save.textContent="ذخیره ویرایش";cancel.hidden=false;field.focus();};
-      remove.onclick=async()=>{if(!confirm("این یادداشت حذف شود؟ سابقه حذف باقی می‌ماند."))return;remove.disabled=true;
-        try{await mutate("DELETE",note.id);}catch(error){noteError(error);}finally{remove.disabled=false;}};
+      edit.onclick=()=>{if(pending)return;editing=note.id;field.value=note.text;label.textContent="ویرایش یادداشت";save.textContent="ذخیره ویرایش";cancel.hidden=false;field.focus();};
+      remove.onclick=async()=>{if(pending||!confirm("این یادداشت حذف شود؟ سابقه حذف باقی می‌ماند."))return;pending=true;remove.disabled=true;save.disabled=true;
+        try{await mutate("DELETE",note.id);}catch(error){noteError(error);}finally{pending=false;remove.disabled=false;save.disabled=false;}};
       actions.append(edit,remove);card.append(actions);
     }
     notes.append(card);
@@ -1487,7 +1499,7 @@ byId("hr-refresh").onclick=()=>loadHRQueue();
 byId("hr-prev-page").onclick=()=>{hrState.offset=Math.max(0,hrState.offset-hrState.limit);loadHRQueue();};
 byId("hr-next-page").onclick=()=>{if(hrState.offset+hrState.limit<hrState.total){hrState.offset+=hrState.limit;loadHRQueue();}};
 byId("hr-export").onclick=event=>download("/api/hr/report?"+hrQuery(),"hr-workload.xlsx",event.currentTarget);
-details.addEventListener("close",()=>{if(hrReviewQuery!==null){hrReviewQuery=null;if(session && !byId("page-workbench").hidden)loadHRQueue();}});
+details.addEventListener("close",()=>{++detailVersion;if(hrReviewQuery!==null){hrReviewQuery=null;if(session && !byId("page-workbench").hidden)loadHRQueue();}});
 
 document.querySelectorAll(".nav-item").forEach((button) => {
   button.addEventListener("click", () => activatePage(button.dataset.page));
