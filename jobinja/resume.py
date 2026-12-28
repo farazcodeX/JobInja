@@ -84,7 +84,14 @@ def _read_pdf(path: Path) -> str:
         parts = []
         size = 0
         for page in document:
+            # Geometric left-to-right sorting reverses words in Persian lines.
+            # Keep MuPDF's native reading order on pages with Arabic-script text.
             part = page.get_text(sort=True)
+            if re.search(r"[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufefc]", part):
+                part = page.get_text(sort=False)
+                # Fold contextual glyphs without changing Latin symbols or numbers.
+                part = re.sub(r"[\ufb50-\ufdff\ufe70-\ufefc]+",
+                              lambda m: unicodedata.normalize("NFKC", m.group()), part)
             size += len(part) + 2
             if size > MAX_EXTRACTED_CHARACTERS:
                 raise InvalidResume("Resume exceeds the extracted text limit.")

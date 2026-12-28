@@ -529,3 +529,35 @@ def test_windows_scan_reader_contention(tmp_path, monkeypatch, failures):
         assert json.loads(path.read_text()) == {"state": "running"}
         assert len(calls) == 7
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_persian_pdf_preserves_word_order_through_review_and_evaluation(tmp_path, monkeypatch):
+    import pymupdf
+
+    phrase = "کارشناس داده با پنج سال تجربه در گزارش و بهبود کیفیت داده"
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_htmlbox(pymupdf.Rect(20, 20, 550, 600),
+                            f'<p dir="rtl">{phrase}</p><p>{TEXT}</p>')
+        content = pdf.tobytes()
+
+    received = []
+
+    class RecordingProvider(SyntheticProvider):
+        def assess(self, instructions, input_json):
+            received.append(json.loads(input_json)["resume_text"])
+            return super().assess(instructions, input_json)
+
+    monkeypatch.setattr(openai_provider, "OpenAIEvaluationProvider", RecordingProvider)
+    config = settings(tmp_path)
+    with create_app(config).test_client() as client:
+        key, approval = local_setup(client)
+        install_approval(config, approval)
+        result = upload(client, key, "رزومه فارسی.pdf", content)
+        assert result.status_code == 201
+        identifier = result.json["application_id"]
+        assert len(received) == 1 and phrase in received[0] and TEXT in received[0]
+    with create_app(config).test_client() as client:
+        review = client.get("/api/hr/review/" + identifier, headers=AUTH).json
+        assert review["extracted_text"] == received[0]
+        assert client.get("/api/resumes/" + identifier, headers=AUTH).data == content
