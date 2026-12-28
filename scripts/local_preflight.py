@@ -116,16 +116,20 @@ def requirements(root, filename):
 
 def dependency_check(root, filename):
     issues = []
+    incompatible = []
     for package, expected in requirements(root, filename):
         try:
             if metadata.version(package) != expected:
-                issues.append(package + ' (version mismatch)')
+                incompatible.append(package + '==' + expected)
                 continue
             import_module(IMPORT_NAMES.get(package, package.replace('-', '_')))
         except metadata.PackageNotFoundError:
             issues.append(package + ' (missing)')
         except Exception:
             issues.append(package + ' (import failed)')
+    if incompatible:
+        return result('version_conflict', False, 'Installed versions differ from project pins: ' + ', '.join(incompatible),
+                      'Existing packages preserved. Review the pins and explicitly install the matching requirements or use a clean checkout.')
     return result('dependencies', not issues, 'Exact runtime package pins and imports verified.' if not issues else
                   'Dependency issues: ' + ', '.join(issues), 'Install the existing pinned requirements; do not change versions.')
 
@@ -134,6 +138,8 @@ def configuration(mode, env):
     if mode == 'demo':
         return [result('configuration', True, 'Offline Demo Mode; external integrations ignored.')]
     errors = []
+    if not env.get('JOBINJA_DATA_DIR', 'data/jobinja').strip():
+        errors.append('JOBINJA_DATA_DIR cannot be blank')
     warnings = []
     if not env.get('JOBINJA_API_TOKEN', '').strip():
         errors.append('JOBINJA_API_TOKEN is required')
@@ -152,7 +158,7 @@ def configuration(mode, env):
         errors.append('employer contract requires browser state and no manifest')
     stores = [env.get('JOBINJA_SCAN_STORE_NAME', 'scans.json'), env.get('JOBINJA_WORKFLOW_STORE_NAME', 'workflow.json')]
     reserved = {'applications.json','jobs.json','rubric-revisions.json','demo-applications.json','demo-jobs.json','demo-scans.json','demo-workflow.json'}
-    if stores[0] == stores[1] or any(not re.fullmatch(r'[^/\\:]+\.json', x) or x in reserved for x in stores):
+    if stores[0].casefold() == stores[1].casefold() or any(not re.fullmatch(r'[^/\\:]+\.json', x) or x.casefold() in reserved for x in stores):
         errors.append('scan/workflow store names must be distinct local JSON filenames')
     if not env.get('JOBINJA_MANIFEST') and not env.get('JOBINJA_EMPLOYER_CONTRACT'):
         warnings.append('No collection source configured; manual intake/review only')
@@ -191,13 +197,24 @@ def storage_checks(root, mode, env):
         dest = private_directory(folder)
         if mode == 'real' and any((dest / name).exists() for name in ('demo-applications.json', 'demo-jobs.json', 'demo-scans.json', 'demo-workflow.json')):
             raise ValueError()
+        archive = dest / 'resumes'
+        if archive.is_symlink() or archive.is_junction() or (archive.exists() and not directory_writable(archive)):
+            raise PermissionError()
+        if mode == 'real':
+            for name in ('applications.json', 'jobs.json', 'report.xlsx', 'rubric-revisions.json',
+                         env.get('JOBINJA_WORKFLOW_STORE_NAME', 'workflow.json'),
+                         env.get('JOBINJA_SCAN_STORE_NAME', 'scans.json')):
+                path = dest / name
+                if path.is_symlink() or path.is_junction() or (path.exists() and
+                        (not path.is_file() or not os.access(path, os.R_OK | os.W_OK))):
+                    raise PermissionError()
         if not directory_writable(dest):
             raise PermissionError()
         with tempfile.TemporaryFile() as temp:
             temp.write(b'local startup probe')
         if mode == 'real' and env.get('JOBINJA_EMPLOYER_CONTRACT'):
             state = Path(env['JOBINJA_BROWSER_STATE']).resolve()
-            if state == dest or state in dest.parents or dest in state.parents:
+            if any(state == p or state in p.parents or p in state.parents for p in (dest, demo)):
                 raise ValueError()
             if not directory_writable(private_directory(Path(env['JOBINJA_BROWSER_STATE']))):
                 raise PermissionError()
@@ -220,16 +237,25 @@ def browser_check(mode, env, *, launch=True):
     try:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as pw:
-            if binary and not Path(binary).is_file() or not channel and not binary and not Path(pw.chromium.executable_path).is_file():
+            executable = Path(binary or pw.chromium.executable_path) if not channel else None
+            if executable and not executable.is_file():
                 return result('browser', False, 'Configured or bundled Chromium executable missing.', guidance)
+            if executable and not os.access(executable, os.X_OK):
+                return result('browser', False, 'Chromium executable permission denied.', guidance)
             if not launch:
                 return Check('browser', 'WARNING', 'Browser startup not tested.', guidance)
-            browser = pw.chromium.launch(headless=True, executable_path=binary or None, channel=channel or None, timeout=15000)
+            # Exercise the full browser selected by the collection worker, even in headless mode.
+            safe_env = {k: v for k, v in os.environ.items()
+                        if not k.startswith(('JOBINJA_', 'GEMINI_', 'OPENAI_'))}
+            browser = pw.chromium.launch(headless=True, executable_path=str(executable) if executable else None,
+                                         channel=channel or None, timeout=15000, env=safe_env)
             try:
                 page = browser.new_page()
                 page.goto('about:blank', timeout=5000)
             finally:
                 browser.close()
+    except PermissionError:
+        return result('browser', False, 'Browser cache or executable permission denied.', guidance)
     except ImportError:
         return result('browser', False, 'Playwright is missing.', 'Install requirements-browser.txt; ' + guidance)
     except Exception:
@@ -237,11 +263,21 @@ def browser_check(mode, env, *, launch=True):
     return result('browser', True, 'Chromium started and closed a blank page; no employer connection.')
 
 
+def bind_check(env):
+    host = env.get('JOBINJA_BIND_HOST', HOST)
+    return result('host', host in (HOST, 'localhost'), 'Local interface restricted to 127.0.0.1.',
+                  'Unset JOBINJA_BIND_HOST or set it to 127.0.0.1 for local use.')
+
+
 def port_check(port):
+    if type(port) is not int or not 1 <= port <= 65535:
+        return result('port', False, 'Invalid local port.', 'Choose --port between 1 and 65535.')
     try:
         with socket.socket() as sock:
             if os.name == 'nt':
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind((HOST, port))
     except (OSError, OverflowError):
         return result('port', False, f'Loopback port {port} is unavailable.', 'Close the owning application or explicitly choose another --port; no process was terminated.')

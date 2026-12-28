@@ -9,6 +9,8 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
+import tempfile
 import signal
 import shutil
 import subprocess
@@ -21,7 +23,11 @@ from urllib.request import build_opener, ProxyHandler
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 sys.path.insert(0, str(ROOT))
-import local_preflight as pf
+try:
+    import local_preflight as pf
+except (ImportError, SyntaxError):
+    print('Incomplete JobInja checkout. Restore scripts/local_preflight.py and scripts/check_demo_environment.py. Startup was not attempted.')
+    raise SystemExit(1) from None
 
 
 class LaunchError(Exception):
@@ -66,6 +72,8 @@ def pip_error(output):
     text = output.lower()
     if any(w in text for w in ('connection', 'timed out', 'timeout', 'proxy', 'temporary failure', 'certificate', 'network', 'ssl')):
         return 'network, TLS or package-index connectivity failure'
+    if 'resolutionimpossible' in text or 'conflicting dependencies' in text:
+        return 'existing package conflicts with required pins. Review versions before manual repair'
     if any(w in text for w in ('401', '403', '404', 'no matching distribution', 'could not find a version')):
         return 'package-index authorization, missing package or incompatible wheel'
     if any(w in text for w in ('permission denied', 'access is denied', 'no space left')):
@@ -99,6 +107,28 @@ def ensure_pip(python, root, env):
     raise LaunchError('Pip unavailable in .venv; install Python venv/ensurepip support or provide the complete offline wheelhouse.')
 
 
+def protected_install(command, python, root, env):
+    # Limit pip to adding missing distributions. A resolver conflict requires explicit repair.
+    inventory = pf.run([str(python), '-I', '-c',
+                        'import importlib.metadata as m,json;print(json.dumps([(d.name,d.version) for d in m.distributions()]))'],
+                       cwd=root, env=pip_env(env))
+    try:
+        packages = json.loads(inventory.stdout)
+        if inventory.returncode or not isinstance(packages, list):
+            raise ValueError()
+        pins = []
+        for name, version in packages:
+            if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', name) or not re.fullmatch(r'[A-Za-z0-9_.+!-]+', version):
+                raise ValueError()
+            pins.append(f'{name}=={version}')
+    except (TypeError, ValueError):
+        raise LaunchError('Installed package inventory could not be verified. Repair .venv before installing.') from None
+    with tempfile.TemporaryDirectory() as scratch:
+        constraints = Path(scratch) / 'installed.txt'
+        constraints.write_text('\n'.join(pins), encoding='utf-8')
+        return pf.run([*command, '--constraint', str(constraints)], cwd=root, env=pip_env(env), timeout=600)
+
+
 def install_dependencies(python, root, filename, env):
     command = [str(python), '-I', '-m', 'pip', '--disable-pip-version-check', '--no-input', 'install',
                '--only-binary=:all:', '--retries', '1', '--timeout', '20']
@@ -106,7 +136,7 @@ def install_dependencies(python, root, filename, env):
         command += ['--no-index', '--find-links', str(root / 'wheelhouse')]
     command += ['-r', filename]
     try:
-        completed = pf.run(command, cwd=root, env=pip_env(env), timeout=600)
+        completed = protected_install(command, python, root, env)
     except (OSError, subprocess.SubprocessError):
         raise LaunchError('Dependency installation could not execute or timed out; existing .venv preserved.') from None
     if completed.returncode:
@@ -129,11 +159,14 @@ def internal_checks(mode, stage):
     with open(os.devnull, 'w') as discard, redirect_stdout(discard), redirect_stderr(discard):
         try:
             if stage == 'dependencies':
-                checks = [pf.dependency_check(ROOT, pf.requirements_file(mode, os.environ))]
-                if not checks[0].blocking:
+                pip_ok = pf.run([sys.executable, '-I', '-m', 'pip', '--version'], env=pip_env(os.environ)).returncode == 0
+                checks = [pf.result('pip', pip_ok, 'Virtual environment pip verified.' if pip_ok else 'Virtual environment pip unavailable.',
+                                    'Run normal startup for pip recovery or repair CPython venv support.'),
+                          pf.dependency_check(ROOT, pf.requirements_file(mode, os.environ))]
+                if not any(row.blocking for row in checks):
                     p = pf.run([sys.executable, '-I', '-m', 'pip', 'check'], env=pip_env(os.environ))
                     if p.returncode:
-                        checks = [pf.result('dependencies', False, 'Pip check found inconsistent installed packages.', 'Repair the pinned environment; do not upgrade unrelated packages.')]
+                        checks = [pf.result('inconsistent_environment', False, 'Pip check found inconsistent installed packages.', 'Repair the pinned environment; do not upgrade unrelated packages.')]
             else:
                 checks = pf.storage_checks(ROOT, mode, os.environ)
                 if not any(row.blocking for row in checks):
@@ -286,7 +319,7 @@ def stop_child(child, job):
                 os.killpg(child.pid, signal.SIGTERM)
             except ProcessLookupError:
                 pass
-    return not forced
+    return not forced and child.returncode == 0
 
 
 def supervise(python, mode, port, env, log):
@@ -303,7 +336,15 @@ def supervise(python, mode, port, env, log):
         messages = queue.Queue()
         threading.Thread(target=lambda: messages.put(child.stdout.readline().strip()), daemon=True).start()
         try:
-            state = messages.get(timeout=60)
+            # Short waits keep Ctrl+C responsive on Windows during cold startup.
+            deadline = time.monotonic() + 60
+            while True:
+                try:
+                    state = messages.get(timeout=.25)
+                    break
+                except queue.Empty:
+                    if time.monotonic() >= deadline:
+                        raise
         except queue.Empty:
             raise LaunchError('Application startup timed out; owned process will stop.') from None
         if state != 'READY' or child.poll() is not None:
@@ -331,16 +372,25 @@ def supervise(python, mode, port, env, log):
     return 0 if graceful else 1
 
 
+class SafeParser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse normally echoes arbitrary command-line values into diagnostics.
+        self.exit(2, 'Invalid local launcher arguments. Use --help. Startup was not attempted.\n')
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = SafeParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--mode', choices=('demo','real'), default='demo')
     parser.add_argument('--port', type=int, default=3000)
     parser.add_argument('--check', action='store_true', help='Preflight only; do not create venv, install or start.')
+    parser.add_argument('--json', action='store_true', help='Print structured preflight JSON (implies --check).')
     parser.add_argument('--no-install', action='store_true', help='Do not install missing dependencies.')
     parser.add_argument('--internal', choices=('dependencies','runtime','serve'), help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if not 1 <= args.port <= 65535:
-        parser.error('port must be 1–65535')
+    if args.json:
+        args.check = True
+    if args.internal and not 1 <= args.port <= 65535:
+        parser.error('port')
     if args.internal:
         return serve_worker(args.mode, args.port) if args.internal == 'serve' else internal_checks(args.mode, args.internal)
     os.chdir(ROOT)
@@ -354,21 +404,25 @@ def main():
     env = clean_env(args.mode)
     log_path = None
     attempted = False
+    records = []
     def log(message):
-        print(message, flush=True)
+        if not args.json:
+            print(message, flush=True)
         if log_path:
             try:
                 with log_path.open('a', encoding='utf-8') as stream:
                     stream.write(datetime.now(timezone.utc).isoformat() + ' ' + message + '\n')
             except OSError:
-                print('Diagnostic log unavailable; console output retained.', flush=True)
+                if not args.json:
+                    print('Diagnostic log unavailable; console output retained.', flush=True)
     def show(checks):
         for item in checks:
-            log(f'[{item.status}] {item.id}: {item.message}' + (f' — {item.remediation}' if item.remediation else ''))
+            records.append(item)
+            log(f'[{item.status}] {item.id}: {item.message}' + (f' - {item.remediation}' if item.remediation else ''))
         if any(c.blocking for c in checks):
             raise LaunchError('Preflight blocked startup; correct the checks above.')
     try:
-        show([pf.project_check(ROOT), pf.entry_check(ROOT), *pf.configuration(args.mode, env), pf.port_check(args.port)])
+        show([pf.project_check(ROOT), pf.entry_check(ROOT), pf.bind_check(os.environ), *pf.configuration(args.mode, env), pf.port_check(args.port)])
         with instance_lock(ROOT):
             # Persist fixed, sanitized diagnostics even when subsequent preflight fails.
             from jobinja.private_directory import private_directory
@@ -393,12 +447,14 @@ def main():
             python = pf.venv_executable(ROOT)
             dependency_args = ['--mode', args.mode, '--internal', 'dependencies']
             checks = check_worker(python, dependency_args, env)
-            if any(c.blocking for c in checks) and not (args.check or args.no_install):
+            if (any(c.blocking for c in checks) and not (args.check or args.no_install)
+                    and all(c.id in ('pip', 'dependencies') for c in checks)):
                 for check in checks:
                     log(check.message)
                 log('Installing existing exact requirements; this can take a few minutes.')
                 ensure_pip(python, ROOT, env)
-                install_dependencies(python, ROOT, pf.requirements_file(args.mode, env), env)
+                if any(c.id == 'dependencies' and c.blocking for c in checks):
+                    install_dependencies(python, ROOT, pf.requirements_file(args.mode, env), env)
                 checks = check_worker(python, dependency_args, env)
             show(checks)
             show(check_worker(python, ['--mode', args.mode, '--internal', 'runtime'], env))
@@ -414,9 +470,16 @@ def main():
         log('Cancelled; application startup was ' + ('attempted.' if attempted else 'not attempted.'))
         return 130
     except (LaunchError, OSError, subprocess.SubprocessError) as error:
-        log(str(error) if isinstance(error, LaunchError) else 'Local filesystem or subprocess operation failed; check permissions and Python installation.')
+        message = str(error) if isinstance(error, LaunchError) else 'Local filesystem or subprocess operation failed; check permissions and Python installation.'
+        if not any(row.blocking for row in records):
+            records.append(pf.result('launcher', False, message, 'Correct the reported problem before retrying.'))
+        log(message)
         log('Application startup was ' + ('attempted.' if attempted else 'not attempted.'))
         return 1
+    finally:
+        if args.json:
+            print(json.dumps({'mode': args.mode, 'startup_attempted': attempted,
+                              'checks': [asdict(c) for c in records]}))
 
 
 if __name__ == '__main__':
