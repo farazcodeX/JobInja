@@ -81,8 +81,10 @@ def pip_error(output):
     return 'package manager failed (check exact pins, wheelhouse and index configuration)'
 
 
+# pip --version prints its installation path. Redirected Windows output may
+# use a legacy code page, so match the UTF-8 decoder even in isolated mode.
 def create_environment(exe, root, env):
-    command = [str(exe), '-I', '-m', 'venv']
+    command = [str(exe), '-I', '-X', 'utf8', '-m', 'venv']
     if pf.run([str(exe), '-I', '-c', 'import ensurepip'], env=pip_env(env)).returncode:
         command.append('--without-pip')
     created = pf.run([*command, str(root/'.venv')], cwd=root, env=pip_env(env), timeout=180)
@@ -91,17 +93,17 @@ def create_environment(exe, root, env):
 
 
 def ensure_pip(python, root, env):
-    if pf.run([str(python), '-I', '-m', 'pip', '--version'], env=pip_env(env)).returncode == 0:
+    if pf.run([str(python), '-I', '-X', 'utf8', '-m', 'pip', '--version'], env=pip_env(env)).returncode == 0:
         return
-    if pf.run([str(python), '-I', '-m', 'ensurepip', '--default-pip'], cwd=root, env=pip_env(env), timeout=120).returncode == 0:
+    if pf.run([str(python), '-I', '-X', 'utf8', '-m', 'ensurepip', '--default-pip'], cwd=root, env=pip_env(env), timeout=120).returncode == 0:
         return
     # Preserve the existing Linux offline bootstrap capability. No unpinned network bootstrap.
     if (root/'wheelhouse').is_dir():
         for candidate in dict.fromkeys(filter(None, (sys.executable, shutil.which('python3'), shutil.which('python')))):
-            if pf.run([candidate, '-I', '-m', 'pip', '--version'], env=pip_env(env)).returncode == 0:
-                install = pf.run([candidate, '-I', '-m', 'pip', '--python', str(python), 'install', '--no-index',
+            if pf.run([candidate, '-I', '-X', 'utf8', '-m', 'pip', '--version'], env=pip_env(env)).returncode == 0:
+                install = pf.run([candidate, '-I', '-X', 'utf8', '-m', 'pip', '--python', str(python), 'install', '--no-index',
                                   '--find-links', str(root/'wheelhouse'), 'pip'], cwd=root, env=pip_env(env), timeout=120)
-                if install.returncode == 0 and pf.run([str(python), '-I', '-m', 'pip', '--version'], env=pip_env(env)).returncode == 0:
+                if install.returncode == 0 and pf.run([str(python), '-I', '-X', 'utf8', '-m', 'pip', '--version'], env=pip_env(env)).returncode == 0:
                     return
                 raise LaunchError(f'Offline pip bootstrap failed (exit {install.returncode}); environment preserved.')
     raise LaunchError('Pip unavailable in .venv; install Python venv/ensurepip support or provide the complete offline wheelhouse.')
@@ -130,7 +132,7 @@ def protected_install(command, python, root, env):
 
 
 def install_dependencies(python, root, filename, env):
-    command = [str(python), '-I', '-m', 'pip', '--disable-pip-version-check', '--no-input', 'install',
+    command = [str(python), '-I', '-X', 'utf8', '-m', 'pip', '--disable-pip-version-check', '--no-input', 'install',
                '--only-binary=:all:', '--retries', '1', '--timeout', '20']
     if (root / 'wheelhouse').is_dir():
         command += ['--no-index', '--find-links', str(root / 'wheelhouse')]
@@ -159,12 +161,12 @@ def internal_checks(mode, stage):
     with open(os.devnull, 'w') as discard, redirect_stdout(discard), redirect_stderr(discard):
         try:
             if stage == 'dependencies':
-                pip_ok = pf.run([sys.executable, '-I', '-m', 'pip', '--version'], env=pip_env(os.environ)).returncode == 0
+                pip_ok = pf.run([sys.executable, '-I', '-X', 'utf8', '-m', 'pip', '--version'], env=pip_env(os.environ)).returncode == 0
                 checks = [pf.result('pip', pip_ok, 'Virtual environment pip verified.' if pip_ok else 'Virtual environment pip unavailable.',
                                     'Run normal startup for pip recovery or repair CPython venv support.'),
                           pf.dependency_check(ROOT, pf.requirements_file(mode, os.environ))]
                 if not any(row.blocking for row in checks):
-                    p = pf.run([sys.executable, '-I', '-m', 'pip', 'check'], env=pip_env(os.environ))
+                    p = pf.run([sys.executable, '-I', '-X', 'utf8', '-m', 'pip', 'check'], env=pip_env(os.environ))
                     if p.returncode:
                         checks = [pf.result('inconsistent_environment', False, 'Pip check found inconsistent installed packages.', 'Repair the pinned environment; do not upgrade unrelated packages.')]
             else:
