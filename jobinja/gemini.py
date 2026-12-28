@@ -16,7 +16,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from pydantic import ValidationError
 
-from jobinja.evaluation import EvaluationError, ProviderAssessment, ProviderRequestError
+from jobinja.evaluation import EvaluationError, ProviderAssessment, ProviderRequestError, check_request_authorization
 from jobinja.private_directory import private_directory
 
 
@@ -55,6 +55,7 @@ class GeminiProvider:
         self.last_usage = {"prompt_tokens": None, "output_tokens": None, "total_tokens": None}
         started = time.monotonic()
         for attempt in range(2):
+            check_request_authorization()
             delay = 1
             try:
                 with self._client.open(request, timeout=30) as response:
@@ -227,6 +228,7 @@ class CachedEvaluationProvider:
             validated = assessment.model_dump_json()
         except ValidationError:
             raise EvaluationError("Invalid assessment response. Review or retry the evaluation.") from None
+        check_request_authorization()
         usage = getattr(self.provider, "last_usage", {}) or {}
         with self._lock, self._connection() as connection:
             connection.execute(

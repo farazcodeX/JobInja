@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime
 import os
 from pathlib import Path
@@ -13,6 +15,28 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 class EvaluationError(RuntimeError):
     """The provider failed or returned an evaluation that requires review."""
+
+
+class AuthorizationChanged(EvaluationError):
+    """The approval changed while preparing or retrying a request."""
+
+
+_request_guard = ContextVar("evaluation_request_guard", default=None)
+
+
+@contextmanager
+def evaluation_scope(check):
+    token = _request_guard.set(check)
+    try:
+        yield
+    finally:
+        _request_guard.reset(token)
+
+
+def check_request_authorization():
+    check = _request_guard.get()
+    if check is not None and (reason := check()) is not None:
+        raise AuthorizationChanged(reason)
 
 
 class ProviderRequestError(EvaluationError):
@@ -110,8 +134,15 @@ def load_rubric_approvals(path: str | Path | None) -> dict[tuple[str, str, str, 
     if os.name == "posix" and registry_path.stat().st_mode & 0o077:
         raise EvaluationError("The HR rubric approval registry must have private file permissions.")
     try:
-        document = json.loads(registry_path.read_text(encoding="utf-8"))
-        if (not isinstance(document, dict) or document.get("schema_version") != 2
+        def unique_fields(pairs):
+            obj = dict(pairs)
+            if len(obj) != len(pairs):
+                raise ValueError("Ambiguous approval registry.")
+            return obj
+
+        document = json.loads(registry_path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+        if (not isinstance(document, dict) or type(document.get("schema_version")) is not int
+                or document["schema_version"] != 2
                 or not isinstance(document.get("approvals"), list)):
             raise ValueError("Unsupported approval registry schema.")
         approvals = {}

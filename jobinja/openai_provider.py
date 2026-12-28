@@ -9,7 +9,7 @@ except ImportError:  # Keep non-OpenAI workflows importable when the optional SD
 
 from pydantic import ValidationError
 
-from jobinja.evaluation import EvaluationError, ProviderAssessment, ProviderRequestError
+from jobinja.evaluation import EvaluationError, ProviderAssessment, ProviderRequestError, check_request_authorization
 
 
 class OpenAIEvaluationProvider:
@@ -20,11 +20,13 @@ class OpenAIEvaluationProvider:
         if client is not None:
             self._client = client
         elif OpenAI is not None:
-            self._client = OpenAI(timeout=30.0, max_retries=1)
+            # Explicit workflow retries must pass the approval gate again.
+            self._client = OpenAI(timeout=30.0, max_retries=0)
         else:
             raise EvaluationError("Install the pinned OpenAI SDK before enabling OpenAI evaluation.")
 
     def assess(self, instructions: str, input_json: str) -> str:
+        check_request_authorization()
         try:
             response = self._client.responses.create(
                 model=self.model,

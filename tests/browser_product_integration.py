@@ -1,11 +1,13 @@
 """Verify frontend revalidation after an independent HR approval change."""
 import argparse
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
 from jobinja.api import create_app
+from jobinja.storage import Application, JsonApplicationStore
 from jobinja import openai_provider
 from test_manual_intake import AUTH, HR, SyntheticProvider, settings
 from browser_visual_acceptance import seed
@@ -55,6 +57,32 @@ def main():
             expect(page.locator("#detail-body")).not_to_contain_text("امتیاز ۱۰۰ از ۱۰۰")
             page.keyboard.press("Escape")
             expect(page.locator("#details")).to_be_hidden()
+            # Add 21 distinct synthetic records so the filtered queue spans two pages.
+            store = JsonApplicationStore(config["DATA_DIR"] / "applications.json")
+            with store.run() as run:
+                for index in range(21):
+                    run.register(Application(source="manual", employer_id=config["EMPLOYER_ID"],
+                        job_id="pagination", application_id=str(index), candidate_name=f"Queue QA {index:02}",
+                        job_title="نمونه", job_description=None,
+                        applied_at=datetime(2026, 1, 1, tzinfo=UTC) + timedelta(days=index)))
+            page.locator('[data-page="workbench"]').click()
+            cards = page.locator("#hr-queue .hr-queue-item")
+            expect(cards).to_have_count(20)
+            page.locator("#hr-search").fill("Queue QA")
+            page.locator("#hr-advanced summary").click()
+            page.locator("#hr-sort").select_option("oldest")
+            page.locator("#hr-stage").select_option("new")
+            page.locator("#hr-filters button[type=submit]").click()
+            expect(cards.first).to_contain_text("Queue QA 00")
+            page.locator("#hr-next-page").click()
+            expect(cards).to_have_count(1)
+            expect(cards.first).to_contain_text("Queue QA 20")
+            expect(page.locator("#hr-next-page")).to_be_disabled()
+            page.locator("#hr-prev-page").click()
+            expect(cards).to_have_count(20)
+            page.locator("#hr-sort").select_option("newest")
+            page.locator("#hr-filters button[type=submit]").click()
+            expect(cards.first).to_contain_text("Queue QA 20")
             # Error after another navigation must not restore stale rows.
             page.locator('[data-page="system"]').click()
             page.route("**/api/dashboard", lambda route: route.fulfill(status=503, content_type="application/json", body='{"error":"synthetic"}'))

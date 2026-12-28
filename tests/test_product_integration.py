@@ -73,7 +73,7 @@ def assert_score_hidden(client, ids):
 
 
 @pytest.mark.parametrize("condition", ["missing", "corrupt", "expired", "revoked", "future",
-    "employer_id", "job_id", "version", "fingerprint", "provider", "model", "timezone", "expiry_order"])
+    "employer_id", "job_id", "version", "fingerprint", "provider", "model", "timezone", "expiry_order", "legacy", "missing_timestamp", "duplicate_field"])
 def test_invalid_approval_never_calls_provider_and_score_is_hidden(tmp_path, monkeypatch, condition):
     config = settings(tmp_path)
     SyntheticProvider.calls = 0
@@ -88,7 +88,16 @@ def test_invalid_approval_never_calls_provider_and_score_is_hidden(tmp_path, mon
             if condition == "corrupt":
                 config["RUBRIC_APPROVALS"].write_text("{ invalid")
                 return
-            if condition == "expired":
+            if condition == "legacy":
+                write_json(config["RUBRIC_APPROVALS"], {"schema_version": 1, "approvals": [row]})
+                return
+            if condition == "duplicate_field":
+                raw = json.dumps(row).replace('{', '{"provider": "gemini", ', 1)
+                config["RUBRIC_APPROVALS"].write_text('{"schema_version":2,"approvals":[' + raw + ']}')
+                return
+            if condition == "missing_timestamp":
+                del row["approved_at"]
+            elif condition == "expired":
                 row["expires_at"] = (datetime.now(UTC)-timedelta(minutes=1)).isoformat()
             elif condition == "revoked":
                 row["revoked_at"] = datetime.now(UTC).isoformat()
@@ -269,3 +278,223 @@ def test_employer_download_score_hidden_when_browser_authorization_removed(tmp_p
         assert row["score"] == 100
     with create_app(config | {"BROWSER_AI_AUTHORIZED": False}).test_client() as client:
         assert_score_hidden(client, [row["id"]])
+
+
+@pytest.mark.parametrize("first", ["manifest", "browser"])
+def test_mixed_intake_requires_authorization_in_both_orders(tmp_path, monkeypatch, first):
+    import sys
+    from jobinja.jobinja_export import main
+
+    manifest = _manifest(tmp_path)
+    cfg = approved_settings(settings(tmp_path), manifest) | {
+        "MANIFEST": manifest, "OPENAI_MODEL": "synthetic", "API_TOKEN": "synthetic-test-token",
+        "BROWSER_AI_AUTHORIZED": False,
+    }
+    provider = SyntheticManifestProvider()
+    monkeypatch.setattr(openai_provider, "OpenAIEvaluationProvider", lambda _: provider)
+
+    def scan(browser=False, **overrides):
+        with create_app(cfg | overrides).test_client() as client:
+            if browser:
+                response = client.post("/api/employer/intake", headers=MANIFEST_AUTH, data={
+                    "employer_id": "synthetic-employer", "job_id": "reporting", "application_id": "one",
+                    "candidate_name": "Synthetic applicant", "job_title": "Synthetic reporting",
+                    "resume": (BytesIO((tmp_path/"resume.pdf").read_bytes()), "original.pdf")})
+            else:
+                response = client.post("/api/scan", headers=MANIFEST_AUTH)
+            assert response.status_code == 202
+            return _wait(client, response.headers["Location"])
+
+    if first == "manifest":
+        assert scan(OPENAI_MODEL=None)["status"] == "partial"
+    assert scan(browser=True)["reason_code"] == "evaluation_blocked"
+    blocked = scan()
+    assert blocked["status"] == "partial" and blocked["reason_code"] == "evaluation_blocked"
+    assert provider.calls == 0
+    store = JsonApplicationStore(cfg["DATA_DIR"]/"applications.json")
+    record, = store.records()
+    assert record.intake_methods == ("browser", "manifest") and record.evaluation is None
+    assert record.evaluation_blocked_reason
+    monkeypatch.setenv("JOBINJA_RUBRIC_APPROVALS", str(cfg["RUBRIC_APPROVALS"]))
+    monkeypatch.delenv("JOBINJA_BROWSER_AI_AUTHORIZED", raising=False)
+    monkeypatch.delenv("JOBINJA_HR_SHARE", raising=False)
+    monkeypatch.setattr(sys, "argv", ["jobinja_export", str(manifest), "--output-dir",
+        str(cfg["DATA_DIR"]), "--employer-id", "synthetic-employer", "--openai-model", "synthetic"])
+    main()
+    assert provider.calls == 0
+    assert scan(BROWSER_AI_AUTHORIZED=True)["status"] == "completed"
+    assert scan(BROWSER_AI_AUTHORIZED=True)["status"] == "completed"
+    assert provider.calls == 1
+    main()
+    book = load_workbook(cfg["DATA_DIR"]/"report.xlsx")
+    try:
+        assert book.active.max_row == 2 and book.active["E2"].value is None
+    finally:
+        book.close()
+    assert provider.calls == 1 and store.records()[0].evaluation.score == 100
+
+
+def test_revoked_during_gemini_backoff_prevents_retry(tmp_path, monkeypatch):
+    from urllib.error import HTTPError
+    from unittest.mock import Mock
+    from jobinja.gemini import GeminiProvider
+
+    config = settings(tmp_path) | {"OPENAI_MODEL": None, "GEMINI_MODEL": "synthetic-gemini"}
+    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-only")
+    provider = GeminiProvider(config["GEMINI_MODEL"])
+    provider._client.open = Mock(side_effect=HTTPError("", 429, "", {}, None))
+    monkeypatch.setattr("jobinja.api.GeminiProvider", lambda _: provider)
+    with create_app(config).test_client() as client:
+        key, approval = local_setup(client)
+        install_approval(config, approval)
+        def revoke(_):
+            install_approval(config, approval | {"revoked_at": datetime.now(UTC).isoformat()})
+        monkeypatch.setattr("jobinja.gemini.time.sleep", revoke)
+        result = upload(client, key, "رزومه.pdf", documents()["resume.pdf"])
+        assert result.status_code == 201 and result.json["evaluation_status"] == "blocked"
+        assert provider._client.open.call_count == 1
+        record, = JsonApplicationStore(config["DATA_DIR"]/"applications.json").records()
+        assert record.evaluation is None and "revoked" in record.evaluation_blocked_reason
+
+
+@pytest.mark.parametrize("failure", [None, "bad\x00text", "\ud800", TimeoutError("private"), ValueError("private")])
+def test_bad_parser_output_is_recoverable(tmp_path, monkeypatch, failure):
+    from jobinja import resume
+    config = settings(tmp_path)
+    monkeypatch.setattr(openai_provider, "OpenAIEvaluationProvider", SyntheticProvider)
+    SyntheticProvider.calls = 0
+    with create_app(config).test_client() as client:
+        key, approval = local_setup(client)
+        install_approval(config, approval)
+        data = documents()["resume.pdf"]
+        def broken(_):
+            if isinstance(failure, Exception):
+                raise failure
+            return failure
+        with monkeypatch.context() as patch:
+            patch.setattr(resume, "_read_pdf", broken)
+            result = upload(client, key, "رزومه آزمایشی.pdf", data)
+        assert result.status_code == 201 and result.json["status"] == "failed"
+        assert SyntheticProvider.calls == 0
+        path = "/api/applications/" + result.json["application_id"]
+        detail = client.get(path, headers=AUTH).json
+        assert detail["score"] is None and "private" not in detail["issue"]["reason"]
+        assert client.get(detail["resume_url"], headers=AUTH).data == data
+        assert client.post(path+"/retry", headers=AUTH).json["evaluation_status"] == "completed"
+        assert SyntheticProvider.calls == 1
+
+
+def test_demo_review_restart_duplicate_and_isolation(tmp_path):
+    from jobinja.demo import create_demo_app
+
+    real = settings(tmp_path)
+    with create_app(real).test_client() as client:
+        key, _ = local_setup(client)
+        assert upload(client, key, "original.pdf", documents()["resume.pdf"]).status_code == 201
+    root = real["DATA_DIR"]
+    snapshot = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    demo = tmp_path/"demo"
+    with create_demo_app(demo).test_client() as client:
+        queue = client.get("/api/hr/queue?view=all").json
+        assert queue["total"] == 2
+        identifier = queue["applications"][0]["id"]
+        path = "/api/hr/review/" + identifier
+        assert client.get(path).json["extracted_text"]
+        note = client.post(path+"/notes", json={"revision": 0, "text": "آزمایشی"}).json["notes"][0]
+        target = path+"/notes/"+note["id"]
+        assert client.patch(target, json={"revision": 1, "text": "تغییر"}).status_code == 200
+        assert client.delete(target, json={"revision": 2}).status_code == 200
+        assert client.patch("/api/applications/"+identifier+"/workflow",
+                            json={"revision": 3, "stage": "hired"}).status_code == 200
+    with create_demo_app(demo).test_client() as client:
+        review = client.get(path).json
+        assert not review["notes"] and review["revision"] == 4
+        assert [x["kind"] for x in review["activity"]] == [
+            "decision_recorded", "note_removed", "note_edited", "note_created"]
+        assert all(x["actor_scope"] == "demo" for x in review["activity"])
+        assert all(x["note_id"] == note["id"] for x in review["activity"][1:])
+        assert client.get("/api/dashboard").json["total_applications"] == 2
+        book = load_workbook(BytesIO(client.get("/api/hr/report?view=completed").data))
+        try:
+            sheet = book["صف بررسی"]
+            assert sheet.max_row == 2 and sheet["A2"].value == identifier and sheet["D2"].value == "hired"
+        finally:
+            book.close()
+    assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == snapshot
+
+
+def test_parallel_note_edits_and_failed_replace(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from jobinja import storage
+    from test_workbench import seed, note
+
+    cfg = settings(tmp_path)
+    app, keys = seed(cfg)
+    key = keys[0]
+    with app.test_client() as client:
+        nid = note(client, key, 0, "initial").json["notes"][0]["id"]
+    path = f"/api/hr/review/{key}/notes/{nid}"
+    gate = Barrier(2)
+    def change(text):
+        with app.test_client() as client:
+            gate.wait(timeout=10)
+            return client.patch(path, headers=AUTH, json={"revision": 1, "text": text}).status_code
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(change, ["one", "two"]))
+    assert sorted(results) == [200, 409]
+    snapshot = cfg["DATA_DIR"]/"workflow.json"
+    before = snapshot.read_bytes()
+    def denied(*args):
+        raise PermissionError("private/fixture")
+    with app.test_client() as client, monkeypatch.context() as patch:
+        patch.setattr(storage.os, "replace", denied)
+        response = client.delete(path, headers=AUTH, json={"revision": 2})
+        assert response.status_code == 503 and b"private/fixture" not in response.data
+    assert snapshot.read_bytes() == before
+    with create_app(cfg).test_client() as client:
+        state = client.get(f"/api/hr/review/{key}", headers=AUTH).json
+        assert state["revision"] == len(state["activity"]) == 2
+        assert state["notes"][0]["text"] == ["one", "two"][results.index(200)]
+        assert client.delete(path, headers=AUTH, json={"revision": 2}).status_code == 200
+
+
+def test_large_scoped_workbook_and_empty_result(tmp_path):
+    from jobinja.storage import ApplicationRecord
+    cfg = settings(tmp_path)
+    app = create_app(cfg)
+    records = [ApplicationRecord(application=Application(
+        source="manual", employer_id=cfg["EMPLOYER_ID"], job_id="role", application_id=str(i),
+        candidate_name=f"نمونه {i}", job_title="=+-@"[i % 4] + f"گزارش {i}", job_description=None,
+        applied_at=datetime(2026, 1, 1, tzinfo=UTC))) for i in range(250)]
+    write_json(cfg["DATA_DIR"]/"applications.json", {
+        "version": 2, "records": [row.model_dump(mode="json") for row in records]})
+    with app.test_client() as client:
+        listing = client.get("/api/hr/queue?view=all&limit=100&offset=200", headers=AUTH).json
+        assert listing["total"] == 250 and len(listing["applications"]) == 50
+        for query, count in (("view=all", 250), ("view=all", 250), ("view=completed", 0)):
+            result = client.get("/api/hr/report?"+query, headers=AUTH)
+            assert result.status_code == 200
+            book = load_workbook(BytesIO(result.data))
+            try:
+                sheet = book["صف بررسی"]
+                assert sheet.max_row == count+1
+                assert len({c.value for c in sheet["A"][1:]}) == count
+                if count:
+                    assert {c.value for c in sheet["C"][1:]} == {r.application.job_title for r in records}
+                    assert all(c.data_type == "s" for c in sheet["C"][1:])
+                    assert all(c.value == "2026-01-01T00:00:00+00:00" for c in sheet["E"][1:])
+            finally:
+                book.close()
+
+
+def test_browser_missing_and_no_false_readiness(tmp_path, monkeypatch):
+    from test_operations import statuses
+    monkeypatch.setenv("JOBINJA_CHROMIUM", str(tmp_path/"missing-synthetic-browser"))
+    monkeypatch.delenv("JOBINJA_BROWSER_CHANNEL", raising=False)
+    with create_app(settings(tmp_path)).test_client() as client:
+        result = statuses(client.get("/api/operations", headers=AUTH))
+        assert result["browser"]["state"] == "BLOCKED"
+        assert result["browser"]["reason"] == "browser_path_invalid"
+        assert result["session"]["state"] != "READY"
+        assert client.get("/healthz").json["status"] == "alive"

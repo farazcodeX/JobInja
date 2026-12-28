@@ -336,11 +336,12 @@ def create_app(
                 result[rubric.job_id] = rubric
         return revisions.apply(employer_id, result), employer_id
 
-    def authorize_evaluation(application, rubric, provider):
+    def authorize_evaluation(record, rubric, provider):
         """Revalidate the complete current binding at each provider boundary."""
         if app.config["DEMO_MODE"]:
             return "External evaluation is disabled in Demo Mode."
-        if (contract or application.source in {"manual", "jobinja-employer"}) and not app.config["BROWSER_AI_AUTHORIZED"]:
+        application = record.application
+        if (contract or record.requires_external_authorization) and not app.config["BROWSER_AI_AUTHORIZED"]:
             return "External evaluation of CVs awaits explicit HR authorization."
         selected = ("gemini" if gemini else "openai" if model else None, gemini or model)
         if (provider.name, provider.model) != selected:
@@ -384,7 +385,7 @@ def create_app(
             active_model=gemini or model, active_employer_id=configured_employer,
             approval_registry_error=registry_error,
         )
-        if (contract or {"manual", "jobinja-employer"}.intersection(record.sources)) and not app.config["BROWSER_AI_AUTHORIZED"]:
+        if (contract or record.requires_external_authorization) and not app.config["BROWSER_AI_AUTHORIZED"]:
             reason = "External evaluation of employer CVs awaits explicit HR authorization."
         if reason != record.evaluation_blocked_reason:
             return record.model_copy(update={"evaluation_blocked_reason": reason})

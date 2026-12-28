@@ -144,6 +144,12 @@ class ApplicationRecord(_StorageModel):
         return self.intake_sources or (self.application.source,)
 
     @property
+    def requires_external_authorization(self) -> bool:
+        # A later import cannot erase the original intake restrictions.
+        return any(source in {"manual", "jobinja-employer"}
+                   for source in (self.application.source, *self.sources))
+
+    @property
     def intake_methods(self) -> tuple[str, ...]:
         return tuple(sorted({JOBINJA_SOURCES.get(source, source) for source in self.sources}))
 
@@ -210,6 +216,10 @@ PENDING_STAGES = frozenset(set(ReviewStage) - FINAL_STAGES)
 ActorScope = Literal["workspace", "demo", "local"]
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 EventId = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
+
+
+class NoteAccessDenied(PermissionError):
+    """The authenticated scope does not own this note."""
 
 
 class WorkflowConflict(RuntimeError):
@@ -447,7 +457,7 @@ class JsonWorkflowStore:
                 # The existing token is shared, so the only honest actor identity
                 # is its authenticated scope, never an invented user name.
                 if existing.actor_scope != actor_scope:
-                    raise PermissionError("Note belongs to another actor scope.")
+                    raise NoteAccessDenied("Note belongs to another actor scope.")
                 index = notes.index(existing)
                 if action == "edit":
                     if existing.text == text:
