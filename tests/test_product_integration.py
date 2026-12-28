@@ -561,3 +561,28 @@ def test_persian_pdf_preserves_word_order_through_review_and_evaluation(tmp_path
         review = client.get("/api/hr/review/" + identifier, headers=AUTH).json
         assert review["extracted_text"] == received[0]
         assert client.get("/api/resumes/" + identifier, headers=AUTH).data == content
+
+
+@pytest.mark.parametrize("filename,declared", [
+    ("resume.pdf", "text/html"),
+    ("resume.docx", "application/pdf"),
+])
+def test_conflicting_resume_media_type_is_rejected_before_storage(tmp_path, monkeypatch, filename, declared):
+    config = settings(tmp_path)
+    monkeypatch.setattr(openai_provider, "OpenAIEvaluationProvider", SyntheticProvider)
+    SyntheticProvider.calls = 0
+    with create_app(config).test_client() as client:
+        key, approval = local_setup(client)
+        install_approval(config, approval)
+        content = documents()[filename]
+
+        def submit(media_type):
+            return client.post(f"/api/jobs/{key}/applicants", headers=AUTH,
+                               data={"name": "Synthetic", "resume": (BytesIO(content), filename, media_type)})
+
+        assert submit(declared).status_code == 400
+        assert not client.get("/api/applications", headers=AUTH).json["applications"]
+        assert not list((config["DATA_DIR"] / "resumes").glob("*.*"))
+        assert SyntheticProvider.calls == 0
+        assert submit("application/octet-stream").status_code == 201
+        assert SyntheticProvider.calls == 1

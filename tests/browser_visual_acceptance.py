@@ -39,7 +39,7 @@ MODULES = {
 }
 
 
-def seed(app, config):
+def seed(app, config, *, resumes=None):
     with app.test_client() as client:
         def post(path, payload, headers=AUTH):
             response = client.post(path, headers=headers, json=payload)
@@ -47,7 +47,7 @@ def seed(app, config):
             return response.json
         job = post("/api/jobs", {"job_title": LONG_JOB, "description": "شرح آزمایشی: Python و SQL، گزارش‌گیری و کیفیت داده."})["posting_key"]
         post("/api/jobs", {"job_title": "موقعیت آزمایشی دوم (QA)", "description": "بدون متقاضی"})
-        for name, (filename, data) in zip((LONG_NAME, "Synthetic Applicant B — نمونهٔ دوم"), documents().items()):
+        for name, (filename, data) in zip((LONG_NAME, "Synthetic Applicant B — نمونهٔ دوم"), (resumes or documents()).items()):
             response = client.post(f"/api/jobs/{job}/applicants", headers=AUTH,
                                    data={"name": name, "resume": (BytesIO(data), filename)})
             assert response.status_code == 201, response.json
