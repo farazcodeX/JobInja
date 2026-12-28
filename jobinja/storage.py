@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import time
 from tempfile import NamedTemporaryFile
 from typing import Annotated, Literal, TextIO
 from uuid import uuid4
@@ -144,6 +145,12 @@ class ApplicationRecord(_StorageModel):
         return self.intake_sources or (self.application.source,)
 
     @property
+    def requires_external_authorization(self) -> bool:
+        # A later import cannot erase the original intake restrictions.
+        return any(source in {"manual", "jobinja-employer"}
+                   for source in (self.application.source, *self.sources))
+
+    @property
     def intake_methods(self) -> tuple[str, ...]:
         return tuple(sorted({JOBINJA_SOURCES.get(source, source) for source in self.sources}))
 
@@ -210,6 +217,10 @@ PENDING_STAGES = frozenset(set(ReviewStage) - FINAL_STAGES)
 ActorScope = Literal["workspace", "demo", "local"]
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 EventId = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
+
+
+class NoteAccessDenied(PermissionError):
+    """The authenticated scope does not own this note."""
 
 
 class WorkflowConflict(RuntimeError):
@@ -447,7 +458,7 @@ class JsonWorkflowStore:
                 # The existing token is shared, so the only honest actor identity
                 # is its authenticated scope, never an invented user name.
                 if existing.actor_scope != actor_scope:
-                    raise PermissionError("Note belongs to another actor scope.")
+                    raise NoteAccessDenied("Note belongs to another actor scope.")
                 index = notes.index(existing)
                 if action == "edit":
                     if existing.text == text:
@@ -484,7 +495,17 @@ def _write_bytes(path: Path, content: bytes) -> None:
             output.write(content)
             output.flush()
             os.fsync(output.fileno())
-        os.replace(temp_path, path)
+        # Windows readers can briefly deny delete sharing while polling scan history.
+        # Keep the original in place and surface persistent access failures.
+        for attempt in range(7):
+            try:
+                os.replace(temp_path, path)
+                break
+            except PermissionError as exc:
+                if getattr(exc, "winerror", None) not in {5, 32} or attempt == 6:
+                    raise
+                time.sleep(0.005 * 2**attempt)
+                _reject_redirected_path(path)
         if os.name == "posix":
             directory_fd = os.open(path.parent, os.O_RDONLY)
             try:
