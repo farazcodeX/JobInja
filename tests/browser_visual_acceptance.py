@@ -1,4 +1,4 @@
-"""Five-viewport visual and accessibility acceptance against real local Flask APIs.
+"""Multi-viewport visual and accessibility acceptance against real local Flask APIs.
 
 Synthetic records, real PDF/DOCX intake and persistence, substituted provider
 and scan outcomes only. --observe records pre-fix defects without accepting them.
@@ -24,7 +24,7 @@ from jobinja.intake_errors import EmployerAuthenticationRequired
 from run_release_acceptance import serve
 from test_manual_intake import AUTH, HR, SyntheticProvider, documents, settings
 
-VIEWPORTS = ((1440, 900), (1280, 800), (768, 1024), (390, 844), (375, 812))
+VIEWPORTS = ((1440, 900), (1280, 800), (1024, 768), (768, 1024), (390, 844), (375, 812), (360, 800))
 LONG_NAME = "آزمون‌گرِ ساختگی گزارش‌گیری و تحلیل داده (Synthetic Analyst ۱۲۳) test@example.invalid"
 LONG_JOB = "کارشناس ارشد گزارش‌گیری، تحلیل داده و پایش کیفیت (Python / SQL) — نسخه آزمایشی ۱۴۰۵"
 MODULES = {

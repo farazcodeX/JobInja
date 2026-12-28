@@ -7,7 +7,7 @@ from flask import abort, jsonify, request, send_file
 from jobinja.postings import identity
 from jobinja.reporting import export_hr_workload
 from jobinja.resume import resolve_archived_resume
-from jobinja.storage import FINAL_STAGES, ReviewStage, WorkflowEntry, WorkflowConflict, RunInProgress, InvalidStore
+from jobinja.storage import FINAL_STAGES, ReviewStage, WorkflowEntry, WorkflowConflict, RunInProgress, InvalidStore, NoteAccessDenied
 
 
 def utc(value):
@@ -18,7 +18,7 @@ def approval_state(app, record, approved_postings):
     if app.config["DEMO_MODE"]:
         return "demo"
     a = record.application
-    authorized = not (app.config.get("EMPLOYER_CONTRACT") or a.source == "manual") or app.config["BROWSER_AI_AUTHORIZED"]
+    authorized = not (app.config.get("EMPLOYER_CONTRACT") or record.requires_external_authorization) or app.config["BROWSER_AI_AUTHORIZED"]
     return ("available" if authorized and (a.employer_id,a.job_id) in approved_postings
             and record.evaluation_status != "blocked" else "unavailable")
 
@@ -198,7 +198,7 @@ def register_workbench(app, store, effective_records, find_record, effective_rec
             abort(409,"Review changed; refresh before saving.")
         except KeyError:
             abort(404,"Note not found.")
-        except PermissionError:
+        except NoteAccessDenied:
             abort(403,"Note modification is not authorized.")
         except ValueError:
             abort(400,"Invalid note or review revision.")

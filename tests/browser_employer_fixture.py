@@ -422,7 +422,19 @@ class BrowserFixtureTests(unittest.TestCase):
                     } for (_, post, app), row in before.items() if post == job],
                 } for job, rubric in self.config.navigation.rubrics.items()],
             }), encoding="utf-8")
-            manifest_client = create_app(config | {"MANIFEST": manifest}).test_client()
+            # Approval of a rubric does not grant authorization for browser CVs.
+            restricted = create_app(config | {"MANIFEST": manifest, "BROWSER_AI_AUTHORIZED": False}).test_client()
+            blocked = scan(restricted)
+            self.assertEqual(blocked["status"], "partial")
+            self.assertEqual(blocked["reason_code"], "evaluation_blocked")
+            self.assertEqual(provider.calls, 4)
+            redacted = load_workbook(shared / "report.xlsx")
+            try:
+                self.assertEqual(redacted.active.max_row, 5)
+                self.assertTrue(all(redacted.active.cell(i, 5).value is None for i in range(2, 6)))
+            finally:
+                redacted.close()
+            manifest_client = create_app(config | {"MANIFEST": manifest, "BROWSER_AI_AUTHORIZED": True}).test_client()
             for _ in range(2):
                 self.assertEqual(scan(manifest_client)["status"], "completed")
             self.assertEqual(provider.calls, 4)
@@ -432,6 +444,7 @@ class BrowserFixtureTests(unittest.TestCase):
             report = load_workbook(shared / "report.xlsx")
             try:
                 self.assertEqual(report.active.max_row, 5)
+                self.assertTrue(all(report.active.cell(i, 5).value is not None for i in range(2, 6)))
             finally:
                 report.close()
 
