@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import socket
@@ -60,7 +61,10 @@ def main():
                     deadline = time.monotonic() + 180
                     while time.monotonic() < deadline:
                         if process.poll() is not None:
-                            raise RuntimeError("Demo process exited before readiness.")
+                            log = (root / "server.log").read_text(encoding="utf-8", errors="replace")
+                            # Report only fixed check identifiers, never the child transcript.
+                            stages = re.findall(r"^\[(PASS|BLOCKED|WARNING)\] ([a-z_]+):", log, re.M)
+                            raise RuntimeError(f"Demo exited before readiness ({process.returncode}), last checks {stages[-3:]}")
                         try:
                             if get("/healthz") == {"status": "alive"}:
                                 break
@@ -125,13 +129,14 @@ def main():
                     cutoff = time.monotonic() + 15
                     while time.monotonic() < cutoff:
                         transcript = (root / "server.log").read_text(encoding="utf-8", errors="replace")
-                        if "Owned application stopped." in transcript:
+                        if "Owned application stopped." in transcript or sys.exc_info()[0] is not None:
                             break
                         time.sleep(.1)
                     assert "synthetic-launcher-secret" not in transcript
                     if restarting:
                         assert "Installing existing" not in transcript and "Creating local .venv" not in transcript
-                    assert "Application ready at" in transcript and "Owned application stopped." in transcript, "Launcher did not confirm owned shutdown"
+                    if sys.exc_info()[0] is None:
+                        assert "Application ready at" in transcript and "Owned application stopped." in transcript, "Launcher did not confirm owned shutdown"
             with socket.socket() as sock:
                 assert sock.connect_ex(("127.0.0.1", port)) != 0, "Demo still listening after shutdown"
         unrelated = subprocess.Popen([sys.executable, '-I', '-c', 'import sys; sys.stdin.read()'],
