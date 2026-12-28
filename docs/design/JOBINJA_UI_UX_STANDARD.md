@@ -11,28 +11,31 @@ JobInja remains a Persian-first, RTL HR workspace. Existing visual identity, sem
 | Role | Current implementation |
 |---|---|
 | Typeface stack | Vazirmatn, SF Pro Text, Segoe UI, Tahoma, Arial |
-| Canvas | `#f5f5fa` |
-| Surface | `#ffffff` |
-| Primary ink | `#24213f` |
-| Muted text | `#6f6d82` |
-| Accent | `#5542bf` |
-| Strong accent | `#42319e` |
-| Success | `#167451` |
-| Warning | `#79550e` |
-| Error | `#a63c4a` |
-| Navigation / hover / labels | `#262345` / `#39345e` / `#e3e1fc` |
-| Table header / text | `#efecff` / `#514f69` |
-| Divider / form outline | `#dfdfeb` / `#817d94` |
+| Canvas / primary / soft / raised | #F1EAE0 / #FFFCF6 / #F7F1E8 / #FFFFFF |
+| Ink / secondary / metadata | #302039 / #56445F / #645569 |
+| Action / hover / header tint | #7137A6 / #512176 / #F0E4FB |
+| Rail / hover / text / selection | #3A2049 / #553268 / #F3E7FF / #E9D7FC |
+| Success / warning / error / information | #126044 / #704307 / #942741 / #215486 |
+| Card border / control outline | #DACEC1 / #807084 |
 | Type scale at default size | Page 28–32px, section 20px, card 17px, reading 15px, table 14px, metadata 13px |
 | Radius | `--radius: 20px` for the shared card role; controls use the existing 12px radius |
 | Spacing | `--space-1` through `--space-6` are defined in 4px increments; most existing components still use established component-level values, so reuse current patterns rather than adding a parallel scale |
 | Responsive breakpoints | 1050px, 900px, 760px, 620px, 420px, 370px |
 
-The muted text token was darkened from `#77758b` to `#6f6d82` to clear the WCAG AA 4.5:1 normal-text contrast threshold against white (measured 5.02:1) and the canvas (4.62:1). Additional low-contrast metadata colors were replaced with the shared token or darker role-specific text. The demo-banner text uses `#7a6332` on `#fff9e9` (5.46:1); privacy metadata uses `#6d6b80` on `#f8fbf8` (4.96:1). This is a targeted contrast correction, not a full automated WCAG audit.
+### Linen and violet · 28 December 2026
 
-### December 2026 visual verification
+Use warm ivory panels over linen, soft inset areas for evidence and white raised dialogs.
+Keep the violet action distinct from the peach scan summary. Use secondary ink on lavender
+table headings (7.20:1). Use ivory focus outlines on the rail and violet on selected navigation.
+Keep Vazirmatn, visible Persian status labels and bidi isolation for mixed text.
+See the [token changes and contrast measurements](reference-research/design-tokens.md#jobinja-implementation--28-december-2026).
 
-Keep the existing dark ochre warning role from the stylesheet. The earlier guide listed a lighter proposal. Use the darker secondary ink on lavender table headers. Muted ink on that surface measured only 4.32:1. Sidebar keyboard outlines switch to white on the dark rail and deep purple on the selected white item. Icons are decorative vectors with visible Persian labels. Extracted evidence uses Vazirmatn and paragraph-level bidi isolation.
+The Flask-backed Chromium comparison against `6b8ed10` covers 1440×900, 1280×800,
+1024×768, 768×1024, 390×844, 375×812, 360×800 and 320×812. The synthetic review
+artifact `JobInja-Palette-Review.html` pairs captures by viewport and screen, with three
+isolated palette trials. The 109 captures had no measured overflow, clipped controls or
+page errors. The 13 axe audits reported no violations. Incomplete checks still require
+manual review. These results do not establish full WCAG compliance.
 
 Run `python tests/browser_visual_acceptance.py --chromium PATH --screenshots DIR --axe AXE_JS` for Flask-backed captures including the workbench and 320px reflow. Inspect the JSON for incomplete checks as well as violations. Run `python tests/browser_product_integration.py --chromium PATH` for the synthetic demo scan, original files, HR decisions, Excel and restart checks.
 
