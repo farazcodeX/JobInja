@@ -97,6 +97,8 @@ def test_dependency_missing_mismatch_import(tmp_path, monkeypatch):
 @pytest.mark.parametrize('code,raw,category', [(1,'connection https://user:PRIVATE@host','network'),(2,'403 PRIVATE','authorization'),(1,'Permission denied PRIVATE','permissions')])
 def test_pip_install_failure_redacts_index(tmp_path,monkeypatch,code,raw,category):
     def run(cmd, **kwargs):
+        if '-c' in cmd:
+            return SimpleNamespace(returncode=0,stdout='[]')
         assert '--upgrade' not in cmd and '--only-binary=:all:' in cmd
         assert 'GEMINI_API_KEY' not in kwargs['env']
         return SimpleNamespace(returncode=code, stdout='',stderr=raw)
@@ -109,6 +111,9 @@ def test_pip_install_failure_redacts_index(tmp_path,monkeypatch,code,raw,categor
 def test_pip_offline_success(tmp_path,monkeypatch):
     (tmp_path/'wheelhouse').mkdir()
     def run(cmd, **kwargs):
+        if '-c' in cmd:
+            return SimpleNamespace(returncode=0,stdout='[["existing", "9.1"]]')
+        assert Path(cmd[cmd.index('--constraint')+1]).read_text() == 'existing==9.1'
         assert '--no-index' in cmd and '--find-links' in cmd and '--upgrade' not in cmd
         return SimpleNamespace(returncode=0,stdout='',stderr='')
     monkeypatch.setattr(pf,'run',run)
@@ -162,7 +167,7 @@ def test_browser_modes_and_missing(monkeypatch,tmp_path):
 
 def test_browser_startup_mock(monkeypatch,tmp_path):
     import playwright.sync_api as api
-    exe=tmp_path/'browser'; exe.touch()
+    exe=tmp_path/'browser'; exe.touch(); exe.chmod(0o700)
     class Browser:
         def new_page(self): return SimpleNamespace(goto=lambda *a,**k:None)
         def close(self): pass
@@ -236,3 +241,76 @@ def test_supervisor_failure_stops_exact_owned_child(monkeypatch,startup,state):
     with pytest.raises(launcher.LaunchError,match='startup failed' if startup else 'unexpectedly'):
         launcher.supervise(Path('python'),'demo',3000,{},lambda _:None)
     assert calls == [child]
+
+
+def test_bind_and_port_policy():
+    assert not pf.bind_check({}).blocking and pf.HOST == '127.0.0.1'
+    for host in ('0.0.0.0', '::', '192.168.1.2', 'PRIVATE'):
+        check = pf.bind_check({'JOBINJA_BIND_HOST':host})
+        assert check.blocking and host not in str(check)
+    for port in (-1, 0, 65536, '3000', None):
+        assert pf.port_check(port).blocking
+
+
+def test_pip_unavailable_and_interrupted_install(tmp_path, monkeypatch):
+    monkeypatch.setattr(pf,'run',lambda *a,**kw: SimpleNamespace(returncode=1))
+    with pytest.raises(launcher.LaunchError, match='Pip unavailable'):
+        launcher.ensure_pip(Path('python'),tmp_path,{})
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(['PRIVATE'], 10)
+    monkeypatch.setattr(pf,'run',timeout)
+    with pytest.raises(launcher.LaunchError, match='timed out') as exc:
+        launcher.install_dependencies(Path('python'),tmp_path,'requirements-demo.txt',{})
+    assert 'PRIVATE' not in str(exc.value)
+
+
+def test_dependency_conflict_cannot_trigger_automatic_downgrade(tmp_path, monkeypatch):
+    (tmp_path/'requirements-demo.txt').write_text('Flask==3.1.3\n')
+    monkeypatch.setattr(pf.metadata,'version',lambda _: '4.0')
+    conflict=pf.dependency_check(tmp_path,'requirements-demo.txt')
+    assert conflict.blocking and conflict.id == 'version_conflict'
+
+
+def test_browser_permission_and_missing_playwright(monkeypatch, tmp_path):
+    import builtins
+    original = builtins.__import__
+    def unavailable(name, *args, **kwargs):
+        if name == 'playwright.sync_api':
+            raise ImportError('PRIVATE')
+        return original(name,*args,**kwargs)
+    env={'JOBINJA_EMPLOYER_CONTRACT':'configured'}
+    with monkeypatch.context() as m:
+        m.setattr(builtins, '__import__', unavailable)
+        check=pf.browser_check('real',env)
+        assert check.blocking and 'Playwright' in check.message and 'PRIVATE' not in str(check)
+    from contextlib import nullcontext
+    import playwright.sync_api as api
+    file=tmp_path/'chromium'; file.touch()
+    monkeypatch.setattr(api,'sync_playwright',lambda:nullcontext(SimpleNamespace(chromium=SimpleNamespace(executable_path=str(file)))))
+    monkeypatch.setattr(pf.os,'access',lambda *_:False)
+    assert 'permission' in pf.browser_check('real',env).message
+
+
+def test_unsafe_real_archive_and_empty_data_directory(tmp_path):
+    assert pf.configuration('real',{'JOBINJA_API_TOKEN':'synthetic','JOBINJA_DATA_DIR':''})[0].blocking
+    assert not any(c.blocking for c in pf.storage_checks(tmp_path,'real',{}))
+    archive=tmp_path/'data/jobinja/resumes'
+    archive.write_text('preserve')
+    assert any(c.blocking for c in pf.storage_checks(tmp_path,'real',{}))
+    assert archive.read_text()=='preserve'
+
+
+def test_worker_start_timeout_cleans_up_only_owned_child(monkeypatch):
+    import io
+    calls=[]
+    child=SimpleNamespace(pid=1234,stdin=io.StringIO(),stdout=io.StringIO())
+    monkeypatch.setattr(launcher,'WindowsJob',lambda:SimpleNamespace(name=None))
+    monkeypatch.setattr(launcher.subprocess,'Popen',lambda *a,**kw:child)
+    monkeypatch.setattr(launcher,'stop_child',lambda c,j:calls.append(c))
+    ticks=iter([0,61])
+    monkeypatch.setattr(launcher.time,'monotonic',lambda:next(ticks,62))
+    def empty(*args, **kwargs): raise launcher.queue.Empty()
+    monkeypatch.setattr(launcher.queue.Queue,'get',empty)
+    with pytest.raises(launcher.LaunchError,match='timed out'):
+        launcher.supervise(Path('python'),'demo',3000,{},lambda _:None)
+    assert calls==[child]
