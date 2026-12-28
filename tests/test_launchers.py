@@ -314,3 +314,158 @@ def test_worker_start_timeout_cleans_up_only_owned_child(monkeypatch):
     with pytest.raises(launcher.LaunchError,match='timed out'):
         launcher.supervise(Path('python'),'demo',3000,{},lambda _:None)
     assert calls==[child]
+
+
+@pytest.mark.parametrize('bad_token', [' leading', 'trailing ', 'bad\r\nheader', 'bad\x7fvalue', 'توکن'])
+def test_unusable_bearer_is_blocked_without_echo(bad_token):
+    checks = pf.configuration('real', {'JOBINJA_API_TOKEN': bad_token})
+    assert checks[0].blocking and bad_token not in repr(checks)
+
+
+def test_demo_cannot_share_configured_real_tree(tmp_path, monkeypatch):
+    import shutil
+    checkout = tmp_path / 'پروژه local'
+    for folder in ('scripts', 'jobinja'):
+        shutil.copytree(ROOT / folder, checkout / folder, ignore=shutil.ignore_patterns('__pycache__'))
+    for filename in ('requirements.txt', 'requirements-browser.txt', 'requirements-demo.txt'):
+        shutil.copyfile(ROOT / filename, checkout / filename)
+    for path in ('data/demo', 'data', 'data/demo/private', 'data/launcher'):
+        env = dict(os.environ, JOBINJA_DATA_DIR=path, JOBINJA_API_TOKEN='synthetic-private')
+        env.pop('JOBINJA_BIND_HOST', None)
+        result = subprocess.run([sys.executable, '-I', str(checkout / 'scripts/local_launcher.py'), '--json'],
+                                cwd=tmp_path, env=env, capture_output=True, timeout=30)
+        assert result.returncode == 1 and b'synthetic-private' not in result.stdout + result.stderr
+        assert b'overlap' in result.stdout and not (checkout / 'data').exists()
+
+
+def test_windows_device_store_names():
+    for name in ('NUL.json', 'COM1.extra.json', 'Lpt9.json', 'bad?.json', 'bad\nname.json'):
+        assert pf.configuration('real', {'JOBINJA_API_TOKEN':'synthetic', 'JOBINJA_SCAN_STORE_NAME':name})[0].blocking
+
+
+def _free_port():
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        return sock.getsockname()[1]
+
+
+def _wait_for(predicate, seconds=20):
+    import time
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(.1)
+    raise AssertionError('Timed out waiting for expected process state')
+
+
+@pytest.mark.parametrize('fault', ['startup_crash', 'bad_health', 'bad_readiness', 'late_crash',
+                                   'parent_loss', 'cold_parent_loss', 'timeout', 'interrupt'])
+def test_live_supervisor_faults(tmp_path, fault):
+    """Run the actual supervisor and worker in separate OS processes.
+
+    A disposable Flask fixture controls failures without any launcher test switches.
+    A second socket held throughout worker lifetime detects leaked workers even
+    before the HTTP listener exists.
+    """
+    import shutil
+    import signal
+    from urllib.request import urlopen
+    checkout = tmp_path / 'آزمایش runtime'
+    shutil.copytree(ROOT / 'scripts', checkout / 'scripts', ignore=shutil.ignore_patterns('__pycache__'))
+    package = checkout / 'jobinja'
+    package.mkdir()
+    (package / '__init__.py').touch()
+    port, guard = _free_port(), _free_port()
+    while guard == port:
+        guard = _free_port()
+    (package / 'demo.py').write_text(f'''
+import os, socket, time, sys
+from pathlib import Path
+from flask import Flask
+guard = socket.socket()
+guard.bind(('127.0.0.1', {guard}))
+guard.listen()
+def create_demo_app(path):
+    fault = {fault!r}
+    assert 'synthetic-private' not in repr(sys.argv)
+    Path('entered').touch()
+    if fault == 'startup_crash':
+        os._exit(7)
+    if fault in ('timeout', 'cold_parent_loss', 'interrupt'):
+        time.sleep(120)
+    app = Flask(__name__)
+    @app.get('/healthz')
+    def health():
+        return {{'status':'alive'}}, 503 if fault == 'bad_health' else 200
+    @app.get('/api/readiness')
+    def readiness():
+        return {{'status':'ready'}}, 503 if fault == 'bad_readiness' else 200
+    @app.get('/crash')
+    def crash():
+        os._exit(8)
+    return app
+''', encoding='utf-8')
+    code = '''
+import sys, os, signal
+sys.path.insert(0,sys.argv[1])
+import local_launcher as launcher
+if os.name == 'nt':
+    signal.signal(signal.SIGBREAK, signal.default_int_handler)
+try:
+    sys.exit(launcher.supervise(sys.executable, 'demo', int(sys.argv[2]),
+                              launcher.clean_env('demo'), lambda msg: print(msg,flush=True)))
+except launcher.LaunchError as error:
+    print(error,flush=True)
+    sys.exit(1)
+'''
+    options = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == 'nt' else dict(start_new_session=True)
+    path = tmp_path / 'console'
+    with path.open('wb') as output:
+        proc = subprocess.Popen([sys.executable, '-I', '-c', code, str(checkout/'scripts'), str(port)],
+                                cwd=tmp_path, stdout=output, stderr=subprocess.STDOUT,
+                                env=dict(os.environ, JOBINJA_API_TOKEN='synthetic-private'), **options)
+        try:
+            _wait_for(lambda: (checkout / 'entered').exists())
+            if fault in ('parent_loss','late_crash'):
+                _wait_for(lambda: b'Application ready at' in path.read_bytes())
+            if fault in ('cold_parent_loss','parent_loss'):
+                proc.kill()
+            elif fault == 'late_crash':
+                with pytest.raises(OSError):
+                    urlopen(f'http://127.0.0.1:{port}/crash', timeout=5)
+            elif fault == 'interrupt':
+                proc.send_signal(signal.CTRL_BREAK_EVENT if os.name == 'nt' else signal.SIGINT)
+            proc.wait(timeout=90 if fault == 'timeout' else 25)
+            log = path.read_bytes()
+            assert b'synthetic-private' not in log and b'Traceback' not in log
+            if fault in ('startup_crash','bad_health','bad_readiness','timeout','late_crash'):
+                expected = {'startup_crash':b'startup failed', 'bad_health':b'health check failed',
+                            'bad_readiness':b'readiness', 'timeout':b'timed out', 'late_crash':b'unexpectedly'}
+                assert proc.returncode == 1 and expected[fault] in log
+            if fault == 'interrupt':
+                assert b'Stop requested' in log
+            assert (b'Application ready at' in log) == (fault in ('parent_loss','late_crash'))
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=10)
+        _wait_for(lambda: not pf.port_check(guard).blocking, seconds=18)
+        _wait_for(lambda: not pf.port_check(port).blocking)
+
+
+def test_real_worker_rejects_unreadable_snapshot_without_replacement(tmp_path):
+    from jobinja.private_directory import private_directory
+    dest = private_directory(tmp_path / 'synthetic')
+    store = dest / 'applications.json'
+    store.write_bytes(b'{"version":2,"records":[')
+    before = store.stat()
+    env = launcher.clean_env('demo')
+    env.update(JOBINJA_DATA_DIR=str(dest), JOBINJA_API_TOKEN='synthetic-private')
+    log = []
+    with pytest.raises(launcher.LaunchError, match='readiness'):
+        launcher.supervise(Path(sys.executable), 'real', _free_port(), env, log.append)
+    assert 'synthetic-private' not in repr(log)
+    assert not any('Application ready at' in line for line in log)
+    assert store.read_bytes() == b'{"version":2,"records":['
+    assert (store.stat().st_ino, store.stat().st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
