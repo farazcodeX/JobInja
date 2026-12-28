@@ -258,6 +258,14 @@ def serve_worker(mode, port):
             if not start or not WindowsJob.attach(start if os.name == 'nt' else None):
                 print('OWNERSHIP_FAILED', file=output, flush=True)
                 return 1
+            # Start observing EOF before imports or factory initialization can stall.
+            serving = threading.Event()
+            def stop_when_parent_closes():
+                sys.stdin.read()
+                if not serving.wait(10):
+                    os._exit(1)  # No listener loop to shut down, and no supervisor remains.
+                server.shutdown()
+            threading.Thread(target=stop_when_parent_closes, daemon=True).start()
             from werkzeug.serving import make_server
             if mode == 'demo':
                 from jobinja.demo import create_demo_app
@@ -266,12 +274,15 @@ def serve_worker(mode, port):
                 from jobinja.api import create_app
                 app = create_app()
             app.config['DEBUG'] = False
+            # Probe protected storage in-process so a token never goes on the wire.
+            headers = {'Authorization': 'Bearer ' + os.environ['JOBINJA_API_TOKEN']} if mode == 'real' else {}
+            probe = app.test_client().get('/api/readiness', headers=headers)
+            if probe.status_code != 200 or probe.get_json(silent=True) != {'status': 'ready'}:
+                print('NOT_READY', file=output, flush=True)
+                return 1
             server = make_server(pf.HOST, port, app, threaded=True)
             server.daemon_threads = False  # Drain in-flight HTTP handlers on close, within supervisor timeout.
-            def stop_when_parent_closes():
-                sys.stdin.read()
-                server.shutdown()
-            threading.Thread(target=stop_when_parent_closes, daemon=True).start()
+            serving.set()
             print('READY', file=output, flush=True)
             server.serve_forever()
             return 0
@@ -349,6 +360,8 @@ def supervise(python, mode, port, env, log):
                         raise
         except queue.Empty:
             raise LaunchError('Application startup timed out; owned process will stop.') from None
+        if state == 'NOT_READY':
+            raise LaunchError('Application readiness failed. Check stored records and storage permissions before retrying.')
         if state != 'READY' or child.poll() is not None:
             raise LaunchError('Application startup failed (configuration, private storage, port race or process ownership).')
         url = f'http://{pf.HOST}:{port}'
@@ -368,7 +381,7 @@ def supervise(python, mode, port, env, log):
     finally:
         if child is not None:
             graceful = stop_child(child, job)
-            log('Owned application stopped.' if graceful else 'Owned application stopped after timeout/escalation; check interrupted work before retrying.')
+            log('Owned application stopped.' if graceful else 'Owned application exited abnormally or required forced shutdown. Check interrupted work before retrying.')
         else:
             job.close()
     return 0 if graceful else 1
@@ -424,7 +437,7 @@ def main():
         if any(c.blocking for c in checks):
             raise LaunchError('Preflight blocked startup; correct the checks above.')
     try:
-        show([pf.project_check(ROOT), pf.entry_check(ROOT), pf.bind_check(os.environ), *pf.configuration(args.mode, env), pf.port_check(args.port)])
+        show([pf.project_check(ROOT), pf.entry_check(ROOT), pf.bind_check(os.environ), pf.storage_layout(ROOT, os.environ), *pf.configuration(args.mode, env), pf.port_check(args.port)])
         with instance_lock(ROOT):
             # Persist fixed, sanitized diagnostics even when subsequent preflight fails.
             from jobinja.private_directory import private_directory

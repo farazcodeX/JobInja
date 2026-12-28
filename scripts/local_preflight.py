@@ -141,7 +141,10 @@ def configuration(mode, env):
     if not env.get('JOBINJA_DATA_DIR', 'data/jobinja').strip():
         errors.append('JOBINJA_DATA_DIR cannot be blank')
     warnings = []
-    if not env.get('JOBINJA_API_TOKEN', '').strip():
+    token = env.get('JOBINJA_API_TOKEN', '')
+    if token and not re.fullmatch(r'[!-~]+', token):
+        errors.append('JOBINJA_API_TOKEN must contain only printable ASCII without spaces')
+    if not token.strip():
         errors.append('JOBINJA_API_TOKEN is required')
     if env.get('JOBINJA_OPENAI_MODEL') and env.get('JOBINJA_GEMINI_MODEL'):
         errors.append('select at most one AI model')
@@ -158,7 +161,8 @@ def configuration(mode, env):
         errors.append('employer contract requires browser state and no manifest')
     stores = [env.get('JOBINJA_SCAN_STORE_NAME', 'scans.json'), env.get('JOBINJA_WORKFLOW_STORE_NAME', 'workflow.json')]
     reserved = {'applications.json','jobs.json','rubric-revisions.json','demo-applications.json','demo-jobs.json','demo-scans.json','demo-workflow.json'}
-    if stores[0].casefold() == stores[1].casefold() or any(not re.fullmatch(r'[^/\\:]+\.json', x) or x.casefold() in reserved for x in stores):
+    if stores[0].casefold() == stores[1].casefold() or any(not re.fullmatch(r'[^/\\:<>"|?*\x00-\x1f]+\.json', x)
+            or re.match(r'(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9]) *\.', x) or x.casefold() in reserved for x in stores):
         errors.append('scan/workflow store names must be distinct local JSON filenames')
     if not env.get('JOBINJA_MANIFEST') and not env.get('JOBINJA_EMPLOYER_CONTRACT'):
         warnings.append('No collection source configured; manual intake/review only')
@@ -176,6 +180,19 @@ def configuration(mode, env):
 
 def data_path(root, mode, env):
     return root / 'data/demo' if mode == 'demo' else root / env.get('JOBINJA_DATA_DIR', 'data/jobinja')
+
+
+def storage_layout(root, env):
+    # Check before creating logs or dropping real settings from the demo environment.
+    try:
+        real = data_path(root, 'real', env).resolve()
+        reserved = [(root / 'data' / name).resolve() for name in ('demo', 'launcher')]
+        safe = all(real != path and real not in path.parents and path not in real.parents
+                   for path in reserved)
+    except (OSError, RuntimeError, ValueError):
+        safe = False
+    return result('layout', safe, 'Separate local storage paths.' if safe else
+                  'Data paths overlap or cannot be resolved.', 'Keep real data separate from data/demo and data/launcher.')
 
 
 def storage_checks(root, mode, env):
