@@ -6,7 +6,7 @@ The supplied NOCTA UI/UX guide is adopted as a set of transferable engineering s
 
 JobInja remains a Persian-first, RTL HR workspace. Existing visual identity, semantic color roles, typography, and lightweight HTML/CSS/vanilla-JavaScript architecture remain authoritative. The current design tokens are centralized in `jobinja/static/dashboard.css` under `:root`; no second component system or UI framework is introduced.
 
-## Existing design system
+## Shared design system
 
 | Role | Current implementation |
 |---|---|
@@ -15,16 +15,26 @@ JobInja remains a Persian-first, RTL HR workspace. Existing visual identity, sem
 | Surface | `#ffffff` |
 | Primary ink | `#24213f` |
 | Muted text | `#6f6d82` |
-| Accent | `#5146b7` |
-| Strong accent | `#40369f` |
+| Accent | `#5542bf` |
+| Strong accent | `#42319e` |
 | Success | `#167451` |
-| Warning | `#926b19` |
+| Warning | `#79550e` |
 | Error | `#a63c4a` |
+| Navigation / hover / labels | `#262345` / `#39345e` / `#e3e1fc` |
+| Table header / text | `#efecff` / `#514f69` |
+| Divider / form outline | `#dfdfeb` / `#817d94` |
+| Type scale at default size | Page 28–32px, section 20px, card 17px, reading 15px, table 14px, metadata 13px |
 | Radius | `--radius: 20px` for the shared card role; controls use the existing 12px radius |
 | Spacing | `--space-1` through `--space-6` are defined in 4px increments; most existing components still use established component-level values, so reuse current patterns rather than adding a parallel scale |
 | Responsive breakpoints | 1050px, 900px, 760px, 620px, 420px, 370px |
 
 The muted text token was darkened from `#77758b` to `#6f6d82` to clear the WCAG AA 4.5:1 normal-text contrast threshold against white (measured 5.02:1) and the canvas (4.62:1). Additional low-contrast metadata colors were replaced with the shared token or darker role-specific text. The demo-banner text uses `#7a6332` on `#fff9e9` (5.46:1); privacy metadata uses `#6d6b80` on `#f8fbf8` (4.96:1). This is a targeted contrast correction, not a full automated WCAG audit.
+
+### December 2026 visual verification
+
+Keep the existing dark ochre warning role from the stylesheet. The earlier guide listed a lighter proposal. Use the darker secondary ink on lavender table headers. Muted ink on that surface measured only 4.32:1. Sidebar keyboard outlines switch to white on the dark rail and deep purple on the selected white item. Icons are decorative vectors with visible Persian labels. Extracted evidence uses Vazirmatn and paragraph-level bidi isolation.
+
+Run `python tests/browser_visual_acceptance.py --chromium PATH --screenshots DIR --axe AXE_JS` for Flask-backed captures including the workbench and 320px reflow. Inspect the JSON for incomplete checks as well as violations. Run `python tests/browser_product_integration.py --chromium PATH` for the synthetic demo scan, original files, HR decisions, Excel and restart checks.
 
 ## Implemented UX and accessibility refinements
 
