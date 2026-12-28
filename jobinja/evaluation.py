@@ -144,7 +144,10 @@ def rubric_approval_reason(
     for rubric in rubrics:
         key = (employer_id, rubric.job_id, rubric.version, rubric.fingerprint, provider, model)
         approval = approvals.get(key)
-        if approval is None:
+        if approval is None or (
+            approval.employer_id, approval.job_id, approval.version, approval.fingerprint,
+            approval.provider, approval.model
+        ) != key:
             return "The exact employer-scoped HR rubric version and provider/model approval is missing; evaluation remains blocked."
         if approval.revoked_at is not None:
             return "The HR rubric approval has been revoked; evaluation remains blocked."

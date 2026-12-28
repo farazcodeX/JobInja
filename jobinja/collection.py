@@ -101,7 +101,7 @@ def _evaluation_block(record, rubric: JobRubric | None, provider_block: str | No
 
 
 def _process_items(items, run, resume_root, provider, require_current_source,
-                   skip_completed_downloads, evaluation_block, seen, reused):
+                   skip_completed_downloads, evaluation_block, seen, reused, evaluation_authorizer):
     for item in items:
         key = item.application.key
         record, _ = run.register(item.application)
@@ -182,8 +182,27 @@ def _process_items(items, run, resume_root, provider, require_current_source,
 
         if (record.checkpoint == Checkpoint.EXTRACTED
                 and provider is not None and record.evaluation_blocked_reason is None):
+            rubric = item.rubric
+            # Recheck the archive and authorization immediately before sending CV
+            # text, not just at scan start (downloads/extraction can take minutes).
+            active = resolve_archived_resume(resume_root, record.resume_path)
+            if active is None:
+                run.flag(key, ProcessingIssue(status="failed", reason="The original resume is unavailable. Restore it before evaluation."))
+                continue
+            _, separator, archived_digest = active.stem.rpartition("-")
             try:
-                rubric = item.rubric
+                if separator and re.fullmatch(r"[a-f0-9]{64}", archived_digest) and file_digest(active) != archived_digest:
+                    run.set_resume_conflict(key, True)
+                    continue
+            except OSError:
+                run.flag(key, ProcessingIssue(status="failed", reason="The original resume could not be verified. Restore it before evaluation."))
+                continue
+            if evaluation_authorizer is not None:
+                reason = evaluation_authorizer(record.application, rubric, provider)
+                if reason is not None:
+                    run.set_evaluation_block(key, reason)
+                    continue
+            try:
                 evaluation = evaluate_resume(record.extracted_text, rubric, provider, cache_scope=(f"manual:{record.application.employer_id}"
                     if key[0] == "manual" and record.application.employer_id else key[0]))
                 if (evaluation.job_id != rubric.job_id or evaluation.rubric_version != rubric.version
@@ -196,6 +215,13 @@ def _process_items(items, run, resume_root, provider, require_current_source,
                     status="failed", reason=reason,
                 ))
                 continue
+            # A revocation or expiry during the request must not publish the
+            # resulting assessment as an authorized persisted score.
+            if evaluation_authorizer is not None:
+                reason = evaluation_authorizer(record.application, rubric, provider)
+                if reason is not None:
+                    run.set_evaluation_block(key, reason)
+                    continue
             run.advance(key, Checkpoint.EVALUATED, evaluation=evaluation.model_copy(update={
                 "application_key": key, "rubric_fingerprint": rubric.fingerprint,
             }))
@@ -217,6 +243,7 @@ def collect_and_report(
     seen: set | None = None,
     reused: set | None = None,
     report_records: Callable[[], tuple] | None = None,
+    evaluation_authorizer: Callable[[Application, JobRubric, EvaluationProvider], str | None] | None = None,
 ) -> Path:
     """Process, export and optionally publish one consistent saved snapshot."""
     resume_root = _reject_redirected_path(resume_root)
@@ -236,7 +263,7 @@ def collect_and_report(
         resume_root.mkdir(parents=True, exist_ok=True)
         try:
             _process_items(items, run, resume_root, provider, require_current_source,
-                           skip_completed_downloads, evaluation_block, seen, reused)
+                           skip_completed_downloads, evaluation_block, seen, reused, evaluation_authorizer)
         except EmployerAuthenticationRequired:
             if seen:
                 try:

@@ -18,7 +18,7 @@ def approval_state(app, record, approved_postings):
     if app.config["DEMO_MODE"]:
         return "demo"
     a = record.application
-    authorized = not (app.config.get("EMPLOYER_CONTRACT") or a.source == "manual") or app.config["BROWSER_AI_AUTHORIZED"]
+    authorized = not (app.config.get("EMPLOYER_CONTRACT") or {"manual", "jobinja-employer"}.intersection(record.sources)) or app.config["BROWSER_AI_AUTHORIZED"]
     return ("available" if authorized and (a.employer_id,a.job_id) in approved_postings
             and record.evaluation_status != "blocked" else "unavailable")
 

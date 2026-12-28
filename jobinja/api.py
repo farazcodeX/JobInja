@@ -142,6 +142,11 @@ def create_app(
 
     def scoped_records():
         records = store.records()
+        if app.config["DEMO_MODE"] and any(
+            r.application.source != "fixture" or set(r.sources) != {"fixture"}
+            or (r.evaluation is not None and r.evaluation.provider != "fixture") for r in records
+        ):
+            raise InvalidStore("Demo Mode refuses non-fixture application data.")
         scope = app.config["EMPLOYER_ID"] if not app.config["DEMO_MODE"] else None
         if scope and any((r.application.key[0].startswith("jobinja:")
                           and r.application.key[0] != f"jobinja:{scope}")
@@ -149,6 +154,14 @@ def create_app(
                              and r.application.employer_id != scope) for r in records):
             raise InvalidStore("Use a separate private data directory for each configured employer.")
         return records
+
+    if app.config["DEMO_MODE"]:
+        # Direct factory callers must not make authenticated data public or
+        # accidentally use an actual employer manifest/provider in demo mode.
+        scoped_records()
+        if any(app.config.get(k) for k in ("MANIFEST", "EMPLOYER_CONTRACT", "BROWSER_STATE",
+                                          "HR_SHARE", "GEMINI_MODEL", "OPENAI_MODEL")):
+            raise RuntimeError("Demo Mode requires isolated synthetic configuration.")
 
     reserved = {"rubric-revisions.json", "jobs.json", "demo-jobs.json", "applications.json", "demo-applications.json"}
     if not app.config["DEMO_MODE"]:
@@ -262,7 +275,7 @@ def create_app(
                 data_dir, contract, app.config["BROWSER_STATE"], provider, app.config["HR_SHARE"],
                 employer_id=app.config["EMPLOYER_ID"], legacy_employer_id=app.config["LEGACY_EMPLOYER_ID"],
                 resume=resume, evaluation_block=block, rubric_snapshot=approved_set,
-                report_records=approved_records,
+                report_records=approved_records, evaluation_authorizer=authorize_evaluation,
             )
         if bundle_items is None:
             bundle_items = load_bundle(Path(manifest), employer_id=app.config["EMPLOYER_ID"])
@@ -271,7 +284,7 @@ def create_app(
         collect_and_report(
             bundle_items, store=store, resume_root=resume_root, report_path=report_path,
             provider=provider, evaluation_block=block, hr_share=Path(share) if share else None, seen=seen,
-            report_records=approved_records,
+            report_records=approved_records, evaluation_authorizer=authorize_evaluation,
         )
         return summarize_scan(approved_records(), resume_root, seen)
 
@@ -323,6 +336,25 @@ def create_app(
                 result[rubric.job_id] = rubric
         return revisions.apply(employer_id, result), employer_id
 
+    def authorize_evaluation(application, rubric, provider):
+        """Revalidate the complete current binding at each provider boundary."""
+        if app.config["DEMO_MODE"]:
+            return "External evaluation is disabled in Demo Mode."
+        if (contract or application.source in {"manual", "jobinja-employer"}) and not app.config["BROWSER_AI_AUTHORIZED"]:
+            return "External evaluation of CVs awaits explicit HR authorization."
+        selected = ("gemini" if gemini else "openai" if model else None, gemini or model)
+        if (provider.name, provider.model) != selected:
+            return "The actual evaluation provider/model does not match the approved configuration."
+        try:
+            rubrics, employer = configured_rubric_context()
+            current = rubrics.get(application.job_id)
+            if not employer or employer != application.employer_id or current != rubric:
+                return "The employer or posting rubric changed; evaluation remains blocked."
+            return rubric_approval_reason((current,), employer_id=employer, provider=provider.name,
+                model=provider.model, approvals=load_rubric_approvals(app.config["RUBRIC_APPROVALS"]))
+        except (EvaluationError, InvalidStore, OSError, ValueError):
+            return "The current HR rubric or approval registry is invalid; evaluation remains blocked."
+
     def effective_record(
         record: ApplicationRecord, *, rubrics: dict[str, JobRubric] | None = None,
         approvals: dict | None = None, active_employer_id: str | None = None,
@@ -352,7 +384,7 @@ def create_app(
             active_model=gemini or model, active_employer_id=configured_employer,
             approval_registry_error=registry_error,
         )
-        if (contract or record.application.source == "manual") and not app.config["BROWSER_AI_AUTHORIZED"]:
+        if (contract or {"manual", "jobinja-employer"}.intersection(record.sources)) and not app.config["BROWSER_AI_AUTHORIZED"]:
             reason = "External evaluation of employer CVs awaits explicit HR authorization."
         if reason != record.evaluation_blocked_reason:
             return record.model_copy(update={"evaluation_blocked_reason": reason})
@@ -630,7 +662,7 @@ def create_app(
 
     catalog.register(app, store, scoped_records)
     register_hr(app, catalog, store, resume_root, report_path, effective_records, rubric_status_rows, revisions, runs,
-                configured_rubric_context, evaluation_provider, scoped_records)
+                configured_rubric_context, evaluation_provider, scoped_records, authorize_evaluation)
     register_workbench(app, workflow_store, effective_records, find_record, effective_record,
                        _application_id, rubric_status_rows, resume_root)
 
@@ -782,7 +814,7 @@ def create_app(
             collect_received_resume(
                 application, rubric, suffix, content, data_dir=data_dir, provider=provider,
                 evaluation_block=block, store=store,
-                seen=seen, report_records=approved_records,
+                seen=seen, report_records=approved_records, evaluation_authorizer=authorize_evaluation,
             )
             return summarize_scan(approved_records(), resume_root, seen)
 
