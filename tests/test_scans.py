@@ -233,3 +233,32 @@ def test_scan_store_rejects_redirected_ancestor(tmp_path):
     with pytest.raises(InvalidStore, match="redirected"):
         runs.start(lambda: 0)
     assert list(outside.iterdir()) == []
+
+
+@pytest.mark.parametrize("failures", [2, 20])
+def test_windows_scan_read_during_replace(tmp_path, monkeypatch, failures):
+    path = tmp_path / "scans.json"
+    record = {"run_id": "one", "status": "completed"}
+    path.write_text(json.dumps({"one": record}), encoding="utf-8")
+    original = scans.Path.read_text
+    attempts = []
+
+    def contested(self, *args, **kwargs):
+        if self == path:
+            attempts.append(self)
+            if len(attempts) <= failures:
+                error = PermissionError(13, "reader denied during replacement")
+                error.winerror = 5
+                raise error
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(scans.Path, "read_text", contested)
+    runs = ScanRuns(path)
+    if failures == 2:
+        assert runs.get("one") == record
+        assert len(attempts) == 3
+    else:
+        with pytest.raises(PermissionError):
+            runs.get("one")
+        assert len(attempts) == 7
+    assert json.loads(original(path, encoding="utf-8")) == {"one": record}

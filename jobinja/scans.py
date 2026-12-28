@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import json
+import os
 from pathlib import Path
 from threading import Lock, Thread
 from time import monotonic, sleep
@@ -66,8 +67,19 @@ class ScanRuns:
 
     def _read(self) -> dict[str, dict]:
         try:
-            path = _reject_redirected_path(self._path)
-            runs = json.loads(path.read_text(encoding="utf-8"))
+            # A Windows reader can see EACCES while another worker replaces
+            # the snapshot. Never interpret a denied read as an empty history.
+            for attempt in range(7):
+                path = _reject_redirected_path(self._path)
+                try:
+                    content = path.read_text(encoding="utf-8")
+                    break
+                except PermissionError as exc:
+                    code = getattr(exc, "winerror", None)
+                    if attempt == 6 or not (code in {5, 32} or (os.name == "nt" and code is None)):
+                        raise
+                    sleep(0.005 * 2**attempt)
+            runs = json.loads(content)
             if not isinstance(runs, dict) or any(
                 not isinstance(run, dict) or run.get("run_id") != run_id or "status" not in run
                 for run_id, run in runs.items()
