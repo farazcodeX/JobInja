@@ -77,6 +77,25 @@ def seed(app, config):
             time.sleep(.02)
 
 
+def symbol_contrast(page, selector):
+    """Measure dashboard symbols against their solid card or input backgrounds."""
+    return page.locator(selector).evaluate_all("""elements => {
+      function luminance(color) {
+        const [r,g,b] = color.match(/[0-9.]+/g).map(Number).map(n => n/255)
+          .map(c => c <= 0.04045 ? c/12.92 : ((c+0.055)/1.055)**2.4);
+        return 0.2126*r + 0.7152*g + 0.0722*b;
+      }
+      return elements.map(el => {
+        let surface = el.parentElement.querySelector('input') || el.parentElement;
+        while (getComputedStyle(surface).backgroundColor === 'rgba(0, 0, 0, 0)')
+          surface = surface.parentElement;
+        const fg = luminance(getComputedStyle(el).color);
+        const bg = luminance(getComputedStyle(surface).backgroundColor);
+        return (Math.max(fg,bg)+0.05)/(Math.min(fg,bg)+0.05);
+      });
+    }""")
+
+
 def inspect(page):
     return page.evaluate("""() => {
       const shown = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
@@ -201,6 +220,10 @@ def main():
                         capture(module, width)
                         if width == 1440:
                             audit(module)
+                            if module in ("overview", "applicants"):
+                                selector = ".quick-links button > b" if module == "overview" else ".input-wrap > span"
+                                ratios = symbol_contrast(page, selector)
+                                check(ratios and min(ratios) >= 4.5, f"{module}: low symbol contrast {ratios}")
                         if module == "applicants":
                             check(page.locator("#result-count").is_visible(), f"{width}: result count hidden")
                             check(not inspect(page)["tableOverflow"] or all(x["client"] >= x["scroll"]-1 for x in inspect(page)["tableOverflow"]),
