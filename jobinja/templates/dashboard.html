@@ -3,12 +3,28 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f5fa">
+  <meta name="theme-color" content="#f1eae0">
   <meta name="color-scheme" content="light">
   <title>JobInja | میز کار استخدام</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
   <script defer src="{{ url_for('static', filename='dashboard.js') }}"></script>
 </head>
+{% macro glyph(name) -%}
+  {% set paths = {
+    "overview": "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+    "applicants": "M16 21v-2a6 6 0 0 0-6-6H8a6 6 0 0 0-6 6v2 M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M17 4a3 3 0 0 1 0 6 M18 14q4 1 4 6",
+    "workbench": "M8 5H5v16h14V5h-3 M8 3h8v4H8z M8 14l3 3 5-6",
+    "jobs": "M3 7h18v13H3z M8 7V4h8v3 M3 12q9 4 18 0 M12 12v4",
+    "pipeline": "M5 8a3 3 0 1 0 0-6 3 3 0 1 0 0 6 M8 5h8a3.5 3.5 0 0 1 0 7H8a3.5 3.5 0 0 0 0 7h13 M18 16l3 3-3 3",
+    "scans": "M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l4 2",
+    "evaluations": "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0 M8 12l3 3 5-6",
+    "reports": "M4 3v17h17 M9 15V9 M14 15V4 M19 15v-4",
+    "system": "M2 12h5l3-9 4 18 3-9h5",
+    "new": "M3 5h18v15H3z M3 6l9 7 9-7",
+    "pending": "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0 M12 6v6l4 2"
+  } %}
+  <svg class="glyph" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="{{ paths[name] }}"/></svg>
+{%- endmacro %}
 <body data-demo-mode="{{ 'true' if demo_mode else 'false' }}">
   <a class="skip-link" href="#main-content">رفتن به محتوای اصلی</a>
   <header class="masthead">
@@ -42,24 +58,24 @@
     <section id="workspace" {% if not demo_mode %}hidden{% endif %} aria-label="میز کار JobInja">
       <div class="workspace-layout">
         <aside class="sidebar" aria-label="ناوبری اصلی">
-          <div class="sidebar-label">WORKSPACE</div>
+          <div class="sidebar-label">میز کار استخدام</div>
           <nav id="primary-nav" class="primary-nav">
-            <button type="button" class="nav-item active" data-page="overview" aria-current="page"><span class="nav-icon" aria-hidden="true">⌂</span><span>نمای کلی</span></button>
-            <button type="button" class="nav-item" data-page="applicants"><span class="nav-icon" aria-hidden="true">♙</span><span>متقاضیان</span></button>
-            <button type="button" class="nav-item" data-page="workbench"><span class="nav-icon" aria-hidden="true">✓</span><span>میز بررسی HR</span></button>
-            <button type="button" class="nav-item" data-page="jobs"><span class="nav-icon" aria-hidden="true">▣</span><span>موقعیت‌های شغلی</span></button>
-            <button type="button" class="nav-item" data-page="pipeline"><span class="nav-icon" aria-hidden="true">⇢</span><span>مسیر استخدام</span></button>
-            <button type="button" class="nav-item" data-page="scans"><span class="nav-icon" aria-hidden="true">◷</span><span>اجرای اسکن‌ها</span></button>
-            <button type="button" class="nav-item" data-page="evaluations"><span class="nav-icon" aria-hidden="true">◎</span><span>ارزیابی و Rubric</span></button>
-            <button type="button" class="nav-item" data-page="reports"><span class="nav-icon" aria-hidden="true">▤</span><span>گزارش‌ها</span></button>
-            <button type="button" class="nav-item" data-page="system"><span class="nav-icon" aria-hidden="true">⚙</span><span>مرکز عملیات</span></button>
+            <button type="button" class="nav-item active" data-page="overview" aria-current="page"><span class="nav-icon" aria-hidden="true">{{ glyph('overview') }}</span><span>نمای کلی</span></button>
+            <button type="button" class="nav-item" data-page="applicants"><span class="nav-icon" aria-hidden="true">{{ glyph('applicants') }}</span><span>متقاضیان</span></button>
+            <button type="button" class="nav-item" data-page="workbench"><span class="nav-icon" aria-hidden="true">{{ glyph('workbench') }}</span><span>میز بررسی HR</span></button>
+            <button type="button" class="nav-item" data-page="jobs"><span class="nav-icon" aria-hidden="true">{{ glyph('jobs') }}</span><span>موقعیت‌های شغلی</span></button>
+            <button type="button" class="nav-item" data-page="pipeline"><span class="nav-icon" aria-hidden="true">{{ glyph('pipeline') }}</span><span>مسیر استخدام</span></button>
+            <button type="button" class="nav-item" data-page="scans"><span class="nav-icon" aria-hidden="true">{{ glyph('scans') }}</span><span>اجرای اسکن‌ها</span></button>
+            <button type="button" class="nav-item" data-page="evaluations"><span class="nav-icon" aria-hidden="true">{{ glyph('evaluations') }}</span><span>ارزیابی و Rubric</span></button>
+            <button type="button" class="nav-item" data-page="reports"><span class="nav-icon" aria-hidden="true">{{ glyph('reports') }}</span><span>گزارش‌ها</span></button>
+            <button type="button" class="nav-item" data-page="system"><span class="nav-icon" aria-hidden="true">{{ glyph('system') }}</span><span>مرکز عملیات</span></button>
           </nav>
           <div class="sidebar-bottom">
             <div class="privacy-card">
               <span class="privacy-dot"></span>
               <div><strong>حریم خصوصی</strong><small>فایل‌ها در فضای خصوصی نگهداری می‌شوند.</small></div>
             </div>
-            <p class="sidebar-version">JOBINJA · LOCAL WORKSPACE</p>
+            <p class="sidebar-version">JOBINJA · HR</p>
           </div>
         </aside>
 
@@ -85,7 +101,7 @@
 
             <section class="run-strip" aria-label="آخرین اجرای پردازش">
               <div class="run-copy">
-                <span class="run-icon" aria-hidden="true">◷</span>
+                <span class="run-icon" aria-hidden="true">{{ glyph('scans') }}</span>
                 <div>
                   <span id="posting-count" class="muted"></span><div class="run-heading"><h2>آخرین پردازش</h2><span id="run-state" class="badge" aria-live="polite">—</span></div>
                   <p id="run-meta" class="muted run-meta"></p>
@@ -95,11 +111,11 @@
             </section>
 
             <dl class="metrics" aria-label="آمار درخواست‌ها">
-              <div class="metric-total"><dt>کل درخواست‌ها</dt><dd id="total">—</dd><dd class="metric-caption">تمام درخواست‌های ثبت‌شده</dd></div>
-              <div><dt>درخواست‌های جدید</dt><dd id="new">—</dd><dd class="metric-caption">در انتظار بررسی اولیه</dd></div>
-              <div><dt>ارزیابی معتبر</dt><dd id="analyzed">—</dd><dd class="metric-caption">دارای تأیید فعال</dd></div>
-              <div><dt>در انتظار بررسی</dt><dd id="pending">—</dd><dd class="metric-caption">نیازمند اقدام</dd></div>
-              <div><dt>میانگین امتیاز</dt><dd id="average">—</dd><dd class="metric-caption">از ۱۰۰ امتیاز معتبر</dd></div>
+              <div class="metric-total"><dt>{{ glyph('applicants') }}کل درخواست‌ها</dt><dd id="total">—</dd><dd class="metric-caption">تمام درخواست‌های ثبت‌شده</dd></div>
+              <div><dt>{{ glyph('new') }}درخواست‌های جدید</dt><dd id="new">—</dd><dd class="metric-caption">در انتظار بررسی اولیه</dd></div>
+              <div><dt>{{ glyph('evaluations') }}ارزیابی معتبر</dt><dd id="analyzed">—</dd><dd class="metric-caption">دارای تأیید فعال</dd></div>
+              <div><dt>{{ glyph('pending') }}در انتظار بررسی</dt><dd id="pending">—</dd><dd class="metric-caption">نیازمند اقدام</dd></div>
+              <div><dt>{{ glyph('reports') }}میانگین امتیاز</dt><dd id="average">—</dd><dd class="metric-caption">از ۱۰۰ امتیاز معتبر</dd></div>
             </dl>
 
             <div class="overview-grid">
@@ -119,9 +135,9 @@
               <article class="panel-card">
                 <div class="panel-heading"><div><p class="eyebrow">QUICK ACCESS</p><h2>دسترسی سریع</h2></div></div>
                 <div class="quick-links">
-                  <button type="button" data-go="applicants"><span aria-hidden="true">♙</span><span><strong>مشاهده متقاضیان</strong><small>جست‌وجو، فیلتر و بررسی جزئیات</small></span><b aria-hidden="true">←</b></button>
-                  <button type="button" data-go="evaluations"><span aria-hidden="true">◎</span><span><strong>وضعیت ارزیابی‌ها</strong><small>بررسی امتیازها و تأیید HR</small></span><b aria-hidden="true">←</b></button>
-                  <button type="button" data-go="reports"><span aria-hidden="true">▤</span><span><strong>گزارش‌های استخدام</strong><small>ساخت و دریافت فایل اکسل</small></span><b aria-hidden="true">←</b></button>
+                  <button type="button" data-go="applicants"><span aria-hidden="true">{{ glyph('applicants') }}</span><span><strong>مشاهده متقاضیان</strong><small>جست‌وجو، فیلتر و بررسی جزئیات</small></span><b aria-hidden="true">←</b></button>
+                  <button type="button" data-go="evaluations"><span aria-hidden="true">{{ glyph('evaluations') }}</span><span><strong>وضعیت ارزیابی‌ها</strong><small>بررسی امتیازها و تأیید HR</small></span><b aria-hidden="true">←</b></button>
+                  <button type="button" data-go="reports"><span aria-hidden="true">{{ glyph('reports') }}</span><span><strong>گزارش‌های استخدام</strong><small>ساخت و دریافت فایل اکسل</small></span><b aria-hidden="true">←</b></button>
                 </div>
               </article>
             </div>

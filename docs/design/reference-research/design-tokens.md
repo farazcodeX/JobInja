@@ -17,22 +17,82 @@
 
 Declared font stack: fontStrut, fontPersian, Plus Jakarta Sans, Plus Jakarta Sans Fallback, ui-sans-serif, system-ui and fallbacks. Actual Persian font family/file/license not established; no font copying. See visual analysis for computed sizes.
 
-## Proposed JobInja roles (not new palette)
-Current verified *historical checkout standard* documents following tokens; confirm against recovered HEAD before implementation.
+## JobInja implementation · 28 December 2026
 
-| Semantic role | Current JobInja value / proposal |
-|---|---|
-| canvas / surface | #F5F5FA / #FFFFFF |
-| text / muted | #24213F / #6F6D82 |
-| accent / strong accent | #5146B7 / #40369F |
-| success / warning / error | #167451 / #926B19 / #A63C4A |
-| info / divider / focus / disabled | retain existing roles; measure contrast, do not invent brand colors |
-| Typeface | existing Vazirmatn, SF Pro Text, Segoe UI, Tahoma, Arial |
-| Card / control shape | existing 20px shared card role / 12px controls |
-| Spacing | existing 4px scale (4,8,12,16,20,24; larger multiples when needed) |
+The three trials used the same Flask dashboard, applicant list and detail dialog.
+Iris kept the cool cast of the previous release. Plum moved the primary action toward pink.
+Linen separates the workspace from ivory panels and keeps the violet action easy to find.
+The final version reserves white for raised surfaces and uses peach for the scan strip.
 
-PROPOSED usage: 28–32px page title, 20–24 section, 16–18 card heading, 14–16 body, 12–13 metadata (avoid 12px for important Persian data), line height 1.5–1.7 for Persian paragraphs, 1.35–1.5 headings, tabular numerals for comparable scores/timestamps; verify actual font shaping. Preserve numerical IDs, filenames, email URLs in isolated LTR spans; never use decimal punctuation conversion that changes actual data. Use accent on primary actions and selected state; success/warning/error include readable labels/icons. Prefer existing border/surface treatments, reserve stronger elevation for overlays. Colors are provisional only where missing from current source. AA verification on final combinations mandatory.
+| Role | Before (6b8ed10) | Linen and violet |
+|---|---|---|
+| `--canvas` | #F5F5FA | #F1EAE0 |
+| `--surface` | #FFFFFF | #FFFCF6 |
+| `--surface-soft` | #F9F8FD | #F7F1E8 |
+| `--surface-raised` | #FFFFFF | #FFFFFF |
+| `--tint` | #F9F8FD | #FBE5D1 |
+| `--ink` | #24213F | #302039 |
+| `--secondary-ink` | #514F69 | #56445F |
+| `--muted` | #6F6D82 | #645569 |
+| `--accent` | #5542BF | #7137A6 |
+| `--accent-strong` | #42319E | #512176 |
+| `--accent-soft` | #EFECFF | #F0E4FB |
+| `--rail` | #262345 | #3A2049 |
+| `--rail-hover` | #39345E | #553268 |
+| `--rail-text` | #E3E1FC | #F3E7FF |
+| `--selected` | #FFFFFF | #E9D7FC |
+| `--line` | #DFDFEB | #DACEC1 |
+| `--control-line` | #817D94 | #807084 |
+| `--success` | #167451 | #126044 |
+| `--positive-bg` | #E8F6EF | #DEF3E6 |
+| `--warning` | #79550E | #704307 |
+| `--warning-bg` | #FFF5DC | #FFEDC4 |
+| `--danger` | #A63C4A | #942741 |
+| `--negative-bg` | #FFEDF0 | #FFE4E9 |
+| `--info` | #315D9A | #215486 |
+| `--info-bg` | #EAF2FF | #E0EFFF |
+| `--processing` | #315D9A | #56308C |
+| `--processing-bg` | #EAF2FF | #EAE1FF |
+| `--neutral` | #656276 | #594F60 |
+| `--neutral-bg` | #F1F0F5 | #EDE8EF |
 
+Action and score use accent. Links, primary hover and focus use strong accent.
+Metadata uses muted ink. Disabled controls replace variable opacity with #615869 on #EDE8EF.
+Selected navigation and changed dropdowns use lavender. Pending uses neutral, processing
+uses violet, degraded uses warning and blocked uses danger. Keep the Persian status label.
+Use #E8DFD5 for decorative dividers and the stronger control line for interactive edges.
+
+### Contrast against the implemented surfaces
+
+| Foreground | Background | Ratio |
+|---|---|---:|
+| ink | surface | 14.74:1 |
+| muted | canvas | 5.77:1 |
+| muted | tint | 5.66:1 |
+| metadata | positive-bg | 5.93:1 |
+| secondary-ink | accent-soft | 7.20:1 |
+| inverse | action | 7.50:1 |
+| inverse | accent-strong | 11.48:1 |
+| rail-text | rail | 11.93:1 |
+| surface | rail-hover | 10.04:1 |
+| accent-strong | selected | 8.52:1 |
+| disabled | neutral-bg | 5.59:1 |
+| success | positive-bg | 6.49:1 |
+| warning | warning-bg | 7.28:1 |
+| danger | negative-bg | 6.67:1 |
+| info | info-bg | 6.71:1 |
+| processing | processing-bg | 7.61:1 |
+| neutral | neutral-bg | 6.41:1 |
+| control-line | canvas | 3.85:1 |
+| control-line | surface-raised | 4.60:1 |
+| focus-ring | surface | 11.21:1 |
+| surface | rail | 13.83:1 |
+| accent | selected | 5.57:1 |
+
+The final five rows cover control edges and focus indicators (3:1 minimum).
+All other rows use the normal text minimum of 4.5:1. Recompute from the CSS with
+`tests/test_dashboard_assets.py`. Browser verification and capture instructions are in
+[the UI standard](../JOBINJA_UI_UX_STANDARD.md).
 
 ## Figma-first evidence update — 2026-12-26
 

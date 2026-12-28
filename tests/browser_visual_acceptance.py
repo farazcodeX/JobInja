@@ -24,12 +24,13 @@ from jobinja.intake_errors import EmployerAuthenticationRequired
 from run_release_acceptance import serve
 from test_manual_intake import AUTH, HR, SyntheticProvider, documents, settings
 
-VIEWPORTS = ((1440, 900), (1280, 800), (1024, 768), (768, 1024), (390, 844), (375, 812), (360, 800))
+VIEWPORTS = ((1440, 900), (1280, 800), (1024, 768), (768, 1024), (390, 844), (375, 812), (360, 800), (320, 812))
 LONG_NAME = "آزمون‌گرِ ساختگی گزارش‌گیری و تحلیل داده (Synthetic Analyst ۱۲۳) test@example.invalid"
 LONG_JOB = "کارشناس ارشد گزارش‌گیری، تحلیل داده و پایش کیفیت (Python / SQL) — نسخه آزمایشی ۱۴۰۵"
 MODULES = {
     "overview": "#overview-pipeline .pipeline-stage",
     "applicants": "#applicant-rows tr",
+    "workbench": "#hr-metrics .hr-metric",
     "jobs": "#job-list .record-item",
     "pipeline": "#pipeline-summary .pipeline-stage",
     "scans": "#scan-history .record-item",
@@ -224,11 +225,19 @@ def main():
                                 selector = ".quick-links button > b" if module == "overview" else ".input-wrap > span"
                                 ratios = symbol_contrast(page, selector)
                                 check(ratios and min(ratios) >= 4.5, f"{module}: low symbol contrast {ratios}")
+                        if module == "overview":
+                            sizes = page.locator("#page-title, .metrics dt, .metrics .metric-caption").evaluate_all(
+                                "els => els.map(el => parseFloat(getComputedStyle(el).fontSize))")
+                            check(28 <= sizes[0] <= 32 and min(sizes[1:]) >= 12, f"{width}: typography scale {sizes}")
+                            check(page.locator(".nav-item .glyph").count() == len(MODULES), "missing navigation icon")
                         if module == "applicants":
+                            if width == 1440:
+                                headings = symbol_contrast(page, "#page-applicants thead th")
+                                check(headings and min(headings) >= 4.5, f"header contrast {headings}")
+                                findings.append({"table_header_contrast": min(headings)})
                             check(page.locator("#result-count").is_visible(), f"{width}: result count hidden")
                             check(not inspect(page)["tableOverflow"] or all(x["client"] >= x["scroll"]-1 for x in inspect(page)["tableOverflow"]),
                                   f"{width}: applicant table horizontal overflow")
-                        if module == "applicants":
                             name = page.locator("#applicant-rows .candidate-name").filter(has_text=LONG_NAME)
                             check(name.count() == 1, "long mixed-script applicant not found")
                             if width == 1440:
