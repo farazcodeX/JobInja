@@ -269,6 +269,7 @@ def collect_employer(
     seen: set | None = None,
     reused: set | None = None,
     report_records: Callable | None = None,
+    evaluation_authorizer: Callable | None = None,
     max_resume_bytes: int = 20 * _MIB,
     max_expanded_docx_bytes: int = 100 * _MIB,
 ) -> Path:
@@ -294,7 +295,7 @@ def collect_employer(
                         items, provider=provider, write_csv=True, require_current_source=True,
                         skip_completed_downloads=skip_completed_downloads, evaluation_block=evaluation_block,
                         hr_share=hr_share, validate_scope=validate_scope, seen=seen, reused=reused,
-                        report_records=report_records,
+                        report_records=report_records, evaluation_authorizer=evaluation_authorizer,
                         store=JsonApplicationStore(data_dir / "applications.json",
                                                    legacy_employer_id=legacy_employer_id),
                         resume_root=data_dir / "resumes", report_path=data_dir / "report.xlsx",
@@ -315,6 +316,7 @@ def collect_received_resume(
     data_dir: Path, provider: EvaluationProvider | None = None,
     evaluation_block: str | None = None, store: JsonApplicationStore,
     seen: set | None = None, report_records: Callable | None = None,
+    evaluation_authorizer: Callable | None = None,
 ) -> Path:
     """Feed an already completed employer download through the normal checkpoints."""
     if suffix not in _TYPES or not 0 < len(content) <= 20 * _MIB:
@@ -341,5 +343,5 @@ def collect_received_resume(
             [item], store=store,
             resume_root=data_dir / "resumes", report_path=data_dir / "report.xlsx",
             provider=provider, evaluation_block=evaluation_block, write_csv=True,
-            require_current_source=True, seen=seen, report_records=report_records,
+            require_current_source=True, seen=seen, report_records=report_records, evaluation_authorizer=evaluation_authorizer,
         )
