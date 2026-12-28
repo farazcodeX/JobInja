@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import time
 from tempfile import NamedTemporaryFile
 from typing import Annotated, Literal, TextIO
 from uuid import uuid4
@@ -494,7 +495,17 @@ def _write_bytes(path: Path, content: bytes) -> None:
             output.write(content)
             output.flush()
             os.fsync(output.fileno())
-        os.replace(temp_path, path)
+        # Windows readers can briefly deny delete sharing while polling scan history.
+        # Keep the original in place and surface persistent access failures.
+        for attempt in range(7):
+            try:
+                os.replace(temp_path, path)
+                break
+            except PermissionError as exc:
+                if getattr(exc, "winerror", None) not in {5, 32} or attempt == 6:
+                    raise
+                time.sleep(0.005 * 2**attempt)
+                _reject_redirected_path(path)
         if os.name == "posix":
             directory_fd = os.open(path.parent, os.O_RDONLY)
             try:

@@ -498,3 +498,34 @@ def test_browser_missing_and_no_false_readiness(tmp_path, monkeypatch):
         assert result["browser"]["reason"] == "browser_path_invalid"
         assert result["session"]["state"] != "READY"
         assert client.get("/healthz").json["status"] == "alive"
+
+
+@pytest.mark.parametrize("failures", [2, 20])
+def test_windows_scan_reader_contention(tmp_path, monkeypatch, failures):
+    from jobinja import storage
+
+    path = tmp_path / "scans.json"
+    write_json(path, {"state": "running"})
+    replace = storage.os.replace
+    calls = []
+
+    def contested(source, target):
+        calls.append(source)
+        assert json.loads(path.read_text()) == {"state": "running"}
+        if len(calls) <= failures:
+            error = PermissionError("reader still open")
+            error.winerror = 5
+            raise error
+        return replace(source, target)
+
+    monkeypatch.setattr(storage.os, "replace", contested)
+    if failures == 2:
+        write_json(path, {"state": "completed"})
+        assert json.loads(path.read_text()) == {"state": "completed"}
+        assert len(calls) == 3
+    else:
+        with pytest.raises(PermissionError):
+            write_json(path, {"state": "completed"})
+        assert json.loads(path.read_text()) == {"state": "running"}
+        assert len(calls) == 7
+    assert list(tmp_path.iterdir()) == [path]
