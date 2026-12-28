@@ -1,0 +1,14 @@
+# Sprint V-A — local runtime acceptance
+
+Base: `a70549c406ed67195cc11a5e41a085bd58df76bd` (latest fetched main; HR Workbench merged). Scope only startup scripts, local preflight and supervisor, launcher regression/smoke tests and documentation. No Flask business logic, schema, production, n8n or collection changes.
+
+## Local verification
+
+- Linux CPython 3.13.5: 389 passed, 6 skipped in full suite; the previously skipped local-browser download acceptance was separately executed with authorized local Chromium 158 (passed). Remaining five skips are live provider/private-original cases. Final launcher-specific rerun: 27 passed. Compile, shell syntax and source integrity checks passed.
+- Real cold local launcher: project `.venv` absent initially; this Debian CPython lacks ensurepip, so first creation failure was correctly reported and preserved. Recovery uses the repository's existing offline wheelhouse bootstrapping mechanism, created `.venv`, installed exact Demo pins, and checked imports and `pip check`; no network used. Subsequent launch reused `.venv` with no installation. Real loopback smoke through `bash start.sh`: HTTP health and readiness, synthetic scan completion, workbook read, occupied port rejection, duplicate checkout rejection, Ctrl+C and owned-server shutdown; listener closed. `--check` passed without starting Flask.
+- Isolated real-mode smoke with synthetic token and temporary data: HTTP 401 unauthenticated, HTTP 200 authorized, token absent from output, listener closed on Ctrl+C. Blank Chromium startup/close passed with local executable; no employer website or external AI call.
+- Native CI: existing Windows job runs launcher-specific tests and actual `start.bat` smoke; Linux job runs entire suite and actual `start.sh` smoke. Consult exact-head CI for results; macOS unverified.
+
+## Decisions and boundaries
+
+The launcher retains CPython 3.13 as the repository target and reuses the factory, existing private directory and Demo isolation checks, and pinned requirements. A real collection source is optional for manual review; when employer collection is configured, Chromium is required. Environment configuration is OS-level only and no `.env` is written. Checks never expose secret values or applicant text. PIP output is reduced to safe exit code / failure categories because private index URLs may contain credentials. Windows owns a kill-on-close Job Object and the worker control pipe; normal shutdown drains HTTP handlers and escalates after a bounded timeout. POSIX uses an owned process group and pipe. Stop when no scan is active: a forced stop can interrupt background collection; existing interrupted-run recovery remains responsible for recovery. No claims of actual Windows 10 desktop UI or macOS until tested. No real credentials, applicant documents, browser profiles, generated data, wheelhouse or venv are committed.
