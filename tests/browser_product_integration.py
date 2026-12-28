@@ -15,6 +15,82 @@ from browser_visual_acceptance import seed, LONG_NAME
 from run_release_acceptance import serve
 
 
+def demo_restart(browser, root):
+    """Use the real demo factory twice, retaining the synthetic archive and HR history."""
+    from openpyxl import load_workbook
+    from jobinja.demo import create_demo_app
+
+    failures = []
+    for restart in (False, True):
+        with serve(create_demo_app(root)) as url, browser.new_context(locale="fa-IR") as context:
+            def local(route):
+                if route.request.url.startswith(url + "/"):
+                    route.continue_()
+                else:
+                    failures.append("external request")
+                    route.abort()
+            context.route("**/*", local)
+            page = context.new_page()
+            page.on("pageerror", lambda _: failures.append("page error"))
+            page.on("response", lambda r: failures.append(r.status) if r.status >= 400 else None)
+            page.goto(url)
+            expect(page.locator("#demo-banner")).to_be_visible()
+            assert context.request.get(url + "/api/readiness").json() == {"status": "ready"}
+            if not restart:
+                with page.expect_response(lambda r: r.request.method == "POST" and r.url == url+"/api/scan") as scan:
+                    page.locator("#scan").click()
+                assert scan.value.status == 202
+                run = scan.value.json()["run_id"]
+                expect(page.locator("#run-state")).to_have_attribute("data-status", "completed", timeout=30000)
+            history = context.request.get(url + "/api/scans").json()["scans"]
+            assert any(row["run_id"] == run and row["status"] == "completed" for row in history)
+            with page.expect_download() as download:
+                page.locator("#export").click()
+            with download.value.path().open("rb") as stream:
+                book = load_workbook(stream, read_only=True)
+                try:
+                    rows = list(book.active.values)
+                    assert len(rows) == 3 and rows[0][:2] == ("نام متقاضی", "عنوان شغل")
+                    assert {r[0] for r in rows[1:]} == {"نمونه یک", "نمونه دو"}
+                    assert all(r[1] and r[2] and r[3] and isinstance(r[4], (float, int)) for r in rows[1:])
+                finally:
+                    book.close()
+            page.locator('[data-page="workbench"]').click()
+            cards = page.locator("#hr-queue .hr-queue-item")
+            expect(cards).to_have_count(2)
+            if not restart:
+                key = cards.first.get_attribute("data-application-id")
+                originals = {p.read_bytes() for p in (root/"resumes").rglob("*") if p.suffix in (".pdf", ".docx")}
+                assert len(originals) == 2
+            opened = set()
+            assert key in {card.get_attribute("data-application-id") for card in cards.all()}
+            for card in cards.all():
+                identifier = card.get_attribute("data-application-id")
+                card.locator(".hr-open").click()
+                expect(page.locator("#hr-note-text")).to_be_visible()
+                with page.expect_download() as original:
+                    page.get_by_role("button", name="دریافت اصل رزومه").click()
+                content = original.value.path().read_bytes()
+                assert content in originals
+                opened.add(content)
+                page.get_by_text("پیش‌نمایش متن استخراج‌شده از رزومه", exact=True).click()
+                preview = page.locator(".hr-extracted")
+                expect(preview).to_contain_text("Python" if content.startswith(b"%PDF") else "SQL")
+                assert "Vazirmatn" in preview.evaluate("el=>getComputedStyle(el).fontFamily")
+                if identifier == key:
+                    if not restart:
+                        page.locator("#hr-note-text").fill("پیگیری گزارش‌گیری SQL")
+                        page.locator("#hr-note-save").click()
+                        expect(page.locator(".hr-note p").first).to_contain_text("گزارش‌گیری")
+                        page.locator("#details select[name=review_stage]").select_option("reviewing")
+                        page.get_by_role("button", name="ذخیره مرحله استخدام").click()
+                    expect(page.locator(".hr-timeline")).to_contain_text("تغییر مرحله")
+                    expect(page.locator(".hr-note p").first).to_contain_text("گزارش‌گیری")
+                page.keyboard.press("Escape")
+                expect(page.locator("#details")).to_be_hidden()
+            assert opened == originals and not failures, failures
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--chromium", required=True)
@@ -110,7 +186,8 @@ def main():
             expect(page.locator("#notice")).to_be_visible()
             assert not external and not errors, (external, errors)
             context.close()
-    print("Product browser: independent revocation, navigation revalidation and failed refresh verified.")
+            demo_restart(browser, Path(directory) / "isolated-demo")
+    print("Product browser: approval revalidation, failed refresh, demo files, HR, Excel and restart verified.")
 
 
 if __name__ == "__main__":

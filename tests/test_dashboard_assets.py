@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 
@@ -81,7 +82,7 @@ def test_system_health_does_not_style_configuration_as_verified_success():
     assert '.system-state[data-state="configured"]' not in css
     assert 'NOT_VERIFIED: "تأیید نشده"' in js
     assert 'browser_installed_unverified: "فایل اجرایی مرورگر پیدا شد؛ اجرای واقعی هنوز آزموده نشده است."' in js
-    assert '.system-state[data-state="NOT_VERIFIED"] { color: #315d9a' in css
+    assert '.system-state[data-state="NOT_VERIFIED"] { color: var(--info); background: var(--info-bg)' in css
 
 
 
@@ -101,8 +102,31 @@ def _contrast_ratio(foreground, background):
 
 def test_primary_muted_and_state_text_tokens_meet_normal_text_contrast():
     css = (ROOT / "jobinja/static/dashboard.css").read_text(encoding="utf-8")
-    assert "--muted: #6f6d82;" in css
-    assert _contrast_ratio("#6f6d82", "#ffffff") >= 4.5
-    assert _contrast_ratio("#6f6d82", "#f5f5fa") >= 4.5
-    assert _contrast_ratio("#7a6332", "#fff9e9") >= 4.5
-    assert _contrast_ratio("#6d6b80", "#f8fbf8") >= 4.5
+    colors = dict(re.findall(r"--([\w-]+): (#[a-f0-9]{6});", css))
+    for role, target in re.findall(r"--([\w-]+): var\(--([\w-]+)\);", css):
+        colors[role] = colors[target]
+
+    def check(fg, bg, minimum=4.5):
+        ratio = _contrast_ratio(colors[fg], colors[bg])
+        assert ratio >= minimum, (fg, bg, ratio)
+
+    for surface in ("surface", "surface-raised", "surface-soft", "canvas", "tint",
+                    "accent-soft", "hover", "positive-bg"):
+        for role in ("ink", "secondary-ink", "muted", "metadata", "link", "score"):
+            check(role, surface)
+        check("control-line", surface, 3)
+        check("focus-ring", surface, 3)
+
+    for fg, bg in (
+        ("inverse", "action"), ("inverse", "accent-strong"), ("rail-text", "rail"),
+        ("rail-text", "accent-strong"), ("surface", "rail-hover"), ("accent-strong", "selected"),
+        ("warning", "warning-bg"), ("danger", "negative-bg"), ("success", "positive-bg"),
+        ("info", "info-bg"), ("processing", "processing-bg"), ("neutral", "neutral-bg"),
+        ("disabled", "neutral-bg"),
+    ):
+        check(fg, bg)
+    check("surface", "rail", 3)
+    check("accent", "selected", 3)
+    check("control-line", "neutral-bg", 3)
+    assert colors["info"] != colors["success"]
+    assert not re.search(r"#[a-f0-9]{6}\b|rgba?\(", re.sub(r":root\s*\{[^}]*}", "", css))
