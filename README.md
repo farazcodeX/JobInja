@@ -60,6 +60,7 @@ Open <http://127.0.0.1:3000>. Windows 10/11 and Linux are the validation targets
 |---|---|---|
 | Default Demo Mode | `start.bat` | `bash start.sh` |
 | Preflight only (no install/start) | `start.bat --check` | `bash start.sh --check` |
+| Machine-readable preflight (no install/start) | `start.bat --json` | `bash start.sh --json` |
 | Skip package installation | `start.bat --no-install` | `bash start.sh --no-install` |
 | Explicit alternative port | `start.bat --port 3001` | `bash start.sh --port 3001` |
 | Authorized real mode | `start.bat --mode real` | `bash start.sh --mode real` |
@@ -69,6 +70,12 @@ Real mode uses only the existing OS environment settings documented in `.env.exa
 For employer collection the launcher checks the pinned Playwright package, the selected browser (bundled Chromium, `JOBINJA_CHROMIUM`, or `JOBINJA_BROWSER_CHANNEL=msedge`/`chrome`), and a blank-page startup. It does not silently download a browser. Use `.venv\Scripts\python.exe -m playwright install chromium` (Windows) or `.venv/bin/python -m playwright install chromium` (Linux) if required; download needs network and substantial disk space. Browser startup does not validate JobInja login.
 
 Preflight prints PASS/WARNING/BLOCKED/NOT_APPLICABLE with corrective actions. Sanitized per-run logs are in `data/launcher/`; raw access logs, private index URLs, secrets, and applicant text are intentionally not retained. If the private log directory is unavailable, the console remains available. A failed package installation reports the exit code and safe failure category; correct network/index/permissions and retry without deleting data. A busy port is never changed automatically. If storage is unsafe or an existing environment is damaged, stop and preserve it; never reset data to fix startup. The launcher is a local development server, not a production deployment or an unattended collection scheduler.
+
+From PowerShell use `& ".\start.bat"` in the project folder. For a different folder, use the quoted full path to the batch file. If Python is missing, install CPython 3.13 with the Windows Python Launcher or PATH option. A previously validated local environment also works when global Python is absent from PATH. If Windows reports access denied, extract the complete project into a writable folder owned by your account.
+
+When updating, run `start.bat --check` first. Normal startup adds missing packages and protects installed versions, including indirect dependencies. If versions conflict, preserve your existing checkout and data and extract a fresh copy for a clean environment. A broken or interrupted environment is never automatically deleted. If the launcher reports a busy port, stop the existing instance with Ctrl+C or supply `--port 3001`. The local launcher rejects non-loopback `JOBINJA_BIND_HOST` settings. Use `--port` for the local port. An invalid port or missing real token blocks startup.
+
+Browser diagnostics use a blank headless page and the configured full Chromium executable or installed channel. Check the browser cache for the same Windows account, the executable's permissions and any configured `PLAYWRIGHT_BROWSERS_PATH`. The diagnostic does not test the visible desktop, employer login or provider connectivity. If the browser installer fails, check disk space, network and permissions, then rerun the documented installation command and preflight.
 
 ### Demo isolation
 
