@@ -5,12 +5,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import pymupdf
 from playwright.sync_api import expect, sync_playwright
 from jobinja.api import create_app
 from jobinja.storage import Application, JsonApplicationStore
 from jobinja import openai_provider
-from test_manual_intake import AUTH, HR, SyntheticProvider, settings
-from browser_visual_acceptance import seed
+from test_manual_intake import AUTH, HR, SyntheticProvider, settings, documents, TEXT
+from browser_visual_acceptance import seed, LONG_NAME
 from run_release_acceptance import serve
 
 
@@ -98,7 +99,14 @@ def main():
         config = settings(Path(directory))
         app = create_app(config)
         with patch.object(openai_provider, "OpenAIEvaluationProvider", SyntheticProvider):
-            seed(app, config)
+            phrase = "کارشناس داده با پنج سال تجربه در گزارش و بهبود کیفیت داده"
+            with pymupdf.open() as pdf:
+                page = pdf.new_page()
+                page.insert_htmlbox(pymupdf.Rect(20, 20, 550, 600),
+                                    f'<p dir="rtl">{phrase}</p><p>{TEXT}</p>')
+                original = pdf.tobytes()
+            seed(app, config, resumes=documents() | {"resume.pdf": original})
+        app = create_app(config)  # Reopen the persisted data before browser login.
         with serve(app) as url, pw.chromium.launch(executable_path=args.chromium) as browser:
             context = browser.new_context(locale="fa-IR", viewport={"width": 390, "height": 844})
             external, errors = [], []
@@ -133,6 +141,20 @@ def main():
             expect(page.locator("#detail-body")).not_to_contain_text("امتیاز ۱۰۰ از ۱۰۰")
             page.keyboard.press("Escape")
             expect(page.locator("#details")).to_be_hidden()
+            page.locator('[data-page="workbench"]').click()
+            page.locator(".hr-queue-item").filter(has_text=LONG_NAME).locator(".hr-open").click()
+            page.get_by_text("پیش‌نمایش متن استخراج‌شده از رزومه", exact=True).click()
+            preview = page.locator(".hr-extracted")
+            expect(preview).to_contain_text(phrase)
+            expect(preview).to_contain_text(TEXT)
+            expect(preview).to_have_css("direction", "rtl")
+            expect(preview).to_have_css("unicode-bidi", "plaintext")
+            with page.expect_download() as downloaded:
+                page.get_by_role("button", name="دریافت اصل رزومه").click()
+            assert downloaded.value.path().read_bytes() == original
+            page.keyboard.press("Escape")
+            expect(page.locator("#details")).to_be_hidden()
+            page.locator('[data-page="system"]').click()
             # Add 21 distinct synthetic records so the filtered queue spans two pages.
             store = JsonApplicationStore(config["DATA_DIR"] / "applications.json")
             with store.run() as run:

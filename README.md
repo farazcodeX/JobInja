@@ -259,3 +259,11 @@ The browser benchmark uses synthetic API fixtures; it is not a production Flask/
 ## Security and production safety
 
 Never commit `.env`, provider keys, bearer tokens, browser profiles, CV files, or private manifests. Do not disable TLS verification or bypass CAPTCHA/MFA. Do not activate production n8n scheduling or deploy without explicit authorization.
+
+### Manual uploads and older Persian PDFs
+
+Use PDF or DOCX originals. If an upload client supplies a specific media type, it must agree with the extension. Generic binary uploads still undergo full document validation. If a valid file is rejected, correct the client's multipart type and retry with the unchanged original.
+
+The Persian reading-order fix in PR #42 applies to new extraction. It does not rewrite saved text or scores. For earlier Arabic-script PDFs, compare the HR preview with the original, especially word order, columns, and mixed-language lines. If they disagree, pause score-based decisions and record the discrepancy in a restricted HR note. Have an authorized reviewer compare the original with a fresh, offline extraction in isolated storage with providers disabled.
+
+The normal retry endpoint is for incomplete manual records only and may evaluate with current approval. Do not retry merely to inspect text. Completed records have no supported in-place re-extraction action. Preserve the existing record and original, avoid duplicate uploads or direct JSON edits, and request a separately reviewed correction that retains identifiers and audit history and invalidates the old assessment. Require current exact approval before any new provider request.

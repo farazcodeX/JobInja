@@ -156,6 +156,15 @@ def register_hr(app, catalog, store, resume_root, report_path, effective_records
         if not file or not 1 <= len(name) <= 150:
             abort(400, "Enter applicant name and select a resume.")
         ext = Path(file.filename).suffix.lower()
+        # Browsers may send a generic binary type. Never trust it in place
+        # of the document parser, and reject contradictory declarations.
+        types = {
+            ".pdf": {"application/pdf", "application/x-pdf"},
+            ".docx": {"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                      "application/zip", "application/x-zip-compressed"},
+        }
+        if file.mimetype not in {"", "application/octet-stream"} and file.mimetype not in types.get(ext, ()):
+            abort(400, "Resume content type does not match the file extension.")
         content = file.read(MAX_MANUAL_RESUME_BYTES + 1)
         _validate_manual_document(ext, content)
         with runs.exclusive(), catalog.locked() as rows:
