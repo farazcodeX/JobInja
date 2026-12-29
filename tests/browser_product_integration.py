@@ -144,8 +144,11 @@ def main():
             page.locator('[data-page="workbench"]').click()
             page.locator(".hr-queue-item").filter(has_text=LONG_NAME).locator(".hr-open").click()
             page.get_by_text("پیش‌نمایش متن استخراج‌شده از رزومه", exact=True).click()
-            expect(page.locator(".hr-extracted")).to_contain_text(phrase)
-            expect(page.locator(".hr-extracted")).to_contain_text(TEXT)
+            preview = page.locator(".hr-extracted")
+            expect(preview).to_contain_text(phrase)
+            expect(preview).to_contain_text(TEXT)
+            expect(preview).to_have_css("direction", "rtl")
+            expect(preview).to_have_css("unicode-bidi", "plaintext")
             with page.expect_download() as downloaded:
                 page.get_by_role("button", name="دریافت اصل رزومه").click()
             assert downloaded.value.path().read_bytes() == original
