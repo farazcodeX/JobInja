@@ -6,6 +6,8 @@ This is a research-only design blueprint, not implementation approval. [ApplyLin
 
 ## Current evidence
 
+Delivery QA: [executed local Persian fixture](local-persian-shaping-evidence.json) confirms partial shaping and identifies missing Latin glyph coverage and two vertical line-box overflows; no new browser or Figma acceptance claimed.
+
 Continuation: [actual access diagnostics and acceptance status](FINAL_RESEARCH_ACCEPTANCE.md#checkpoint-continuation--2026-12-26). The Figma MCP rate limit and normal web editor WebGL failure both block live visual QA; exact browser capture remains blocked. [Guarded Figma QA helper](figma-rtl-acceptance.js) and [runnable capture tool](capture_reference_acceptance.py) are tested only offline.
 - VERIFIED: eight public route/locale views, five public demo outcomes, loading transition, public metrics/workflow, and seven product-route redirects to prelaunch.
 - VERIFIED: 17 curated screenshot file hashes and archived Figma import receipts; 23 original captures indexed plus two additional demo captures. Images are not redistributed in this public branch; see Figma frame references and attribution.
