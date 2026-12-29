@@ -5,7 +5,7 @@ import argparse
 import json
 from pathlib import Path
 import re
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -52,6 +52,8 @@ def main() -> int:
           review_stages:{new:2,reviewing:0,shortlisted:0,rejected:0,hired:0,on_hold:0,needs_hr_review:0}
         };
         else if (url.pathname === "/api/applications") {
+          // Simulate asynchronous revalidation; authorized rows are deliberately cleared while loading.
+          await new Promise(resolve => setTimeout(resolve, 150));
           const q=(url.searchParams.get("q")||"").toLocaleLowerCase();
           const job=(url.searchParams.get("job_title")||"").toLocaleLowerCase();
           const statusFilter=url.searchParams.get("status")||"";
@@ -172,7 +174,7 @@ def main() -> int:
                     assert any(x["path"]=="/api/scan" and x["method"]=="POST"
                                for x in page.evaluate("window.__jobinjaRequests")), "synthetic scan did not run"
                     page.locator('[data-page="applicants"]').click()
-                    assert page.locator("#applicant-rows tr").count()==2, "applicant rows missing"
+                    expect(page.locator("#applicant-rows tr")).to_have_count(2, timeout=5000)
                     assert page.locator("#applicant-rows tr").first.locator("td").count()==7, "recruitment stage column missing"
                     assert page.locator('[data-page="applicants"]').get_attribute("aria-current") == "page"
                     assert page.url.endswith("#applicants"), "navigation state was not added to browser history"
