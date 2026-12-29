@@ -106,6 +106,17 @@ class RubricApproval(_Model):
     expires_at: datetime | None = None
     revoked_at: datetime | None = None
 
+    @field_validator("approved_at", "expires_at", "revoked_at", mode="before")
+    @classmethod
+    def require_explicit_timestamp(cls, value):
+        # Pydantic also coerces compact calendar dates to Unix seconds.
+        # Reject ambiguous registry input before that conversion can happen.
+        if value is None or isinstance(value, datetime):
+            return value
+        if not isinstance(value, str) or not re.match(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ]", value):
+            raise ValueError("Approval timestamps require a date, time and explicit timezone.")
+        return value
+
     @model_validator(mode="after")
     def check_approval_timestamps(self) -> "RubricApproval":
         timestamps = (self.approved_at, self.expires_at, self.revoked_at)

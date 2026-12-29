@@ -73,7 +73,8 @@ def assert_score_hidden(client, ids):
 
 
 @pytest.mark.parametrize("condition", ["missing", "corrupt", "expired", "revoked", "future",
-    "employer_id", "job_id", "version", "fingerprint", "provider", "model", "timezone", "expiry_order", "legacy", "missing_timestamp", "duplicate_field"])
+    "employer_id", "job_id", "version", "fingerprint", "provider", "model", "timezone", "numeric_date", "quoted_date", "numeric_expiry",
+    "numeric_revocation", "expiry_order", "legacy", "missing_timestamp", "duplicate_field"])
 def test_invalid_approval_never_calls_provider_and_score_is_hidden(tmp_path, monkeypatch, condition):
     config = settings(tmp_path)
     SyntheticProvider.calls = 0
@@ -105,6 +106,14 @@ def test_invalid_approval_never_calls_provider_and_score_is_hidden(tmp_path, mon
                 row["approved_at"] = (datetime.now(UTC)+timedelta(hours=1)).isoformat()
             elif condition == "timezone":
                 row["approved_at"] = "2026-01-01T10:00:00"
+            elif condition in ("numeric_date", "quoted_date"):
+                # A future compact calendar date must never become seconds since 1970.
+                future = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y%m%d")
+                row["approved_at"] = int(future) if condition == "numeric_date" else future
+            elif condition == "numeric_expiry":
+                row["expires_at"] = int((datetime.now(UTC) + timedelta(days=1)).timestamp())
+            elif condition == "numeric_revocation":
+                row["revoked_at"] = str(int(datetime.now(UTC).timestamp()))
             elif condition == "expiry_order":
                 row["expires_at"] = row["approved_at"]
             else:
