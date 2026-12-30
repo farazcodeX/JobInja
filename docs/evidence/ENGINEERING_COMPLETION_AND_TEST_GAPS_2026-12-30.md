@@ -1,5 +1,7 @@
 # Engineering completion · 30 December 2026
 
+Historical baseline evidence. The integration checkpoint below supersedes the earlier branch statuses.
+
 ## P0 · HR approval timestamps
 
 Base main `a4f6401c7cda8b0db2f928e2bbd9c6956e7c2225` (merge #44).
@@ -16,7 +18,7 @@ Four additional tests in tests/test_product_integration.py exercise numeric and 
 
 ## PR reconciliation
 
-GitHub reported five open PRs with zero issue and review comments at inspection. All target main. Run IDs below are historical checks on their respective branches only.
+Historical reconciliation checkpoint. PR #45 merged into main as ec6eb96110054e283b4bf770f68ce61c38717a67. PR #47 closed as merged in d4922fb6e699b953b40129f02205b09ead52ef1a, but its base was the #45 feature branch, not main. The main tree equals the #45 head; all seven #47 changed paths are retained by #48, which was retargeted to main at ec6eb96110054e283b4bf770f68ce61c38717a67. Its nine-file consolidated diff includes the archive-integrity, portable storage-name, demo/cache fixes and strict checksum CI. The earlier #48 head dca79a493b4bb8ccd3f1d219cac5becbefa6f07a passed the 199-entry source and exact tracked-coverage check; fresh CI is required against the retargeted base before a normal merge commit. This documentation/checksum correction triggers fresh verification without changing application or workflow behavior. PR #49 will record the completed merge evidence. No Railway or production operation was performed.
 
 | PR | Head | Behind / files | Findings |
 |---|---|---|---|
@@ -24,7 +26,7 @@ GitHub reported five open PRs with zero issue and review comments at inspection.
 | 39 | 0321257e5768479c959d8cce873bb9425139d9ff | 32 / 20 | Conflicting. Runs 52266789598 and 52266780402 passed. Product integration, browser and workflow coverage already present. Main adds restart and Persian ordering checks. |
 | 40 | d67c0955a5451580626359b1d7089c6c0d711f47 | 32 / 16 | Conflicting. Run 52270005588 passed. Same application code as #39. Both share test blob 46d48f5f40a25cff4471f1be7067e72b97b921a7. Main retains approval protections. No backport indicated. |
 | 43 | aa1b742ecfe07d640ad3ce58d9f3f901e967a8df | 0 / 6 | Clean. Unique multipart and Persian preview work. Runs 52335967023 and 52335954887 passed. Independent review, recheck shared test and checksum files after merge. |
-| 45 | ca2e0e01128c9e120ecdb4981a433659c3d10f71 | 0 / 15 | Clean draft. Unique deployment identity, diagnostics, Python target and CI. Runs 52551023975 and 52550818160 passed. Keep separate. |
+| 45 | 47859bb19e1757dc6d38df7170019f068bb1c5a8 | 0 / 15 | Merged into main at ec6eb96110054e283b4bf770f68ce61c38717a67. |
 
 Reported recovery objects 2af67ef and 8b56f45 were unavailable in the checkout, advertised recovery branches and local bundle heads. No recovery implementation reconstructed. Current synthetic coverage includes archive verification, corruption, writer locks, mutation during snapshot, traversal, reserved paths, restore isolation and plain/encrypted document round trips. Production recoverability remains NOT VERIFIED.
 

@@ -21,6 +21,13 @@ jobs:
           cache-dependency-path: requirements*.txt
       - name: Record exact tested checkout
         run: python scripts/release_verification.py context
+      - name: Verify source checksums and coverage
+        shell: bash
+        run: |
+          export LC_ALL=C
+          git ls-files -- . ':!SOURCE_SHA256SUMS.txt' ':!docs/design/JOBINJA_REFERENCE_DESIGN_GUIDE.md' ':!docs/design/reference-research/**' | sort > "$RUNNER_TEMP/governed"
+          cut -c67- SOURCE_SHA256SUMS.txt | sort | diff -u "$RUNNER_TEMP/governed" -
+          sha256sum --strict --quiet -c SOURCE_SHA256SUMS.txt
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
