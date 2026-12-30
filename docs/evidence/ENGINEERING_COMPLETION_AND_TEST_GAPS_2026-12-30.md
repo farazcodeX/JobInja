@@ -1,54 +1,63 @@
-# Engineering completion · 30 December 2026
+# JobInja engineering verification · 30 December 2026
 
-Historical baseline evidence. The integration checkpoint below supersedes the earlier branch statuses.
+## Release boundary
 
-## P0 · HR approval timestamps
+Reviewed main at f4d04c2e35b9a28c1d218ab5fcdc9f346170c45a. [Post-merge verification](https://github.com/farazcodeX/JobInja/actions/runs/52630476802) passed on Linux and Windows. PR #46 (f7c45acf657c5a111a3ff4fa6f0a25001184cac4) rejects ambiguous approval dates before provider access. PR #43 (current baseline) rejects conflicting multipart declarations and preserves delayed-refresh and Persian preview coverage. Both remain intact.
 
-Base main `a4f6401c7cda8b0db2f928e2bbd9c6956e7c2225` (merge #44).
-Branch `feat/jobinja-engineering-completion-2026-12-30`.
-Implementation `f5ddb87a602bf433385557400be2b8bf524b1e28`.
-Final tested source and regression commit `a348b53847c6e5c571e3b7fcb0082229bc2a640a`.
-The follow-up evidence and checksum commits change no executable files. Resolve the delivery SHA with `git rev-parse HEAD` and check its Actions runs on the PR before merge.
+## Integration boundary
 
-**VERIFIED locally.** On the base, three new intake cases completed evaluation despite malformed approval data. Pydantic interpreted compact future dates such as 20271231, including quoted digits, as Unix seconds in 1970. It also accepted a numeric expiry. This could allow CV processing before the intended approval date.
+PR #45 merged into main at ec6eb96110054e283b4bf770f68ce61c38717a67. PR #47 closed as merged at d4922fb6e699b953b40129f02205b09ead52ef1a into the #45 feature branch, after #45 had merged into main; its changes were absent from main. Because #48 already contained every #47 source/test change, #48 was retargeted to main and verified with fresh PR CI. The consolidated normal merge commit 52434eb1f9a8d3bc78a4e4969b3dc0dda69b9ff2 integrated #47 and #48 together without duplicating #45 or merging #47 again. PR #49 now targets that main commit and carries acceptance evidence only. No production operation, employer login, live evaluation, scheduled workflow or outbound mail was performed.
 
-In jobinja/evaluation.py, RubricApproval now validates input before datetime coercion. Registry timestamps must have a calendar date, time and explicit timezone, e.g. `2026-12-30T12:00:00+03:30`. Existing aware datetime objects and optional null values remain supported. Numeric timestamps, including quoted epochs, require HR review and replacement with explicit timestamps. No registry or applicant data migration runs.
+### Overlap and resolution
 
-Four additional tests in tests/test_product_integration.py exercise numeric and quoted dates, expiry and revocation. A synthetic PDF receives a valid evaluation before the approval changes. A second DOCX must be blocked without another provider call. Saved scores must disappear from the dashboard, lists, queue, pipeline, detail, Excel and bundle. Existing provider revocation, backoff, duplicate, scope and legacy approval tests remain in place.
+| Original PRs | Overlapping paths | Resolution and behavioral interaction |
+|---|---|---|
+| #45 / #47 | jobinja/api.py, SOURCE_SHA256SUMS.txt | Combined the archived_resume_digest and directory_accessible imports. Retained authenticated provenance, metadata-only readiness/health and snapshot validation, model redaction, cache validation, portable names and verified original-byte serving. Shared factory and readiness paths execute together in tests. |
+| #45 / #48 | .github/workflows/ci.yml, SOURCE_SHA256SUMS.txt | Kept one set of Node 24 action versions, contents: read, persist-credentials: false on both platforms, checkout provenance verification on both jobs, expanded Windows integrity/health tests, Linux strict checksum and tracked scope check, all Chromium/visual/axe checks and artifact retention. No deployment job or runtime credential. |
+| #47 / #48 / #49 and #45 | SOURCE_SHA256SUMS.txt | Regenerated all 199 governed files from the exact merged content (five new governed files from #45). Existing design research exclusions unchanged. |
+| #48 / #49 (integration checkpoint) | docs/evidence/ENGINEERING_COMPLETION_AND_TEST_GAPS_2026-12-30.md | The inherited #48 checkpoint records the incorrect #47 merge target and retargeted acceptance gate. #49 retains the substantive findings and reconciles the actual main history rather than claiming that #47 was merged directly. |
 
-## PR reconciliation
+Reviewed the complete four original diffs: #45 15 paths, #47 7, #48 2, #49 2. Other unique changes were preserved including .python-version, provenance and runtime verification, read-only operations/private directory/health, Persian diagnostic wording and shell fixture, archive recovery in collection/hr/resume, both original test additions, and the separate deployment evidence report.
 
-Historical reconciliation checkpoint. PR #45 merged into main as ec6eb96110054e283b4bf770f68ce61c38717a67. PR #47 closed as merged in d4922fb6e699b953b40129f02205b09ead52ef1a, but its base was the #45 feature branch, not main. The main tree equals the #45 head; all seven #47 changed paths are retained by #48, which was retargeted to main at ec6eb96110054e283b4bf770f68ce61c38717a67. Its nine-file consolidated diff includes the archive-integrity, portable storage-name, demo/cache fixes and strict checksum CI. The earlier #48 head dca79a493b4bb8ccd3f1d219cac5becbefa6f07a passed the 199-entry source and exact tracked-coverage check; fresh CI is required against the retargeted base before a normal merge commit. This documentation/checksum correction triggers fresh verification without changing application or workflow behavior. PR #49 will record the completed merge evidence. No Railway or production operation was performed.
+## Prioritized findings and exit criteria
 
-| PR | Head | Behind / files | Findings |
+| ID | Evidence and impact | Correction and regression gate | State |
 |---|---|---|---|
-| 31 | 741019de2dc49dcda2d9a2db9d8423a4f82e229f | 83 / 4 | Clean, design documentation and shaping evidence only. No head workflow returned. Independent design review. |
-| 39 | 0321257e5768479c959d8cce873bb9425139d9ff | 32 / 20 | Conflicting. Runs 52266789598 and 52266780402 passed. Product integration, browser and workflow coverage already present. Main adds restart and Persian ordering checks. |
-| 40 | d67c0955a5451580626359b1d7089c6c0d711f47 | 32 / 16 | Conflicting. Run 52270005588 passed. Same application code as #39. Both share test blob 46d48f5f40a25cff4471f1be7067e72b97b921a7. Main retains approval protections. No backport indicated. |
-| 43 | aa1b742ecfe07d640ad3ce58d9f3f901e967a8df | 0 / 6 | Clean. Unique multipart and Persian preview work. Runs 52335967023 and 52335954887 passed. Independent review, recheck shared test and checksum files after merge. |
-| 45 | 47859bb19e1757dc6d38df7170019f068bb1c5a8 | 0 / 15 | Merged into main at ec6eb96110054e283b4bf770f68ce61c38717a67. |
+| P0-ARCHIVE | jobinja/resume.py, api.py, hr.py and collection.py treated an existing readable file as the original. Altered PDF and DOCX bytes could reach applicants’ downloads and reports. | Check digest-bound size and SHA-256, recheck served and ZIP bytes, and reject conflicting replacements. tests/test_product_integration.py and tests/test_download_pipeline.py cover damaged downloads, XLSX and ZIP, exact repair with one evaluation and unchanged identity, and duplicate rejection. Legacy filenames without a digest retain path checks and cannot establish historical byte identity. | Included via consolidated #48 |
+| P1-STORE | jobinja/api.py allowed case-insensitive collisions with shared JSON stores, device names and alternate streams. Writes could reach the wrong file on Windows. | Reject all five unsafe configurations before writing JSON. See test_factory_rejects_portably_unsafe_snapshot_names_before_writes. | Included via consolidated #48 |
+| P1-CACHE | The app factory parsed inherited cache settings before applying overrides. Malformed input broke even isolated demo startup. | Validate effective real-mode settings without echoing values. Test explicit override, invalid input and demo readiness with two synthetic records in tests/test_product_integration.py. | Included via consolidated #48 |
+| P2-CI | .github/workflows/ci.yml used Node 20 actions and could accept a stale or incomplete SOURCE_SHA256SUMS.txt. | Node 24 actions, project Node 22 unchanged, contents read only. Compare exact tracked scope then verify hashes. Isolated negative checks rejected changed api.py and an unlisted tracked file. Existing design reference exclusions remain. | Fixed in #48 |
+| P2-N8N | Optional self-hosted orchestration has advisory exposure independent of Python. See audit below. | Require owner review of actual runtime graph and patched vendor release before enabling self-hosted execution. Re-audit and repeat loopback cases. No dependency override or downgrade. | External runtime gate |
+| P2-DESIGN | PR #31 includes standalone reference rendering diagnostics for missing Latin glyphs and two overflows. | Review the reference output with its intended fonts separately. The production Chromium checks below exercise the actual interface. | Owner design review |
+| P2-EVIDENCE | This file previously described pre-merge candidates and old counts. | Reconcile branch history, reproducible tests, advisory scope and owner gates. | Updated here |
 
-Reported recovery objects 2af67ef and 8b56f45 were unavailable in the checkout, advertised recovery branches and local bundle heads. No recovery implementation reconstructed. Current synthetic coverage includes archive verification, corruption, writer locks, mutation during snapshot, traversal, reserved paths, restore isolation and plain/encrypted document round trips. Production recoverability remains NOT VERIFIED.
+## Review references and exact source evidence
 
-## Execution
+The table distinguishes GitHub synthetic PR merge checkouts from actual merge commits. For #48, the fetched actual PR merge commit had ordered parents ec6eb96110054e283b4bf770f68ce61c38717a67 and ab362d956f8e23e567e2903d212fcf10f0ef4b8e and matched the head tree. Hosted checkout provenance passed on both jobs. #45 and #47 rows are historical and do not imply that #47 directly reached main.
 
-Linux x86_64, Python 3.13.5, Node 24.24.0, local Chromium and axe-core 4.10.3. Main workflow 52323798211 succeeded. Local base 451 passed, 5 skipped. Focused new cases 4 passed, 37 deselected. Full candidate 455 passed, 5 skipped in 205.11 s. Includes 41 product integration, 49 launcher, 17 backup, 11 storage, 9 evaluation-access, 14 download pipeline, 21 Gemini, 10 workbench and 3 offline n8n cases, including skips. No live SaaS calls. No changes to application storage, UI, CI permissions or dependencies.
+| PR | Final tested base | Final tested head | PR merge checkout | Actual merge commit / destination |
+|---|---|---|---|---|
+| [#45](https://github.com/farazcodeX/JobInja/pull/45) | f4d04c2e35b9a28c1d218ab5fcdc9f346170c45a | 47859bb19e1757dc6d38df7170019f068bb1c5a8 | 5ff5b3cb4f542d76cddce839dbe9b698cb37750f | ec6eb96110054e283b4bf770f68ce61c38717a67 / main |
+| [#47](https://github.com/farazcodeX/JobInja/pull/47) | 47859bb19e1757dc6d38df7170019f068bb1c5a8 | e5eb0e0d0d782727f8b8f8b34bcb9f8d5b4874eb | 53336d1ed3dedc426d7a4950bd15dae65a17320b | d4922fb6e699b953b40129f02205b09ead52ef1a / #45 feature branch |
+| [#48](https://github.com/farazcodeX/JobInja/pull/48) | ec6eb96110054e283b4bf770f68ce61c38717a67 | ab362d956f8e23e567e2903d212fcf10f0ef4b8e | 5b23e45ec35c8701c00e75cab426dbe71332edfa | 52434eb1f9a8d3bc78a4e4969b3dc0dda69b9ff2 / main |
+| [#49](https://github.com/farazcodeX/JobInja/pull/49) | 52434eb1f9a8d3bc78a4e4969b3dc0dda69b9ff2 | Resolve final head from PR | Resolve exact merge checkout from PR checks | Conditional on fresh verification |
 
-Reproduce with verification and production requirements installed and an isolated browser. Unset live test flags and private input paths for standard tests.
+- #45 [PR CI](https://github.com/farazcodeX/JobInja/actions/runs/52722149666) passed (Linux 476 passed, 5 skipped; Windows 230 passed), but [post-merge main CI](https://github.com/farazcodeX/JobInja/actions/runs/52753920337) failed on Linux launcher HTTP smoke restart, before browser suites. The supervisor may not yet have logged readiness when the child accepts HTTP; the smoke could interrupt startup too early. A disposable two-second delay immediately before the supervisor readiness message reproduced the failure. The smoke now requires both actual HTTP health and supervisor readiness before proceeding; unchanged shutdown and port assertions pass with the deliberate delay and with the original launcher. No production launcher change or assertion weakening.
+- #47 [historical PR CI](https://github.com/farazcodeX/JobInja/actions/runs/52727794342) passed Linux 484/5 and Windows 238/0; the change set was recovered through #48, not through its original merge commit.
+- #48 [new-base PR CI](https://github.com/farazcodeX/JobInja/actions/runs/52757008381) and [push CI](https://github.com/farazcodeX/JobInja/actions/runs/52756998347) passed, followed by [post-merge main CI](https://github.com/farazcodeX/JobInja/actions/runs/52758480727) on 52434eb1f9a8d3bc78a4e4969b3dc0dda69b9ff2. All 199 source manifest entries and exact tracked scope verified. Linux 484 passed, five documented external skips; native Windows 238 passed, zero skips. Chromium and all visual/axe gates passed.
+- #49 [fresh exact-head checks](https://github.com/farazcodeX/JobInja/pull/49/checks) and final main verification must pass. The final head, merge SHA, and post-merge run cannot be recorded in their own hashed source; the final immutable evidence will be linked in the PR #49 completion comment.
 
-```sh
-python -m pip check
-python -m compileall -q jobinja scripts tests
-node --check jobinja/static/dashboard.js
-bash -n start.sh
-sh -n deploy/start-flask.sh
-python -m pytest -q tests/test_product_integration.py -k 'numeric or quoted_date'
-python -m pytest -q -ra
-python tests/launcher_http_smoke.py
-sha256sum --quiet -c SOURCE_SHA256SUMS.txt
-```
+#31 at 741019de2dc49dcda2d9a2db9d8423a4f82e229f remains documentation only. #39 at 0321257e5768479c959d8cce873bb9425139d9ff and #40 at d67c0955a5451580626359b1d7089c6c0d711f47 share superseded product behavior. They are untouched. No recovery history or production readiness inferred.
 
-Set JOBINJA_TEST_CHROMIUM to the local executable. Run the eleven browser commands from .github/workflows/ci.yml, from browser_download_fixture through browser_product_integration, with RUNNER_TEMP set to an isolated directory and axe-core 4.10.3 installed under visual-tools. Synthetic screenshots stay outside Git. CI uses Node 22. Dependency consistency and syntax passed. No pip-audit executable was available, so advisory coverage is NOT VERIFIED. No dependency upgrade attempted.
+## Reproduction and limits
+
+Use Python 3.13 in a fresh environment. Install requirements-verification.txt and requirements-production.txt together, run python -m pip check and python scripts/check_demo_environment.py. Set JOBINJA_TEST_CHROMIUM to the isolated executable, leave live flags unset and run python -m pytest -q -ra. On the integrated #48 source tree c13766181d7f990e75a5d4a3e66f2d7202c2a966, Python 3.13.5 returned 484 passed, five external skips, zero failures in 162.90 seconds. Compilation, dashboard JS and shell syntax checks passed. Historical clean online installation and offline wheelhouse evidence is retained from the independent PRs. Current hosted workflow executes the native launcher smoke. The earlier offline wheelhouse run verified a Unicode path, separate working directory, reuse, loopback liveness and readiness, synthetic scan and XLSX, shutdown and same-port restart with an unrelated process preserved. Native Windows CI used --windows-launcher. Physical Explorer and keyboard interaction remain untested.
+
+Run all eleven browser commands and the operations smoke in .github/workflows/ci.yml with a disposable RUNNER_TEMP. The earlier independent #47 run completed all eleven suites. The retargeted #48 PR and post-merge main workflows passed Chromium, visual and axe gates. Final #49 evidence is recorded in its completion comment after the exact checkout and main checks succeed. Release scenarios covered authenticated filters and details at 1440, 768 and 375 pixels, failed scan retention, blocked blank scores and corrected CV restoration. Product integration covered revalidation, HR, exports and restart. The independent runs captured 109 visual views, Operations 27 and Workbench 49. Operations and Workbench checked 12 and 18 axe states respectively. All three reported zero measured findings and zero page errors. Automated Chromium evidence does not establish other browser or assistive technology acceptance.
+
+Historical Python pip-audit 2.10.1 reported zero known findings across 36 scanned packages. In an isolated npm project with exact n8n 2.50.21, npm audit --omit=dev --json reported 142 affected packages across 2,238 dependencies (32 critical, 66 high, 42 moderate, two low). Audit lock SHA-256 f2ba62fe58df1fc73d2d87c8e9d5b1f0e8193d76fa8fa19b91e2f175e0650f27. These counts include transitive effects and do not determine exploitability or tenant versions. The Flask application does not install this graph.
+
+The prior local n8n CLI imported a disposable copy using tests/release_n8n.py, isolated SQLite, synthetic bearer authentication and a loopback Flask stub. With the wait reduced to zero, HTTP 202 completed and 409 tracked completed, partial, verification_required and failed outcomes in two polls each. The running case stopped at 60 polls with poll_timeout. No scheduler or email node was enabled. This verifies workflow behavior only. The full optional npm install later failed while compiling the unrelated native Kafka dependency due to disk exhaustion. The CLI results do not certify a complete n8n distribution.
 
 ## Five genuine external skips
 
@@ -58,16 +67,8 @@ Run only in separately authorized isolated test environments with secrets suppli
 - Private original, one skip. Supply an authorized JOBINJA_TEST_PRIVATE_CV path for offline `python -m pytest -q tests/test_download_pipeline.py -k private_original_intake`. Synthetic text and image-only counterparts remain automatic.
 - Gemini and OpenAI adapter calls, one skip each. Set only the requested JOBINJA_TEST_LIVE_GEMINI or JOBINJA_TEST_LIVE_OPENAI flag to 1, plus the corresponding provider API key and JOBINJA_GEMINI_MODEL or JOBINJA_OPENAI_MODEL. Run `python -m pytest -q tests/test_gemini.py -k test_live`. These use synthetic input and require authorization for provider use.
 
-Owner review and merge only after exact-head Linux, Windows and Chromium checks. No production, employer or Railway operation is part of this PR. No claim of completion for subsequent priorities.
+Merge #49 only after exact-head Linux, Windows and Chromium checks. No production, employer or Railway operation is part of this PR. No claim of completion for subsequent priorities.
 
-## Runtime evidence
+## Owner gates
 
-VERIFIED · Offline launcher smoke passed from a disposable checkout of the tested commit with a local Linux wheelhouse at the checkout root. The initial attempt without that wheelhouse exited 1 after venv creation before readiness. Online dependency installation remains NOT VERIFIED. The offline run covered Unicode paths, unrelated process survival, loopback readiness, scan, XLSX, shutdown and same-port restart. Operations demo smoke passed.
-
-VERIFIED · Local Chromium download fixture 22 tests and employer fixture 11 tests. Product shell, résumé availability, HR acceptance, manual intake and release workflow passed, including synthetic retry, notes and restart. Visual harness captured 109 screenshots at eight viewport widths (320–1440 px), zero measured findings and zero page errors. It checks rendered Persian glyphs, focus, overflow and axe results. Local evidence directory was /tmp/eng-evidence, intentionally untracked. The optional executable n8n integration was not run.
-
-[Candidate CI](https://github.com/farazcodeX/JobInja/actions/runs/52617025023) tests the two executable commits. Use the PR checks for the final branch and merge checkout. A workflow in progress is NOT VERIFIED.
-
-VERIFIED · Native Windows job 162821578936 passed on a348b53. All eleven isolated Chromium scripts exited 0. Operations Center recorded 27 captures and 12 axe states with zero findings or page errors. Product integration confirmed revalidation, failed refresh, Excel and restart.
-
-HR Workbench: 49 captures, 18 axe states, 0 findings, 0 page errors
+The actual safe main integration sequence is #45 → consolidated #48 (including #47) → #49. Never merge #47 again or a dependent PR into its temporary prerequisite branch. The #48 merge 52434eb1f9a8d3bc78a4e4969b3dc0dda69b9ff2 is already in main and its post-merge workflow succeeded. Merge #49 only after verifying its new main base, normal merge ancestry, documentation-only diff, exact manifest, and fresh Linux, native Windows, Chromium and accessibility checks. Verify final main CI and record exact final main SHA, PR merge SHA and run links in the #49 completion comment. No squash, rebase or force-push. Separately authorize the private offline document, provider tests, employer session and duplicate intake, restricted HR shared-folder access and n8n tenant credential and scheduling checks. Keep deployment and verified independent encrypted recovery under separate owner control. No live acceptance follows from synthetic tests.
