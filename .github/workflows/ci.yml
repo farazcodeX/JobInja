@@ -11,13 +11,20 @@ jobs:
     env:
       PYTHONPATH: ${{ github.workspace }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - name: Verify source checksums and coverage
+        shell: bash
+        run: |
+          export LC_ALL=C
+          git ls-files -- . ':!SOURCE_SHA256SUMS.txt' ':!docs/design/JOBINJA_REFERENCE_DESIGN_GUIDE.md' ':!docs/design/reference-research/**' | sort > "$RUNNER_TEMP/governed"
+          cut -c67- SOURCE_SHA256SUMS.txt | sort | diff -u "$RUNNER_TEMP/governed" -
+          sha256sum --strict --quiet -c SOURCE_SHA256SUMS.txt
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
           cache: pip
           cache-dependency-path: requirements*.txt
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
       - run: python -m pip install -r requirements-verification.txt -r requirements-production.txt
@@ -54,7 +61,7 @@ jobs:
         run: python tests/browser_product_integration.py --chromium "$JOBINJA_TEST_CHROMIUM"
       - name: Preserve synthetic browser evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: synthetic-release-viewports
           path: |
@@ -72,8 +79,8 @@ jobs:
       PYTHONPATH: ${{ github.workspace }}
       PYTHONUTF8: '1'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
           cache: pip
