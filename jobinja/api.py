@@ -27,6 +27,7 @@ from werkzeug.exceptions import HTTPException
 
 from jobinja.postings import Catalog, identity
 from jobinja import operations
+from jobinja.provenance import deployment_identity
 from jobinja.hr import register_hr, Revisions
 from jobinja.workbench import register_workbench, approval_state, approved_postings
 from jobinja.collection import collect_and_report
@@ -41,7 +42,7 @@ from jobinja.health import (
 )
 from jobinja.jobinja_export import ExportBundle, load_bundle
 from jobinja.resume import MAX_RESUME_BYTES, resolve_archived_resume, validate_pdf_document
-from jobinja.private_directory import directory_writable, private_directory
+from jobinja.private_directory import directory_accessible, private_directory
 from jobinja.reporting import export_report
 from jobinja.publication import publish, publication_destination
 from jobinja.scans import ScanOutcome, ScanRuns, summarize_scan
@@ -525,13 +526,21 @@ def create_app(
     def liveness():
         return jsonify(status="alive")
 
+    @app.get("/api/system/provenance")
+    def system_provenance():
+        return jsonify(deployment_identity(demo=bool(app.config["DEMO_MODE"])))
+
     @app.get("/api/readiness")
     def readiness():
         # Optional external integrations never determine basic application liveness.
         scoped_records()
         catalog.read()
         workflow_store.entries()
-        ready = directory_writable(data_dir) and (not resume_root.exists() or directory_writable(resume_root))
+        runs.validate_snapshot()
+        revisions.read()
+        ready = (directory_accessible(data_dir) and not resume_root.is_symlink()
+                 and not resume_root.is_junction()
+                 and (not resume_root.exists() or directory_accessible(resume_root)))
         return jsonify(status="ready" if ready else "unavailable"), 200 if ready else 503
 
     @app.get("/api/dashboard")
@@ -999,9 +1008,9 @@ def create_app(
 
     @app.get("/api/system/health")
     def system_health():
-        data_ok = directory_writable(data_dir)
+        data_ok = directory_accessible(data_dir)
         resume_exists = resume_root.is_dir() and not resume_root.is_symlink() and not resume_root.is_junction()
-        resume_ok = directory_writable(resume_root) if resume_exists else False
+        resume_ok = directory_accessible(resume_root) if resume_exists else False
         if app.config["DEMO_MODE"]:
             return jsonify(mode="demo", services={
                 "flask": {"status": "available"},
@@ -1020,7 +1029,7 @@ def create_app(
         if app.config["HR_SHARE"]:
             try:
                 share = publication_destination(data_dir, Path(app.config["HR_SHARE"]), app.config["BROWSER_STATE"])
-                share_status = "requires_verification" if directory_writable(share) else "unavailable"
+                share_status = "requires_verification" if directory_accessible(share) else "unavailable"
             except (OSError, ValueError):
                 share_status = "unavailable"
         provider_configured = bool((gemini and os.getenv("GEMINI_API_KEY"))
@@ -1033,7 +1042,7 @@ def create_app(
                            "cv_archive": {"status": "available" if resume_ok else "unavailable" if resume_exists else "not_created"},
                            "evaluation_provider": {"status": "configured" if provider_configured else "not_configured",
                                "provider": "gemini" if gemini else "openai" if model else None,
-                               "model": gemini or model},
+                               "model": None},  # Do not echo arbitrary operator-supplied configuration.
                            "hr_rubric": {"status": rubric_status},
                            "browser_contract": {"status": browser_contract_status(contract)},
                            "browser_runtime": {"status": browser_runtime_status(

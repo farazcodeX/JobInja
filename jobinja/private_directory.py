@@ -146,7 +146,8 @@ def _verify_private_windows_directory(path: Path, sid: str) -> None:
 
 
 
-def private_directory(path: Path) -> Path:
+def private_directory(path: Path, *, create: bool = True) -> Path:
+    """Validate a private directory; observational callers must use create=False."""
     try:
         path = Path(os.path.abspath(os.fspath(path)))
         cursor = Path(path.anchor)
@@ -156,9 +157,9 @@ def private_directory(path: Path) -> Path:
                 raise PrivateDirectoryError("Use a private directory without redirected path components.")
         if os.name == "nt":
             sid = _windows_current_sid()
-            if not path.exists():
+            if create and not path.exists():
                 _create_private_windows_directory(path, sid)
-        else:
+        elif create:
             path.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = path.resolve(strict=True)
         if not path.is_dir():
@@ -185,4 +186,27 @@ def directory_writable(path: Path) -> bool:
             os.fsync(probe.fileno())
         return True
     except OSError:
+        return False
+
+
+def directory_accessible(path: Path) -> bool:
+    """Check existing directory permissions without creating a write-probe file.
+
+    This is metadata-only: success does not prove a future write will succeed.
+    Reject redirected components and known read-only filesystems.
+    """
+    try:
+        path = Path(os.path.abspath(os.fspath(path)))
+        cursor = Path(path.anchor)
+        for part in path.parts[1:]:
+            cursor /= part
+            if cursor.is_symlink() or cursor.is_junction():
+                return False
+        if not path.is_dir() or not os.access(path, os.R_OK | os.W_OK | os.X_OK):
+            return False
+        if hasattr(os, "statvfs") and getattr(os, "ST_RDONLY", 0):
+            if os.statvfs(path).f_flag & os.ST_RDONLY:
+                return False
+        return True
+    except (OSError, ValueError, RuntimeError):
         return False
