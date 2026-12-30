@@ -44,11 +44,11 @@ def test_employer_profile_requires_authentication_verification(tmp_path):
     assert employer_session_status(state) == "requires_verification"
 
 
-def test_backup_destination_is_actually_writable_and_private(tmp_path):
+def test_backup_destination_is_private_but_write_not_verified(tmp_path):
     assert backup_destination_status(None) == "not_configured"
     assert backup_destination_status(tmp_path / "missing") == "unavailable"
     backup = private_directory(tmp_path / "backup")
-    assert backup_destination_status(backup) == "available"
+    assert backup_destination_status(backup) == "requires_verification"
 
 
 def test_n8n_url_requires_https_and_still_needs_live_verification():
@@ -77,7 +77,11 @@ def test_health_paths_reject_redirected_parent_directories(tmp_path):
         "authenticated": {"role": "heading", "name": "Employer dashboard"},
     }), encoding="utf-8")
     alias = tmp_path / "alias"
-    alias.symlink_to(target, target_is_directory=True)
+    try:
+        alias.symlink_to(target, target_is_directory=True)
+    except OSError:
+        import pytest
+        pytest.skip("Symlink creation unavailable on this platform")
     assert browser_contract_status(alias / "contract.json") == "unavailable"
     assert backup_destination_status(alias) == "unavailable"
 

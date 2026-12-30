@@ -17,7 +17,7 @@ import pymupdf
 from jobinja.collection import CollectedApplication, collect_and_report
 from jobinja.evaluation import JobRubric, RubricApproval, EvaluationError, load_rubric_approvals, rubric_approval_reason
 from jobinja.reporting import export_report
-from jobinja.resume import MAX_MANUAL_RESUME_BYTES, resolve_archived_resume, validate_docx_archive, validate_pdf_document
+from jobinja.resume import MAX_MANUAL_RESUME_BYTES, archived_resume_digest, resolve_archived_resume, validate_docx_archive, validate_pdf_document
 from jobinja.storage import InvalidStore, Application, _lock_file, _reject_redirected_path, write_json
 from jobinja.postings import Posting, identity
 
@@ -178,11 +178,13 @@ def register_hr(app, catalog, store, resume_root, report_path, effective_records
                             job_description=job["description"] or None, applied_at=datetime.now(UTC))
             existing = next((r for r in scoped_records() if r.application.key == a.key), None)
             if existing:
-                if (existing.evaluation or existing.migration_conflict or existing.resume_conflict
+                if (existing.migration_conflict or existing.resume_conflict
+                        or (existing.evaluation and archived_resume_digest(existing.resume_path) != digest)
                         or existing.application.employer_id != a.employer_id
                         or resolve_archived_resume(resume_root, existing.resume_path)):
                     abort(409, "This resume already exists for the posting. Open the applicant to retry processing.")
-                # Interrupted archival: exact bytes/identity can repair the existing record.
+                # Only the original bytes can restore a missing or damaged archive.
+                # Preserve the saved application identity and any previous evaluation.
                 return process_manual(existing.application, ext, content), 200
             return process_manual(a, ext, content), 201
 
@@ -229,6 +231,9 @@ def register_hr(app, catalog, store, resume_root, report_path, effective_records
                         target.parent.mkdir(parents=True, exist_ok=True)
                         if not target.exists():
                             shutil.copyfile(source, target)
+                            if resolve_archived_resume(local, record.resume_path) is None:
+                                target.unlink()
+                                continue
                             archive.write(target, target.relative_to(book.parent).as_posix())
                 export_report(records, book, resume_root=local)
                 archive.write(book, book.name)

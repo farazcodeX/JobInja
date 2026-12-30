@@ -177,6 +177,14 @@ def test_received_download_retry_and_duplicate(tmp_path, monkeypatch):
     assert archive.read_bytes() == content and len(calls) == 1
     changed = original_pdf()  # new PDF ID, same extracted text, distinct original bytes
     assert changed != content
+    archive.write_bytes(b"synthetic archive corruption")
+    assert create_app(cfg).test_client().get(profile["resume_url"], headers=HEADERS).status_code == 404
+    assert submit(create_app(cfg).test_client(), changed)["status"] == "partial"
+    damaged, = JsonApplicationStore(cfg["DATA_DIR"] / "applications.json").records()
+    assert damaged.resume_conflict and damaged.evaluation == row.evaluation
+    assert archive.read_bytes() == b"synthetic archive corruption"
+    assert submit(create_app(cfg).test_client(), content)["status"] == "completed"
+    assert archive.read_bytes() == content and len(calls) == 1
     assert submit(create_app(cfg).test_client(), changed)["status"] == "partial"
     conflict, = JsonApplicationStore(cfg["DATA_DIR"] / "applications.json").records()
     assert conflict.resume_conflict and conflict.evaluation == row.evaluation

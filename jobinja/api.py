@@ -5,9 +5,11 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 import hashlib
+from io import BytesIO
 from hmac import compare_digest
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -27,6 +29,7 @@ from werkzeug.exceptions import HTTPException
 
 from jobinja.postings import Catalog, identity
 from jobinja import operations
+from jobinja.provenance import deployment_identity
 from jobinja.hr import register_hr, Revisions
 from jobinja.workbench import register_workbench, approval_state, approved_postings
 from jobinja.collection import collect_and_report
@@ -40,8 +43,8 @@ from jobinja.health import (
     employer_session_status, hr_rubric_status, n8n_status,
 )
 from jobinja.jobinja_export import ExportBundle, load_bundle
-from jobinja.resume import MAX_RESUME_BYTES, resolve_archived_resume, validate_pdf_document
-from jobinja.private_directory import directory_writable, private_directory
+from jobinja.resume import MAX_RESUME_BYTES, archived_resume_digest, resolve_archived_resume, validate_pdf_document
+from jobinja.private_directory import directory_accessible, private_directory
 from jobinja.reporting import export_report
 from jobinja.publication import publish, publication_destination
 from jobinja.scans import ScanOutcome, ScanRuns, summarize_scan
@@ -93,13 +96,24 @@ def create_app(
         EMPLOYER_ID=os.getenv("JOBINJA_EMPLOYER_ID"),
         LEGACY_EMPLOYER_ID=os.getenv("JOBINJA_LEGACY_EMPLOYER_ID"),
         GEMINI_MODEL=os.getenv("JOBINJA_GEMINI_MODEL"),
-        GEMINI_CACHE_MAX_ENTRIES=int(os.getenv("JOBINJA_GEMINI_CACHE_MAX_ENTRIES", "1000")),
+        GEMINI_CACHE_MAX_ENTRIES=os.getenv("JOBINJA_GEMINI_CACHE_MAX_ENTRIES", "1000"),
         OPENAI_MODEL=os.getenv("JOBINJA_OPENAI_MODEL"),
         BROWSER_AI_AUTHORIZED=os.getenv("JOBINJA_BROWSER_AI_AUTHORIZED") == "1",
         RUBRIC_APPROVALS=os.getenv("JOBINJA_RUBRIC_APPROVALS"),
     )
     if config:
         app.config.update(config)
+
+    if app.config["DEMO_MODE"]:
+        app.config["GEMINI_CACHE_MAX_ENTRIES"] = 1000
+    else:
+        raw_limit = app.config["GEMINI_CACHE_MAX_ENTRIES"]
+        try:
+            if type(raw_limit) not in (str, int) or int(raw_limit) < 0:
+                raise ValueError
+            app.config["GEMINI_CACHE_MAX_ENTRIES"] = int(raw_limit)
+        except ValueError:
+            raise RuntimeError("JOBINJA_GEMINI_CACHE_MAX_ENTRIES must be a nonnegative integer.") from None
 
     token = app.config["API_TOKEN"]
     if not app.config["DEMO_MODE"] and (not isinstance(token, str) or not token.strip()):
@@ -166,23 +180,18 @@ def create_app(
     reserved = {"rubric-revisions.json", "jobs.json", "demo-jobs.json", "applications.json", "demo-applications.json"}
     if not app.config["DEMO_MODE"]:
         reserved.update({"demo-scans.json", "demo-workflow.json"})
-    if any(app.config[k] in reserved for k in ("SCAN_STORE_NAME", "WORKFLOW_STORE_NAME")
-           if isinstance(app.config[k], str)):
-        raise RuntimeError("Reserved store filename.")
     scan_store_name = app.config["SCAN_STORE_NAME"]
-    if (not isinstance(scan_store_name, str) or Path(scan_store_name).name != scan_store_name
-            or "/" in scan_store_name or "\\" in scan_store_name
-            or not scan_store_name.endswith(".json")):
-        raise RuntimeError("SCAN_STORE_NAME must be a local JSON filename.")
+    workflow_store_name = app.config["WORKFLOW_STORE_NAME"]
+    for name in (scan_store_name, workflow_store_name):
+        if (not isinstance(name, str) or name.casefold() in reserved
+                or not re.fullmatch(r'[^/\\:<>"|?*\x00-\x1f]+\.json', name)
+                or re.match(r'(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9]) *\.', name)):
+            raise RuntimeError("Unsafe or reserved store filename. Use a local JSON filename.")
+    if workflow_store_name.casefold() == scan_store_name.casefold():
+        raise RuntimeError("Scan and workflow store filenames must be distinct.")
     runs = ScanRuns(
         data_dir / scan_store_name, source="demo" if app.config["DEMO_MODE"] else "real",
     )
-    workflow_store_name = app.config["WORKFLOW_STORE_NAME"]
-    if (not isinstance(workflow_store_name, str) or Path(workflow_store_name).name != workflow_store_name
-            or "/" in workflow_store_name or "\\" in workflow_store_name
-            or not workflow_store_name.endswith(".json")
-            or workflow_store_name in {"applications.json", scan_store_name}):
-        raise RuntimeError("WORKFLOW_STORE_NAME must be a local JSON filename.")
     workflow_store = JsonWorkflowStore(data_dir / workflow_store_name)
     # Validate mode isolation and recover any orphaned worker before serving requests.
     runs.history(limit=1)
@@ -525,13 +534,21 @@ def create_app(
     def liveness():
         return jsonify(status="alive")
 
+    @app.get("/api/system/provenance")
+    def system_provenance():
+        return jsonify(deployment_identity(demo=bool(app.config["DEMO_MODE"])))
+
     @app.get("/api/readiness")
     def readiness():
         # Optional external integrations never determine basic application liveness.
         scoped_records()
         catalog.read()
         workflow_store.entries()
-        ready = directory_writable(data_dir) and (not resume_root.exists() or directory_writable(resume_root))
+        runs.validate_snapshot()
+        revisions.read()
+        ready = (directory_accessible(data_dir) and not resume_root.is_symlink()
+                 and not resume_root.is_junction()
+                 and (not resume_root.exists() or directory_accessible(resume_root)))
         return jsonify(status="ready" if ready else "unavailable"), 200 if ready else 503
 
     @app.get("/api/dashboard")
@@ -999,9 +1016,9 @@ def create_app(
 
     @app.get("/api/system/health")
     def system_health():
-        data_ok = directory_writable(data_dir)
+        data_ok = directory_accessible(data_dir)
         resume_exists = resume_root.is_dir() and not resume_root.is_symlink() and not resume_root.is_junction()
-        resume_ok = directory_writable(resume_root) if resume_exists else False
+        resume_ok = directory_accessible(resume_root) if resume_exists else False
         if app.config["DEMO_MODE"]:
             return jsonify(mode="demo", services={
                 "flask": {"status": "available"},
@@ -1020,7 +1037,7 @@ def create_app(
         if app.config["HR_SHARE"]:
             try:
                 share = publication_destination(data_dir, Path(app.config["HR_SHARE"]), app.config["BROWSER_STATE"])
-                share_status = "requires_verification" if directory_writable(share) else "unavailable"
+                share_status = "requires_verification" if directory_accessible(share) else "unavailable"
             except (OSError, ValueError):
                 share_status = "unavailable"
         provider_configured = bool((gemini and os.getenv("GEMINI_API_KEY"))
@@ -1033,7 +1050,7 @@ def create_app(
                            "cv_archive": {"status": "available" if resume_ok else "unavailable" if resume_exists else "not_created"},
                            "evaluation_provider": {"status": "configured" if provider_configured else "not_configured",
                                "provider": "gemini" if gemini else "openai" if model else None,
-                               "model": gemini or model},
+                               "model": None},  # Do not echo arbitrary operator-supplied configuration.
                            "hr_rubric": {"status": rubric_status},
                            "browser_contract": {"status": browser_contract_status(contract)},
                            "browser_runtime": {"status": browser_runtime_status(
@@ -1052,6 +1069,15 @@ def create_app(
         if path is None:
             abort(404, "Resume not available.")
         try:
+            digest = archived_resume_digest(record.resume_path)
+            if digest is not None:
+                # Serve the verified bytes even if a concurrent writer replaces the path.
+                with path.open("rb") as source:
+                    content = source.read(MAX_RESUME_BYTES + 1)
+                if (not 0 < len(content) <= MAX_RESUME_BYTES
+                        or hashlib.sha256(content).hexdigest() != digest):
+                    abort(404, "Resume not available.")
+                return send_file(BytesIO(content), download_name=path.name, as_attachment=True, conditional=False)
             return send_file(path, as_attachment=True, conditional=False)
         except FileNotFoundError:
             abort(404, "Resume not available.")
