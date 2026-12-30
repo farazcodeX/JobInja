@@ -124,9 +124,9 @@ def main() -> int:
           checked_at:"2026-12-01T10:00:00Z",network_checked:false,python:[3,13,0],platform:"linux",packages:[],
           checks:[
             ["runtime","READY","runtime_supported"],["dependencies","READY","dependencies_match"],
-            ["storage","READY","private_writable"],["snapshots","READY","snapshot_valid"],
-            ["archive","READY","private_writable"],["pdf","READY","synthetic_pass"],
-            ["docx","READY","synthetic_pass"],["excel","READY","synthetic_pass"],
+            ["storage","READY","private_accessible"],["snapshots","READY","snapshot_valid"],
+            ["archive","READY","private_accessible"],["pdf","NOT_VERIFIED","document_probe_required"],
+            ["docx","NOT_VERIFIED","document_probe_required"],["excel","NOT_VERIFIED","document_probe_required"],
             ["browser","NOT_VERIFIED","browser_installed_unverified"],
             ...["employer","session","provider","rubric","approval","external_authorization",
               "share","n8n","backup","restore"].map(id=>[id,"DISABLED","demo_isolated"])

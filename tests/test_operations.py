@@ -43,8 +43,11 @@ def test_fresh_core_checks_are_actual_and_nonmutating(tmp_path, monkeypatch):
     before = snapshot(cfg["DATA_DIR"])
     with app.test_client() as client:
         checks = statuses(client.get("/api/operations", headers=AUTH))
-        for key in ("storage", "snapshots", "pdf", "docx", "excel"):
+        for key in ("storage", "snapshots"):
             assert checks[key]["state"] == "READY", checks[key]
+        for key in ("pdf", "docx", "excel"):
+            assert checks[key]["state"] == "NOT_VERIFIED"
+            assert checks[key]["reason"] == "document_probe_required"
         assert checks["archive"]["reason"] == "new_archive"
         assert checks["provider"]["state"] == "NOT_CONFIGURED"
         assert checks["n8n"]["state"] == "NOT_CONFIGURED"
@@ -94,7 +97,7 @@ def test_sanitized_export_excludes_seeded_sensitive_values(tmp_path, monkeypatch
         # A local subsystem exception must be reduced to a fixed result code.
         def fail(*args, **kwargs):
             raise OSError(markers[10])
-        monkeypatch.setattr(operations, "directory_writable", fail)
+        monkeypatch.setattr(operations, "directory_accessible", fail)
         for endpoint in ("/api/operations", "/api/operations/support"):
             response = client.get(endpoint, headers=headers)
             assert response.status_code == 200
@@ -213,11 +216,10 @@ def test_probe_timeout_and_failure_are_not_success(tmp_path, monkeypatch):
         assert not response.json["passed"] and "secret" not in response.get_data(as_text=True)
 
 
-def test_missing_dependency_and_probe_failure_classified(tmp_path, monkeypatch):
+def test_missing_document_dependency_classified(tmp_path, monkeypatch):
     app = create_app(settings(tmp_path))
     original = operations._installed
     monkeypatch.setattr(operations, "_installed", lambda name: None if name == "PyMuPDF" else original(name))
-    monkeypatch.setattr(operations, "_synthetic_probe", lambda kind: kind != "pdf")
     with app.test_client() as client:
         results = statuses(client.get("/api/operations", headers=AUTH))
         assert results["dependencies"]["reason"] == "dependencies_missing"

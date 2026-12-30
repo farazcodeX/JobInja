@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from jobinja.private_directory import directory_writable, private_directory
+from jobinja.private_directory import directory_accessible, private_directory
 
 
 def _redirected(path: Path) -> bool:
@@ -63,7 +63,7 @@ def employer_session_status(value: str | os.PathLike[str] | None) -> str:
             return "not_configured"
         if not profile.is_dir():
             return "unavailable"
-        private_directory(profile)
+        private_directory(profile, create=False)
     except (OSError, RuntimeError, ValueError):
         return "unavailable"
     # A profile on disk is not proof of an authenticated employer session.
@@ -77,10 +77,10 @@ def backup_destination_status(value: str | os.PathLike[str] | None) -> str:
     if _redirected(path) or not path.is_dir():
         return "unavailable"
     try:
-        private_directory(path)
+        private_directory(path, create=False)
     except (OSError, ValueError):
         return "unavailable"
-    return "available" if directory_writable(path) else "unavailable"
+    return "requires_verification" if directory_accessible(path) else "unavailable"
 
 
 def n8n_status(value: str | None) -> str:
