@@ -66,10 +66,14 @@ def main():
                             stages = re.findall(r"^\[(PASS|BLOCKED|WARNING)\] ([a-z_]+):", log, re.M)
                             raise RuntimeError(f"Demo exited before readiness ({process.returncode}), last checks {stages[-3:]}")
                         try:
-                            if get("/healthz") == {"status": "alive"}:
+                            # The worker may answer health before the supervisor reports readiness.
+                            # Wait for both before exercising the app or interrupting a fast restart.
+                            if (get("/healthz") == {"status": "alive"}
+                                    and b"Application ready at" in (root / "server.log").read_bytes()):
                                 break
                         except OSError:
-                            time.sleep(.25)
+                            pass
+                        time.sleep(.25)
                     else:
                         raise RuntimeError("Demo startup timeout.")
                     if restarting:
