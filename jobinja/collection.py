@@ -5,7 +5,6 @@ from dataclasses import dataclass
 import hashlib
 import json
 import os
-import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -13,7 +12,7 @@ from jobinja.evaluation import AuthorizationChanged, evaluation_scope, Evaluatio
 from jobinja.intake_errors import EmployerAuthenticationRequired, ResumeDownloadError
 from jobinja.publication import PublicationError, file_digest, publish
 from jobinja.reporting import export_cv_csv, export_report
-from jobinja.resume import MAX_RESUME_BYTES, ExtractionStatus, extract_resume, resolve_archived_resume
+from jobinja.resume import MAX_RESUME_BYTES, ExtractionStatus, archived_resume_digest, extract_resume, resolve_archived_resume
 from jobinja.storage import Application, ApplicationRecord, Checkpoint, JsonApplicationStore, ProcessingIssue, _reject_redirected_path
 
 
@@ -112,9 +111,7 @@ def _process_items(items, run, resume_root, provider, require_current_source,
         active = resolve_archived_resume(resume_root, record.resume_path)
         reuse = False
         if item.reuse_verified_original and active and record.review_issue is None:
-            archived_digest = active.stem.rpartition("-")[2]
-            reuse = bool(re.fullmatch(r"[a-f0-9]{64}", archived_digest)
-                         and file_digest(active) == archived_digest)
+            reuse = archived_resume_digest(record.resume_path) is not None
             if reuse and reused is not None:
                 reused.add(key)
         if (skip_completed_downloads and not item.reuse_verified_original
@@ -141,7 +138,9 @@ def _process_items(items, run, resume_root, provider, require_current_source,
             digest = None
             try:
                 digest = item.resume_digest()
-                changed = file_digest(active) != digest if active is not None else None
+                expected = archived_resume_digest(record.resume_path)
+                changed = (expected != digest if expected is not None
+                           else file_digest(active) != digest if active is not None else None)
             except OSError:
                 if require_current_source:
                     raise
@@ -188,14 +187,6 @@ def _process_items(items, run, resume_root, provider, require_current_source,
             active = resolve_archived_resume(resume_root, record.resume_path)
             if active is None:
                 run.flag(key, ProcessingIssue(status="failed", reason="The original resume is unavailable. Restore it before evaluation."))
-                continue
-            _, separator, archived_digest = active.stem.rpartition("-")
-            try:
-                if separator and re.fullmatch(r"[a-f0-9]{64}", archived_digest) and file_digest(active) != archived_digest:
-                    run.set_resume_conflict(key, True)
-                    continue
-            except OSError:
-                run.flag(key, ProcessingIssue(status="failed", reason="The original resume could not be verified. Restore it before evaluation."))
                 continue
             def check():
                 return evaluation_authorizer(record, rubric, provider) if evaluation_authorizer else None

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from enum import StrEnum
+import hashlib
 import os
 from pathlib import Path, PureWindowsPath
 import re
@@ -169,6 +170,14 @@ def extract_resume(path: str | Path, *, min_text_characters: int = 40) -> Extrac
     return ExtractionResult(ExtractionStatus.EXTRACTED, text=text)
 
 
+def archived_resume_digest(resume_path: str | None) -> str | None:
+    """Legacy names may have no content digest."""
+    if not isinstance(resume_path, str):
+        return None
+    _, separator, digest = PureWindowsPath(resume_path).stem.rpartition("-")
+    return digest if separator and re.fullmatch(r"[a-f0-9]{64}", digest) else None
+
+
 def resolve_archived_resume(root: Path, resume_path: str | None) -> Path | None:
     """Resolve a readable archive-relative regular file without following links."""
     if not isinstance(resume_path, str) or not resume_path or "\\" in resume_path or "\x00" in resume_path:
@@ -200,11 +209,19 @@ def resolve_archived_resume(root: Path, resume_path: str | None) -> Path | None:
                 return None
 
         path = candidate.resolve(strict=True)
+        metadata = path.stat(follow_symlinks=False)
         if (
             path.is_relative_to(root)
-            and stat.S_ISREG(path.stat(follow_symlinks=False).st_mode)
+            and stat.S_ISREG(metadata.st_mode)
             and os.access(path, os.R_OK)
         ):
+            digest = archived_resume_digest(resume_path)
+            if digest is not None:
+                if not 0 < metadata.st_size <= MAX_RESUME_BYTES:
+                    return None
+                with path.open("rb") as source:
+                    if hashlib.file_digest(source, "sha256").hexdigest() != digest:
+                        return None
             return path
     except (OSError, RuntimeError, ValueError):
         return None
