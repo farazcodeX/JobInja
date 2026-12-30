@@ -22,7 +22,7 @@ from jobinja.health import (
     _redirected, browser_contract_status, browser_runtime_status,
     employer_session_status, n8n_status,
 )
-from jobinja.private_directory import directory_writable, private_directory
+from jobinja.private_directory import directory_accessible, private_directory
 from jobinja.publication import publication_destination
 
 MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
@@ -59,8 +59,8 @@ CHECKS = {
 REASONS = frozenset({
     "runtime_supported", "runtime_non_target", "runtime_unsupported",
     "dependencies_match", "dependencies_missing", "dependencies_mismatch",
-    "private_writable", "unsafe_or_unwritable", "new_archive", "snapshot_valid",
-    "snapshot_invalid", "snapshot_limit", "synthetic_pass", "synthetic_failed",
+    "private_accessible", "unsafe_or_unwritable", "new_archive", "snapshot_valid",
+    "snapshot_invalid", "snapshot_limit", "document_probe_required", "document_dependency_missing",
     "browser_dependency_missing", "browser_path_invalid", "browser_not_selected",
     "browser_installed_unverified", "browser_channel_unverified", "browser_missing",
     "contract_valid_unverified", "contract_invalid", "manifest_unverified", "employer_missing", "manual_only",
@@ -114,39 +114,14 @@ def _safe_file(path: Path, *, optional: bool = True) -> bool:
     return True
 
 
-def _private_existing(path: Path, *, write_probe: bool) -> bool:
+def _private_existing(path: Path) -> bool:
     # Do not let private_directory() create a missing directory for a check.
     try:
         if _redirected(path) or not path.is_dir():
             return False
-        private_directory(path)
-        return directory_writable(path) if write_probe else os.access(path, os.W_OK)
+        private_directory(path, create=False)
+        return directory_accessible(path)
     except (OSError, ValueError, RuntimeError):
-        return False
-
-
-def _synthetic_probe(kind: str) -> bool:
-    """Small, disposable document/workbook probes; no application/archive data."""
-    try:
-        from jobinja.resume import extract_resume, ExtractionStatus
-        from jobinja.demo import _write_resume
-        from jobinja.reporting import export_report
-        from openpyxl import load_workbook
-        with tempfile.TemporaryDirectory(prefix="jobinja-ops-") as directory:
-            root = Path(directory)
-            if kind == "excel":
-                output = export_report([], root / "probe.xlsx", resume_root=root)
-                book = load_workbook(output, read_only=True)
-                try:
-                    return book.active.max_row == 1 and bool(book.active["A1"].value)
-                finally:
-                    book.close()
-            target = root / ("probe." + kind)
-            sample = "Synthetic readiness check with a local document and sufficient text."
-            _write_resume(target, sample)
-            extraction = extract_resume(target)
-            return extraction.status == ExtractionStatus.EXTRACTED and sample in extraction.text
-    except Exception:
         return False
 
 
@@ -227,9 +202,9 @@ def report(config: dict, data_dir: Path, *, store_paths: tuple[Path, ...],
     else:
         add("dependencies", "READY", "dependencies_match")
 
-    storage_ok = _private_existing(data_dir, write_probe=True)
+    storage_ok = _private_existing(data_dir)
     add("storage", "READY" if storage_ok else "BLOCKED",
-        "private_writable" if storage_ok else "unsafe_or_unwritable")
+        "private_accessible" if storage_ok else "unsafe_or_unwritable")
     try:
         if not storage_ok:
             raise ValueError("Storage unavailable")
@@ -250,10 +225,13 @@ def report(config: dict, data_dir: Path, *, store_paths: tuple[Path, ...],
     else:
         # The archive is inside the verified private data root; it need not have
         # an independent ACL. Reject redirects and probe the actual subdirectory.
-        local("archive", lambda: not _redirected(archive) and directory_writable(archive),
-              "private_writable", "unsafe_or_unwritable")
-    for kind in ("pdf", "docx", "excel"):
-        local(kind, lambda kind=kind: _synthetic_probe(kind), "synthetic_pass", "synthetic_failed")
+        local("archive", lambda: not _redirected(archive) and directory_accessible(archive),
+              "private_accessible", "unsafe_or_unwritable")
+    # GET diagnostics never create synthetic documents or write a probe file.
+    # The explicitly confirmed isolated demo probe verifies these behaviors.
+    for kind, package in (("pdf", "PyMuPDF"), ("docx", "python-docx"), ("excel", "openpyxl")):
+        add(kind, "NOT_VERIFIED" if installed[package] else "BLOCKED",
+            "document_probe_required" if installed[package] else "document_dependency_missing")
     add("browser", *inspect_browser(os.getenv("JOBINJA_CHROMIUM") or None,
                                     os.getenv("JOBINJA_BROWSER_CHANNEL") or None))
 
@@ -342,7 +320,7 @@ def report(config: dict, data_dir: Path, *, store_paths: tuple[Path, ...],
             try:
                 target = publication_destination(data_dir, Path(share), config.get("BROWSER_STATE"))
                 # No temporary write to a configured shared destination.
-                valid = os.access(target, os.W_OK)
+                valid = directory_accessible(target)
             except Exception:
                 valid = False
             add("share", "NOT_VERIFIED" if valid else "BLOCKED",
@@ -357,7 +335,7 @@ def report(config: dict, data_dir: Path, *, store_paths: tuple[Path, ...],
         else:
             try:
                 target = publication_destination(data_dir, Path(backup), config.get("BROWSER_STATE"))
-                valid = _private_existing(target, write_probe=False)
+                valid = _private_existing(target)
             except Exception:
                 valid = False
             add("backup", "NOT_VERIFIED" if valid else "BLOCKED",
