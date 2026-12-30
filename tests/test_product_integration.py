@@ -8,6 +8,7 @@ from openpyxl import load_workbook
 import pytest
 
 from jobinja.api import create_app
+from jobinja.evaluation import JobRubric, RubricApproval, rubric_approval_reason
 from jobinja.storage import Application, InvalidStore, JsonApplicationStore, write_json
 from jobinja import openai_provider
 from test_manual_intake import AUTH, HR, SyntheticProvider, TEXT, documents, settings
@@ -73,7 +74,9 @@ def assert_score_hidden(client, ids):
 
 
 @pytest.mark.parametrize("condition", ["missing", "corrupt", "expired", "revoked", "future",
-    "employer_id", "job_id", "version", "fingerprint", "provider", "model", "timezone", "expiry_order", "legacy", "missing_timestamp", "duplicate_field"])
+    "employer_id", "job_id", "version", "fingerprint", "provider", "model", "timezone", "numeric_date", "quoted_date", "numeric_expiry",
+    "numeric_revocation", "expiry_order", "legacy", "missing_timestamp", "duplicate_field",
+    "float_timestamp", "bool_timestamp", "epoch_string", "malformed_offset"])
 def test_invalid_approval_never_calls_provider_and_score_is_hidden(tmp_path, monkeypatch, condition):
     config = settings(tmp_path)
     SyntheticProvider.calls = 0
@@ -105,6 +108,22 @@ def test_invalid_approval_never_calls_provider_and_score_is_hidden(tmp_path, mon
                 row["approved_at"] = (datetime.now(UTC)+timedelta(hours=1)).isoformat()
             elif condition == "timezone":
                 row["approved_at"] = "2026-01-01T10:00:00"
+            elif condition in ("numeric_date", "quoted_date"):
+                # A future compact calendar date must never become seconds since 1970.
+                future = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y%m%d")
+                row["approved_at"] = int(future) if condition == "numeric_date" else future
+            elif condition == "float_timestamp":
+                row["approved_at"] = datetime.now(UTC).timestamp() - 3600.5
+            elif condition == "bool_timestamp":
+                row["approved_at"] = True
+            elif condition == "epoch_string":
+                row["approved_at"] = str(int(datetime.now(UTC).timestamp()) - 3600)
+            elif condition == "malformed_offset":
+                row["approved_at"] = "2026-01-01T10:00:00+25:00"
+            elif condition == "numeric_expiry":
+                row["expires_at"] = int((datetime.now(UTC) + timedelta(days=1)).timestamp())
+            elif condition == "numeric_revocation":
+                row["revoked_at"] = str(int(datetime.now(UTC).timestamp()))
             elif condition == "expiry_order":
                 row["expires_at"] = row["approved_at"]
             else:
@@ -121,6 +140,32 @@ def test_invalid_approval_never_calls_provider_and_score_is_hidden(tmp_path, mon
         assert response.status_code == 201 and response.json["evaluation_status"] == "blocked"
         assert SyntheticProvider.calls == 1
         assert_score_hidden(client, [original.json["application_id"], response.json["application_id"]])
+
+
+
+def test_approval_effective_expiry_and_revocation_at_exact_boundaries():
+    rubric = JobRubric(job_id="synthetic", version="v1", description="Reporting",
+                       criteria=[{"id": "work", "requirement": "Reporting", "weight": 100}])
+    key = ("synthetic", rubric.job_id, rubric.version, rubric.fingerprint, "openai", "fixture")
+    fields = dict(zip(("employer_id", "job_id", "version", "fingerprint", "provider", "model"), key))
+    fields.update(approved_by="Synthetic HR", approved_at="2026-01-01T13:30:00+03:30",
+                  expires_at="2026-01-01T11:00:00Z")
+    approval = RubricApproval.model_validate(fields)
+    effective = datetime(2026, 1, 1, 10, tzinfo=UTC)
+    expiry = effective + timedelta(hours=1)
+    tick = timedelta(microseconds=1)
+
+    def reason(at, item=approval):
+        return rubric_approval_reason([rubric], employer_id=key[0], provider=key[4], model=key[5],
+                                      approvals={key: item}, now=at)
+
+    assert "not yet effective" in reason(effective - tick)
+    assert reason(effective) is None
+    assert reason(expiry - tick) is None
+    assert "expired" in reason(expiry)
+    revoked = RubricApproval.model_validate(fields | {"revoked_at": "2026-01-01T13:30:00+03:30"})
+    assert "revoked" in reason(effective, revoked)
+    assert "revoked" in reason(effective + tick, revoked)
 
 
 def test_registry_revoked_inside_provider_does_not_save_or_send_second_cv(tmp_path, monkeypatch):
@@ -560,4 +605,51 @@ def test_persian_pdf_preserves_word_order_through_review_and_evaluation(tmp_path
     with create_app(config).test_client() as client:
         review = client.get("/api/hr/review/" + identifier, headers=AUTH).json
         assert review["extracted_text"] == received[0]
+        assert client.get("/api/resumes/" + identifier, headers=AUTH).data == content
+
+
+@pytest.mark.parametrize("filename,declared", [
+    ("resume.pdf", "text/html"),
+    ("resume.docx", "application/pdf"),
+])
+def test_conflicting_resume_media_type_is_rejected_before_storage(tmp_path, monkeypatch, filename, declared):
+    config = settings(tmp_path)
+    monkeypatch.setattr(openai_provider, "OpenAIEvaluationProvider", SyntheticProvider)
+    SyntheticProvider.calls = 0
+    with create_app(config).test_client() as client:
+        key, approval = local_setup(client)
+        install_approval(config, approval)
+        content = documents()[filename]
+
+        def submit(media_type, payload=content, name="=Synthetic candidate"):
+            return client.post(f"/api/jobs/{key}/applicants", headers=AUTH,
+                               data={"name": name, "resume": (BytesIO(payload), filename, media_type)})
+
+        assert submit(declared).status_code == 400
+        assert not client.get("/api/applications", headers=AUTH).json["applications"]
+        assert not list((config["DATA_DIR"] / "resumes").glob("*.*"))
+        assert SyntheticProvider.calls == 0
+        original = submit("application/octet-stream")
+        assert original.status_code == 201 and original.json["evaluation_status"] == "completed"
+        assert SyntheticProvider.calls == 1
+        identifier = original.json["application_id"]
+        store = JsonApplicationStore(config["DATA_DIR"] / "applications.json")
+        records = store.records()
+        other_filename = "resume.docx" if filename.endswith(".pdf") else "resume.pdf"
+        other_content = documents()[other_filename]
+        correct_mime = ("application/pdf" if filename.endswith(".pdf") else
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+
+        assert submit(declared, name="Invalid replacement").status_code == 400
+        assert submit(correct_mime, payload=other_content).status_code == 400
+        assert store.records() == records
+        assert client.get("/api/resumes/" + identifier, headers=AUTH).data == content
+        assert SyntheticProvider.calls == 1
+
+        # A correctly declared new upload still cannot bypass an invalid approval.
+        install_approval(config, approval | {"approved_at": 20271231})
+        response = upload(client, key, other_filename, other_content)
+        assert response.status_code == 201 and response.json["evaluation_status"] == "blocked"
+        assert SyntheticProvider.calls == 1
+        assert_score_hidden(client, [identifier, response.json["application_id"]])
         assert client.get("/api/resumes/" + identifier, headers=AUTH).data == content

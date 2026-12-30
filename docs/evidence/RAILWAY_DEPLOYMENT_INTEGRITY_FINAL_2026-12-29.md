@@ -34,3 +34,13 @@ References: [Railway Git variables](https://docs.railway.com/variables/reference
 ## Review
 
 Review only on the dedicated feature branch; no merge or deployment action is included. Verify both jobs and exact checkout context. Existing manual CV validation and Persian regression work remains separate. Account-specific audit is retained privately.
+
+## 30 December synchronization
+
+The PR candidate integrates reviewed main `f4d04c2e35b9a28c1d218ab5fcdc9f346170c45a` (including PRs #43 and #46) and preserves the original provenance and diagnostic changes. The overlapping browser fixture combines asynchronous revalidation coverage with the updated read-only diagnostic vocabulary. The checksum conflict is resolved by recalculating the complete existing manifest inventory, including both branches' additions. No application changes from the reviewed main were discarded.
+
+The CI workflow updates checkout to v5, setup-python to v6, setup-node to v5, and upload-artifact to v6, whose official action metadata specifies Node 24. Checkout no longer persists Git credentials. Repository token permissions remain contents:read; no deployment commands, production secrets or provider credentials are installed. Compatibility must be established by the exact published head's complete Linux and Windows CI, not historical runs.
+
+The infrastructure connection, source trigger, runtime source and data recovery remain independently gated. Provider metadata confirms an existing production service bound to the repository and main, but does not prove an enabled trigger or the application's active persistence root. No backup or restore is claimed. The deployed revision predates the backup utility; its compatible live locks, root, other writers and private independent destination must be verified before an approved capture. No production operations are authorized by this document.
+
+Review-ready engineering and production-release authorization are distinct. Owner review/merge, exact post-merge CI, integration verification, independently verified recovery and explicit production-action approval are required before rollout. The account-level report remains private.
