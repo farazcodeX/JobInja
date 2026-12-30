@@ -653,3 +653,82 @@ def test_conflicting_resume_media_type_is_rejected_before_storage(tmp_path, monk
         assert SyntheticProvider.calls == 1
         assert_score_hidden(client, [identifier, response.json["application_id"]])
         assert client.get("/api/resumes/" + identifier, headers=AUTH).data == content
+
+
+@pytest.mark.parametrize("filename", ["resume.pdf", "resume.docx"])
+def test_digest_bound_archive_damage_is_not_downloadable_or_exportable_and_can_be_repaired(
+    tmp_path, monkeypatch, filename
+):
+    config = settings(tmp_path)
+    monkeypatch.setattr(openai_provider, "OpenAIEvaluationProvider", SyntheticProvider)
+    SyntheticProvider.calls = 0
+    content = documents()[filename]
+    with create_app(config).test_client() as client:
+        key, approval = local_setup(client)
+        install_approval(config, approval)
+        first = upload(client, key, filename, content)
+        assert first.status_code == 201 and first.json["evaluation_status"] == "completed"
+        identifier = first.json["application_id"]
+        store = JsonApplicationStore(config["DATA_DIR"] / "applications.json")
+        original, = store.records()
+        archive = config["DATA_DIR"] / "resumes" / original.resume_path
+        assert archive.read_bytes() == content and SyntheticProvider.calls == 1
+
+    archive.write_bytes(content + b"\nsynthetic corruption")
+    with create_app(config).test_client() as client:
+        detail = client.get(f"/api/applications/{identifier}", headers=AUTH).json
+        assert not detail["resume_available"] and detail["resume_url"] is None
+        assert client.get(f"/api/resumes/{identifier}", headers=AUTH).status_code == 404
+        assert not client.get("/api/applications", headers=AUTH).json["applications"][0]["resume_available"]
+        assert not client.get("/api/hr/queue?view=all", headers=AUTH).json["applications"][0]["resume_available"]
+        book = load_workbook(BytesIO(client.get("/api/export", headers=AUTH).data))
+        try:
+            assert book.active["C2"].hyperlink is None and book.active.max_row == 2
+        finally:
+            book.close()
+        with ZipFile(BytesIO(client.get("/api/export/bundle", headers=AUTH).data)) as bundle:
+            assert bundle.namelist() == ["report.xlsx"]
+            book = load_workbook(BytesIO(bundle.read("report.xlsx")))
+            try:
+                assert book.active["C2"].hyperlink is None
+            finally:
+                book.close()
+        assert store.records() == (original,)
+        assert SyntheticProvider.calls == 1
+        restored = upload(client, key, filename, content)
+        assert restored.status_code == 200 and restored.json["application_id"] == identifier
+        assert archive.read_bytes() == content and SyntheticProvider.calls == 1
+        assert client.get(f"/api/resumes/{identifier}", headers=AUTH).data == content
+        repaired, = store.records()
+        assert repaired.application == original.application
+        assert repaired.evaluation == original.evaluation and repaired.extracted_text == original.extracted_text
+        assert upload(client, key, filename, content).status_code == 409
+
+
+def test_factory_ignores_external_cache_config_in_demo_and_rejects_malformed_real_config(tmp_path, monkeypatch):
+    from jobinja.demo import create_demo_app
+
+    sentinel = "synthetic-invalid-private-config"
+    monkeypatch.setenv("JOBINJA_GEMINI_CACHE_MAX_ENTRIES", sentinel)
+    with pytest.raises(RuntimeError, match="JOBINJA_GEMINI_CACHE_MAX_ENTRIES") as error:
+        create_app(settings(tmp_path))
+    assert sentinel not in str(error.value)
+    with create_app(settings(tmp_path) | {"GEMINI_CACHE_MAX_ENTRIES": 10}).test_client() as client:
+        assert client.get("/api/readiness", headers=AUTH).status_code == 200
+    with create_demo_app(tmp_path / "demo").test_client() as client:
+        assert client.get("/api/readiness").status_code == 200
+        assert client.get("/api/dashboard").json["total_applications"] == 2
+
+
+@pytest.mark.parametrize("overrides", [
+    {"SCAN_STORE_NAME": "Applications.json"},
+    {"WORKFLOW_STORE_NAME": "Jobs.json"},
+    {"SCAN_STORE_NAME": "history.json", "WORKFLOW_STORE_NAME": "History.json"},
+    {"SCAN_STORE_NAME": "NUL.json"},
+    {"WORKFLOW_STORE_NAME": "notes:secret.json"},
+])
+def test_factory_rejects_portably_unsafe_snapshot_names_before_writes(tmp_path, overrides):
+    config = settings(tmp_path) | overrides
+    with pytest.raises(RuntimeError, match="store|STORE"):
+        create_app(config)
+    assert not list(config["DATA_DIR"].glob("*.json"))
