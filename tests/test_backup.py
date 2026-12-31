@@ -212,3 +212,64 @@ def test_restore_never_targets_configured_live_root(tmp_path, monkeypatch):
     with pytest.raises(BackupError, match="outside the live data directory"):
         restore_backup(tmp_path / "nonexistent.zip", live / "restore")
     assert not live.exists()
+
+
+@pytest.mark.parametrize("excluded_only", [False, True])
+def test_backup_refuses_unexplained_empty_inventory(tmp_path, excluded_only):
+    data = tmp_path / "source"
+    data.mkdir()
+    if excluded_only:
+        (data / ".env").write_text("synthetic-secret", encoding="utf-8")
+    destination = tmp_path / "backup"
+    with pytest.raises(BackupError, match="empty persistent-data inventory"):
+        create_backup(data, destination)
+    assert not list(destination.iterdir())
+
+
+def test_backup_refuses_unreadable_subtree_even_with_other_files(tmp_path, monkeypatch):
+    import jobinja.backup as backup
+
+    data = tmp_path / "source"
+    data.mkdir()
+    (data / "applications.json").write_text('{"version":2,"records":[]}', encoding="utf-8")
+    (data / "resumes").mkdir()
+    walk = backup.os.walk
+
+    def incomplete_walk(path, *, topdown, followlinks, onerror=None):
+        for current, dirs, files in walk(path, topdown=topdown, followlinks=followlinks):
+            if Path(current).name == "resumes":
+                if onerror is not None:
+                    onerror(PermissionError("synthetic denied directory"))
+                continue
+            yield current, dirs, files
+
+    monkeypatch.setattr(backup.os, "walk", incomplete_walk)
+    destination = tmp_path / "backup"
+    with pytest.raises(BackupError, match="inventory could not be enumerated"):
+        create_backup(data, destination)
+    assert not list(destination.iterdir())
+
+
+def test_verify_rejects_empty_manifest_even_with_valid_sidecar(tmp_path):
+    archive = tmp_path / "backup.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("backup-manifest.json", json.dumps({"schema_version": 1, "files": []}))
+        bundle.writestr("backup-metadata.json", json.dumps({"file_count": 0}))
+    _sidecar(archive)
+    with pytest.raises(BackupError, match="empty persistent-data inventory"):
+        verify_backup(archive)
+    with pytest.raises(BackupError, match="empty persistent-data inventory"):
+        restore_backup(archive, tmp_path / "restore")
+    assert not (tmp_path / "restore").exists()
+
+
+def test_explicit_empty_application_store_is_valid_payload(tmp_path):
+    data = tmp_path / "source"
+    data.mkdir()
+    payload = b'{"version":2,"records":[]}'
+    (data / "applications.json").write_bytes(payload)
+    archive = Path(create_backup(data, tmp_path / "backup")["archive_path"])
+    assert verify_backup(archive)["file_count"] == 1
+    target = tmp_path / "restore"
+    restore_backup(archive, target)
+    assert (target / "applications.json").read_bytes() == payload
