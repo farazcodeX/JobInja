@@ -1,6 +1,6 @@
 # Portable authorized JobInja intake
 
-**Cloud gate:** OWNER_AUTHENTICATION_REQUIRED. No further automated Cloud login attempts.
+**Cloud gate:** CLOUD_OWNER_AUTHENTICATION_REQUIRED. No further automated Cloud login attempts.
 **Production gate:** PRODUCTION_ACTIVATION_NOT_AUTHORIZED. Both exports are inactive;
 no schedule or email is enabled by this intake workflow.
 
@@ -19,7 +19,7 @@ Request body (synthetic placeholders; use a real synthetic PDF generated below):
 ```json
 {"employer_id":"synthetic-employer","job_id":"p1","application_id":"a1","candidate_name":"Synthetic applicant","job_title":"Synthetic reporting","filename":"synthetic.pdf","resume_base64":"BASE64_OF_SYNTHETIC_PDF"}
 ```
-Optional `applied_at` is an ISO 8601 date/time accepted by the application.
+Optional `applied_at` is an ISO 8601 date/time string with a date and time separated by T. The server validates the date, field lengths, control characters, filename and canonical Base64 before creating any run. The server also rejects malformed PDF/DOCX structures before registering an applicant; full extraction and archive validation remain in the serialized worker.
 Only PDF/DOCX; JSON original limit 8 MiB (approximately 11.2 MiB encoded) to leave
 room for common webhook limits. Larger originals use the existing protected
 multipart handoff (20 MiB), not arbitrary URLs or filesystem paths.
@@ -40,7 +40,7 @@ Response examples (run ID shown is illustrative):
 - 503 retry_required, submission_unconfirmed (transport/API failure or unexpected receipt)
 - 503 rejected, owner_configuration_required (export default, fails closed)
 - 502 rejected, backend_authentication (review backend credential binding)
-- Missing/wrong incoming credential is rejected by n8n before the workflow runs.
+- Missing/wrong incoming credential is rejected by n8n before the workflow runs. Malformed raw JSON is rejected by the n8n 2.50.23 HTTP parser (422), distinct from the workflow's validated-payload 400. Direct Flask malformed JSON is 400.
 
 A 202 is **not** a successful evaluation. The asynchronous worker's durable status is
 available through the authorized JobInja status API and HR interface. After receipt,
@@ -118,7 +118,7 @@ exported JavaScript under Node and the real Flask intake, storage, approvals,
 synthetic provider transport, profile and Excel pipeline; that is not itself
 an n8n runtime execution. CI includes the same tests on native Windows and Linux.
 
-### Local runtime acceptance (2026-12-31)
+### Historical local runtime acceptance (2026-12-31, before PR #51 synchronization)
 
 An isolated n8n **2.50.23** npm runtime with Node.js 24.24.0 imported the
 inactive export, then re-exported identical nodes, connections, settings and
@@ -144,6 +144,10 @@ PYTHONPATH=. python tests/n8n_portable_runtime.py --n8n /path/to/n8n
 The script creates a disposable workspace with separate synthetic credentials,
 HTTPS on loopback, import/export comparison and real webhook/terminal checks.
 Do not run it against an owner tenant or a production n8n installation.
-The broader focused Linux regression was 104 passed, 1 explicit skip,
-8 deselected (live/browser selection); Windows acceptance is recorded only
-when final-head CI completes. No Cloud tenant execution or production activation.
+Historical focused Linux regression: 104 passed, 1 explicit skip, 8 deselected. See the current PR evidence for integrated-head tests; historical results do not establish combined acceptance. No Cloud tenant execution or production activation. The expanded runtime harness exercises malformed JSON, oversize and malformed originals, worker failure/retry, transient timeout/retry, concurrent duplication, and invalid/expired/revoked approval. It checks exact backend run IDs and terminal execution metadata, not merely submission receipts.
+
+The refreshed disposable npm registry installation for this sprint returned latest/release-v2 2.50.23 (stable tag 2.49.9). Its npm audit identified 141 affected dependency entries: 2 low, 38 moderate, 69 high, 32 critical, including a direct n8n high-severity dependency-chain finding and transitive AWS SDK entries. npm suggested 2.50.11, a downgrade, not a verified safe upgrade. No patched compatible upgrade was demonstrated. Keep this isolated runtime test-only; no inference is made about n8n Cloud.
+
+### Synchronized runtime replay (2026-12-31)
+
+Genuine disposable n8n 2.50.23 replay exited 0 after importing/exporting four identical governed structures (nodes, connections, settings, inactive flag). Observed missing/wrong auth 403, invalid encoding/missing field 400, posting mismatch 403, malformed raw JSON 422, oversize 413, malformed original 400, valid/redelivery/worker retry/transient retry 202, concurrent duplicate 409, timeout/unavailability 503, and three approval-blocked 202 receipts with partial terminal outcomes. n8n persisted 12 successful handled executions and four intentional errors (three approval blocks plus worker failure); four synthetic records and exactly one synthetic provider call. The expected TLS disconnect traceback during the deliberate timeout was confined to this synthetic test fixture. No Cloud or production transmission.
