@@ -178,6 +178,19 @@ def test_json_approval_failure_never_calls_provider(tmp_path, monkeypatch, modif
     assert status["status"] == "partial" and status["reason_code"] == "evaluation_blocked"
     row, = JsonApplicationStore(cfg["DATA_DIR"] / "applications.json").records()
     assert row.current_evaluation is None and not calls
+    from io import BytesIO
+    from openpyxl import load_workbook
+    item, = client.get("/api/applications", headers=HEADERS).json["applications"]
+    profile = client.get("/api/applications/" + item["id"], headers=HEADERS).json
+    assert item["score"] is None and profile["evaluation"] is None
+    report = client.get("/api/export", headers=HEADERS)
+    assert report.status_code == 200
+    workbook = load_workbook(BytesIO(report.data))
+    try:
+        assert workbook.active["E2"].value is None
+    finally:
+        workbook.close()
+
 
 @pytest.mark.parametrize("changes", [
     {"applied_at": "not-a-date"},
