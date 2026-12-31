@@ -169,7 +169,13 @@ def _copy_stable(source: Path, destination: Path) -> tuple[str, int]:
 
 def _collect_files(data_dir: Path) -> list[Path]:
     selected: list[Path] = []
-    for current, dirs, files in os.walk(data_dir, topdown=True, followlinks=False):
+
+    def fail_walk(_error: OSError) -> None:
+        # os.walk normally ignores scandir failures, which could silently omit
+        # an entire directory and publish a seemingly valid partial backup.
+        raise BackupError("Persistent-data inventory could not be enumerated.") from None
+
+    for current, dirs, files in os.walk(data_dir, topdown=True, followlinks=False, onerror=fail_walk):
         current_path = Path(current)
         relative_dir = current_path.relative_to(data_dir)
         kept_dirs = []
@@ -194,6 +200,10 @@ def _collect_files(data_dir: Path) -> list[Path]:
             selected.append(source)
             if len(selected) > _MAX_FILES:
                 raise BackupError("Persistent data contains too many files for one backup.")
+    if not selected:
+        # An initialized empty applications store is still a nonempty payload.
+        # A missing mount, incorrect root or entirely excluded tree is not.
+        raise BackupError("Refusing an unexplained empty persistent-data inventory.")
     return selected
 
 
@@ -348,6 +358,8 @@ def verify_archive(archive_path: str | Path, *, expected_sha256: str | None = No
                 raise BackupError("The backup manifest or metadata is malformed.")
             if manifest.get("schema_version") != 1 or not isinstance(manifest.get("files"), list):
                 raise BackupError("The backup manifest has an unsupported schema.")
+            if not manifest["files"]:
+                raise BackupError("Refusing an unexplained empty persistent-data inventory.")
             expected = {}
             for row in manifest["files"]:
                 if not isinstance(row, dict) or set(row) != {"path", "sha256", "size_bytes"}:
@@ -413,7 +425,7 @@ def restore_backup(archive_path: str | Path, destination: str | Path) -> dict:
     target = Path(os.path.abspath(destination))
     # Never stage a restoration on the Railway live mount, even if the mount
     # is absent, or inside a differently configured application's live root.
-    protected = [Path("/data")]
+    protected = [Path(os.path.abspath("/data"))]
     if live_root := os.getenv("JOBINJA_DATA_DIR"):
         protected.append(Path(os.path.abspath(live_root)))
     if any(target.is_relative_to(root) for root in protected):
