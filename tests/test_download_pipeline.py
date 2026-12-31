@@ -554,3 +554,54 @@ def test_isolated_backup_restore_reads_original_and_report(tmp_path, monkeypatch
     assert (restored_dir / "resumes" / restored_row.resume_path).read_bytes() == content
     assert create_app(restored_cfg).test_client().get(profile["resume_url"], headers=HEADERS).data == content
     assert len(calls) == 1
+
+
+def test_encrypted_restore_preserves_two_document_types_and_health(tmp_path, monkeypatch):
+    from docx import Document
+
+    cfg = manifest_settings(tmp_path)
+    calls = fake_gemini(monkeypatch)
+    pdf = original_pdf()
+    document = Document()
+    document.add_paragraph(TEXT)
+    buffer = BytesIO()
+    document.save(buffer)
+    docx = buffer.getvalue()
+
+    client = create_app(cfg).test_client()
+    assert submit(client, pdf, application_id="pdf")["status"] == "completed"
+    assert submit(client, docx, suffix=".docx", application_id="docx")["status"] == "completed"
+    before = JsonApplicationStore(cfg["DATA_DIR"] / "applications.json").records()
+    # The two files deliberately contain the same extracted text and use the
+    # same approved rubric. The existing evaluation cache may serve the second.
+    assert len(before) == 2 and len(calls) == 1
+    assert {row.application.application_id for row in before} == {"pdf", "docx"}
+    assert all(row.checkpoint == Checkpoint.EXPORTED for row in before)
+
+    backup = create_backup(cfg["DATA_DIR"], tmp_path / "backup")
+    archive = Path(backup["archive_path"])
+    encrypted_roundtrip = _encrypted_backup_roundtrip(archive, tmp_path)
+    assert verify_backup(encrypted_roundtrip)["verified"]
+    restored = tmp_path / "isolated"
+    assert restore_backup(encrypted_roundtrip, restored)["restore_status"] == "verified"
+    after = JsonApplicationStore(restored / "applications.json").records()
+    assert after == before
+
+    service = create_app(cfg | {"DATA_DIR": restored}).test_client()
+    assert service.get("/healthz").status_code == 200
+    assert service.get("/api/applications").status_code == 401
+    listing = service.get("/api/applications", headers=HEADERS)
+    assert listing.status_code == 200
+    assert len(listing.json["applications"]) == 2
+    originals = {"pdf": pdf, "docx": docx}
+    for row in after:
+        assert (restored / "resumes" / row.resume_path).read_bytes() == originals[row.application.application_id]
+    report = service.get("/api/export", headers=HEADERS)
+    assert report.status_code == 200
+    workbook = load_workbook(BytesIO(report.data))
+    try:
+        assert workbook.active.max_row == 3
+        assert all(workbook.active[f"C{i}"].hyperlink for i in (2, 3))
+    finally:
+        workbook.close()
+    assert len(calls) == 1  # restoration must not invoke a provider again
