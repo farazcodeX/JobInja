@@ -1,0 +1,477 @@
+{
+  "name": "JobInja authorized original intake (portable)",
+  "nodes": [
+    {
+      "name": "Authenticated Intake",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "jobinja-intake-v1",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "position": [
+        0,
+        0
+      ],
+      "id": "f0486e83-e73a-4525-b0bb-13640f4e07d2",
+      "webhookId": "65fd46fa-60e5-464b-894e-a1f78d1a0eaa"
+    },
+    {
+      "name": "Validate Intake",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "// Owner: configure the trusted HTTPS origin below; never derive it from webhook input.\nconst apiBaseUrl = \"\";\nconst fail = (code, reason) => [{json:{httpStatus:code,status:\"rejected\",reasonCode:reason}}];\nconst body = $input.first().json.body;\nconst required = [\"employer_id\",\"job_id\",\"application_id\",\"candidate_name\",\"job_title\",\"filename\",\"resume_base64\"];\nif (!body || typeof body !== \"object\" || Array.isArray(body) ||\n    Object.keys(body).some(k => ![...required,\"applied_at\"].includes(k)) ||\n    required.some(k => typeof body[k] !== \"string\" || !body[k].trim()))\n  return fail(400,\"invalid_payload\");\nif (required.slice(0,5).some(k => body[k].trim().length > 512) ||\n    body.filename.length > 255 || !/\\.(pdf|docx)$/i.test(body.filename) ||\n    /[\\\\/\\x00-\\x1f]/.test(body.filename) ||\n    (body.applied_at != null && (typeof body.applied_at !== \"string\" || body.applied_at.length > 64)))\n  return fail(400,\"invalid_fields\");\nconst encoded = body.resume_base64;\nconst limit = 8 * 1024 * 1024;\nif (encoded.length > 4 * Math.ceil(limit/3)) return fail(413,\"file_too_large\");\nif (encoded.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded))\n  return fail(400,\"invalid_encoding\");\nif ((encoded.length/4)*3-(encoded.endsWith(\"==\")?2:encoded.endsWith(\"=\")?1:0)>limit)\n  return fail(413,\"file_too_large\");\nif (!/^https:\\/\\/[a-zA-Z0-9.-]+(?::[0-9]{1,5})?$/.test(apiBaseUrl))\n  return fail(503,\"owner_configuration_required\");\nreturn [{json:{apiBaseUrl,payload:Object.fromEntries(required.map(k=>[k,body[k]]).concat(body.applied_at==null?[]:[[\"applied_at\",body.applied_at]]))}}];"
+      },
+      "position": [
+        220,
+        0
+      ],
+      "id": "e5b5cdf6-e958-4e4d-8cb3-d763fb7fcaec"
+    },
+    {
+      "name": "Valid Payload",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e9292ff7-70c6-40f4-b942-24d9983c52e8",
+              "leftValue": "={{ !!$json.payload }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "position": [
+        440,
+        0
+      ],
+      "id": "089e2b56-3064-45b3-bc10-fbc069fbe600"
+    },
+    {
+      "name": "Submit Intake",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.apiBaseUrl }}/api/employer/intake",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 10000
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify($json.payload) }}"
+      },
+      "position": [
+        660,
+        0
+      ],
+      "id": "4287afc1-1054-4f25-af37-97dc4aa008d7",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "name": "Submission Outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const r=$input.first().json;\nconst code=Number(r.statusCode)||0;\nconst id=r.body?.run_id;\nif(code===202 && typeof id===\"string\" && /^[a-f0-9]{32}$/.test(id) && r.body.status===\"running\")\n return [{json:{httpStatus:202,status:\"accepted\",runId:id,reasonCode:\"processing\"}}];\nif(code===409) return [{json:{httpStatus:409,status:\"retry_required\",reasonCode:\"intake_busy\"}}];\n// Never associate a conflicting run with this request. A transport failure may\n// have occurred after acceptance. Redeliver the identical original and identity.\nif([400,401,403,413,422].includes(code))\n return [{json:{httpStatus:code===401?502:code,status:\"rejected\",reasonCode:code===401?\"backend_authentication\":code===403?\"scope_rejected\":\"backend_validation\"}}];\nreturn [{json:{httpStatus:503,status:\"retry_required\",reasonCode:\"submission_unconfirmed\"}}];"
+      },
+      "position": [
+        880,
+        0
+      ],
+      "id": "3c81cc7b-b497-49c5-b14c-a05e18f8aca7"
+    },
+    {
+      "name": "Reply",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": "={{ $json.httpStatus }}",
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      },
+      "position": [
+        1100,
+        0
+      ],
+      "id": "a0602573-f2f2-4ae6-b8dd-204f6d0a4d0e"
+    },
+    {
+      "name": "Accepted",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "0f19fe4a-b98b-441e-a2b3-013b8d48f7ab",
+              "leftValue": "={{ $json.status === \"accepted\" }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "position": [
+        1320,
+        0
+      ],
+      "id": "0629e1ab-8fd8-469b-b45c-4762b52c2422"
+    },
+    {
+      "name": "Wait Before Status",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 10,
+        "unit": "seconds"
+      },
+      "position": [
+        1540,
+        0
+      ],
+      "id": "96d0686c-ea2a-4a9e-a787-2571d7d211b6",
+      "webhookId": "d25b6ac5-535d-497c-8f02-a0907680b2b2"
+    },
+    {
+      "name": "Read Intake Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Validate Intake').first().json.apiBaseUrl }}/api/scan/status?run_id={{ $('Submission Outcome').first().json.runId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 10000
+        }
+      },
+      "position": [
+        1760,
+        0
+      ],
+      "id": "cf666fff-f88c-46fe-a012-736471b66665",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "name": "Poll Outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const r=$input.first().json;\nconst runId=$(\"Submission Outcome\").first().json.runId;\nconst attempt=$runIndex+1;\nconst code=Number(r.statusCode)||0;\nconst body=r.body;\nconst valid=code===200 && body?.run_id===runId;\nconst terminal=[\"completed\",\"partial\",\"failed\",\"verification_required\",\"busy\"];\nif(valid && terminal.includes(body.status))\n return [{json:{runId,status:body.status,reasonCode:[\"evaluation_blocked\",\"applications_pending\",\"worker_interrupted\",\"publication_failed\",\"scan_failed\",\"collection_busy\"].includes(body.reason_code)?body.reason_code:\"none\",attempt}}];\nconst transient=(!code || [408,429,500,502,503,504].includes(code) || (valid && body.status===\"running\"));\nreturn [{json:{runId,status:transient && attempt<30?\"polling\":transient?\"poll_timeout\":\"status_unconfirmed\",reasonCode:transient?\"awaiting_status\":\"invalid_status_response\",attempt}}];"
+      },
+      "position": [
+        1980,
+        0
+      ],
+      "id": "c6b9d888-96a9-4dd4-9011-4738f6aea827"
+    },
+    {
+      "name": "Continue Polling",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a407ec27-10aa-4ee1-90c3-6183a0568b64",
+              "leftValue": "={{ $json.status === \"polling\" }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "position": [
+        2200,
+        0
+      ],
+      "id": "95a1210c-54cd-40ec-b23b-208a9988f90f"
+    },
+    {
+      "name": "Completed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b494e62e-f261-4c5f-80a5-e5ac06046608",
+              "leftValue": "={{ $json.status === \"completed\" }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "position": [
+        2420,
+        0
+      ],
+      "id": "336d5779-5dc4-483e-8d83-dce38d48241a"
+    },
+    {
+      "name": "Flag Processing Outcome",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "parameters": {
+        "errorMessage": "=JobInja intake {{ $json.status }} (run {{ $json.runId || \"unavailable\" }}, reason {{ $json.reasonCode }})"
+      },
+      "position": [
+        2640,
+        180
+      ],
+      "id": "6ea78764-1957-4efa-bed9-c96d090253ab"
+    }
+  ],
+  "connections": {
+    "Authenticated Intake": {
+      "main": [
+        [
+          {
+            "node": "Validate Intake",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Intake": {
+      "main": [
+        [
+          {
+            "node": "Valid Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid Payload": {
+      "main": [
+        [
+          {
+            "node": "Submit Intake",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Submit Intake": {
+      "main": [
+        [
+          {
+            "node": "Submission Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Submission Outcome": {
+      "main": [
+        [
+          {
+            "node": "Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply": {
+      "main": [
+        [
+          {
+            "node": "Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accepted": {
+      "main": [
+        [
+          {
+            "node": "Wait Before Status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Wait Before Status": {
+      "main": [
+        [
+          {
+            "node": "Read Intake Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Intake Status": {
+      "main": [
+        [
+          {
+            "node": "Poll Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Poll Outcome": {
+      "main": [
+        [
+          {
+            "node": "Continue Polling",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Continue Polling": {
+      "main": [
+        [
+          {
+            "node": "Wait Before Status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Completed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Completed": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Flag Processing Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Tehran",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  },
+  "pinData": {},
+  "tags": []
+}
