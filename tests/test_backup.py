@@ -212,3 +212,340 @@ def test_restore_never_targets_configured_live_root(tmp_path, monkeypatch):
     with pytest.raises(BackupError, match="outside the live data directory"):
         restore_backup(tmp_path / "nonexistent.zip", live / "restore")
     assert not live.exists()
+
+
+@pytest.mark.parametrize("excluded_only", [False, True])
+def test_backup_refuses_unexplained_empty_inventory(tmp_path, excluded_only):
+    data = tmp_path / "source"
+    data.mkdir()
+    if excluded_only:
+        (data / ".env").write_text("synthetic-secret", encoding="utf-8")
+    destination = tmp_path / "backup"
+    with pytest.raises(BackupError, match="empty persistent-data inventory"):
+        create_backup(data, destination)
+    assert not list(destination.iterdir())
+
+
+def test_backup_refuses_unreadable_subtree_even_with_other_files(tmp_path, monkeypatch):
+    import jobinja.backup as backup
+
+    data = tmp_path / "source"
+    data.mkdir()
+    (data / "applications.json").write_text('{"version":2,"records":[]}', encoding="utf-8")
+    (data / "resumes").mkdir()
+    walk = backup.os.walk
+
+    def incomplete_walk(path, *, topdown, followlinks, onerror=None):
+        for current, dirs, files in walk(path, topdown=topdown, followlinks=followlinks):
+            if Path(current).name == "resumes":
+                if onerror is not None:
+                    onerror(PermissionError("synthetic denied directory"))
+                continue
+            yield current, dirs, files
+
+    monkeypatch.setattr(backup.os, "walk", incomplete_walk)
+    destination = tmp_path / "backup"
+    with pytest.raises(BackupError, match="inventory could not be enumerated"):
+        create_backup(data, destination)
+    assert not list(destination.iterdir())
+
+
+def test_verify_rejects_empty_manifest_even_with_valid_sidecar(tmp_path):
+    archive = tmp_path / "backup.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("backup-manifest.json", json.dumps({"schema_version": 1, "files": []}))
+        bundle.writestr("backup-metadata.json", json.dumps({"file_count": 0}))
+    _sidecar(archive)
+    with pytest.raises(BackupError, match="empty persistent-data inventory"):
+        verify_backup(archive)
+    with pytest.raises(BackupError, match="empty persistent-data inventory"):
+        restore_backup(archive, tmp_path / "restore")
+    assert not (tmp_path / "restore").exists()
+
+
+def test_explicit_empty_application_store_is_valid_payload(tmp_path):
+    data = tmp_path / "source"
+    data.mkdir()
+    payload = b'{"version":2,"records":[]}'
+    (data / "applications.json").write_bytes(payload)
+    archive = Path(create_backup(data, tmp_path / "backup")["archive_path"])
+    assert verify_backup(archive)["file_count"] == 1
+    target = tmp_path / "restore"
+    restore_backup(archive, target)
+    assert (target / "applications.json").read_bytes() == payload
+
+
+def test_backup_rejects_inside_source_without_creating_directory(tmp_path):
+    data = tmp_path / "source"
+    data.mkdir()
+    with pytest.raises(BackupError, match="outside the persistent-data tree"):
+        create_backup(data, data / "new-backup")
+    assert not (data / "new-backup").exists()
+
+
+def test_backup_does_not_copy_recovery_keys(tmp_path):
+    data = tmp_path / "source"
+    data.mkdir()
+    (data / "applications.json").write_text("{}")
+    (data / "recovery.key").write_text("synthetic key")
+    (data / "recovery.pem").write_text("synthetic key")
+    archive = Path(create_backup(data, tmp_path / "backup")["archive_path"])
+    with zipfile.ZipFile(archive) as bundle:
+        assert set(bundle.namelist()) == {"applications.json", "backup-manifest.json", "backup-metadata.json"}
+
+
+@pytest.mark.parametrize("names", [("Resume.pdf", "resume.pdf"), ("one", "one/file"), ("One/a", "one/b")])
+def test_archive_rejects_cross_platform_aliases(tmp_path, names):
+    archive = tmp_path / "backup.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        for name in names:
+            bundle.writestr(name, b"synthetic")
+    _sidecar(archive)
+    with pytest.raises(BackupError, match="conflicting or case-aliased"):
+        verify_backup(archive)
+
+
+def test_atomic_publication_never_replaces_empty_destination(tmp_path):
+    from jobinja.backup import _publish_directory
+    staging, destination = tmp_path / "staging", tmp_path / "destination"
+    staging.mkdir()
+    (staging / "payload").write_text("synthetic")
+    destination.mkdir()
+    identity = destination.stat().st_ino
+    with pytest.raises((BackupError, FileExistsError)):
+        _publish_directory(staging, destination)
+    assert destination.stat().st_ino == identity
+    assert not list(destination.iterdir())
+    assert (staging / "payload").is_file()
+
+
+@pytest.mark.parametrize("failure", ["manifest", "missing", "symlink"])
+def test_archive_rejects_untrusted_inventory(tmp_path, failure):
+    import stat
+    payload = b"synthetic PDF"
+    archive = tmp_path / "backup.zip"
+    manifest = {"schema_version": 1, "files": [{"path": "resume.pdf", "size_bytes": len(payload),
+                                                "sha256": hashlib.sha256(payload).hexdigest()}]}
+    if failure == "manifest":
+        manifest["files"][0]["sha256"] = "0" * 64
+    with zipfile.ZipFile(archive, "w") as bundle:
+        if failure != "missing":
+            info = zipfile.ZipInfo("resume.pdf")
+            if failure == "symlink":
+                info.create_system = 3
+                info.external_attr = (stat.S_IFLNK | 0o777) << 16
+            bundle.writestr(info, payload)
+        bundle.writestr("backup-manifest.json", json.dumps(manifest))
+        bundle.writestr("backup-metadata.json", json.dumps({"schema_version": 1, "file_count": 1}))
+    _sidecar(archive)  # malicious producer can recompute an unauthenticated sidecar
+    with pytest.raises(BackupError):
+        restore_backup(archive, tmp_path / "restored")
+    assert not (tmp_path / "restored").exists()
+
+
+@pytest.mark.parametrize("phase", ["backup", "restore"])
+def test_interruption_cleans_private_staging(tmp_path, monkeypatch, phase):
+    import jobinja.backup as backup
+    data = tmp_path / "source"
+    data.mkdir()
+    (data / "applications.json").write_text("{}")
+    dest = tmp_path / "backups"
+    if phase == "restore":
+        archive = Path(create_backup(data, dest)["archive_path"])
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(backup, "_copy_stable", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        if phase == "backup":
+            create_backup(data, dest)
+        else:
+            restore_backup(archive, tmp_path / "restored")
+    assert not list(dest.glob(".jobinja-backup-*"))
+    assert not list(tmp_path.glob(".*.restore-*"))
+    assert not list(tmp_path.glob(".jobinja-restore-input-*"))
+    assert not (tmp_path / "restored").exists()
+
+
+@pytest.fixture
+def encrypted_recovery_fixture(tmp_path):
+    import shutil
+    import subprocess
+    from jobinja.backup import create_encrypted_backup
+    from jobinja.private_directory import private_directory
+    openssl = shutil.which("openssl")
+    assert openssl, "OpenSSL CMS must be installed for encrypted recovery acceptance"
+    data = tmp_path / "source"
+    data.mkdir()
+    payload = b'{"version":2,"records":[]}'
+    (data / "applications.json").write_bytes(payload)
+    (data / "resumes").mkdir()
+    (data / "resumes" / "synthetic.pdf").write_bytes(b"synthetic original")
+    scratch = private_directory(tmp_path / "scratch")
+    keys = private_directory(tmp_path / "keys")
+    certificate, key = keys / "public.crt", keys / "private.key"
+    subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-noenc", "-days", "1", "-subj", "/CN=Synthetic recovery",
+                    "-keyout", str(key), "-out", str(certificate)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    key.chmod(0o600)
+    result = create_encrypted_backup(data, tmp_path / "encrypted", certificate, scratch)
+    archive = Path(result["encrypted_archive_path"])
+    assert set(p.name for p in archive.parent.iterdir()) == {"backup.cms"}
+    assert not list(scratch.iterdir())
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == result["ciphertext_sha256"]
+    return data, scratch, certificate, key, archive, result
+
+
+def test_operator_encrypted_recovery_roundtrip(encrypted_recovery_fixture, tmp_path):
+    from jobinja.backup import create_encrypted_backup, restore_encrypted_backup
+    data, scratch, certificate, key, archive, result = encrypted_recovery_fixture
+    second = create_encrypted_backup(data, tmp_path / "encrypted", certificate, scratch)
+    assert second["ciphertext_sha256"] != result["ciphertext_sha256"]  # fresh CEK/nonce
+    restored = tmp_path / "restored"
+    answer = restore_encrypted_backup(archive, restored, certificate, key, scratch, expected_sha256=result["ciphertext_sha256"])
+    assert answer["encryption_authenticated"] and answer["restore_status"] == "verified"
+    assert (restored / "applications.json").read_bytes() == (data / "applications.json").read_bytes()
+    assert (restored / "resumes" / "synthetic.pdf").read_bytes() == (data / "resumes" / "synthetic.pdf").read_bytes()
+    assert not list(scratch.iterdir())
+    with pytest.raises(BackupError, match="already exists"):
+        restore_encrypted_backup(archive, restored, certificate, key, scratch, expected_sha256=result["ciphertext_sha256"])
+
+
+@pytest.mark.parametrize("failure", ["digest", "tag", "wrong_key", "missing_key", "cbc"])
+def test_operator_encrypted_restore_rejects_invalid_envelope(encrypted_recovery_fixture, tmp_path, failure):
+    import subprocess
+    from jobinja.backup import restore_encrypted_backup
+    data, scratch, certificate, key, archive, result = encrypted_recovery_fixture
+    expected = result["ciphertext_sha256"]
+    if failure == "digest":
+        expected = "0" * 64
+    elif failure == "tag":
+        payload = bytearray(archive.read_bytes())
+        payload[-1] ^= 1
+        archive.write_bytes(payload)
+        expected = hashlib.sha256(payload).hexdigest()  # require tag validation, not just digest failure
+    elif failure == "wrong_key":
+        key = key.parent / "wrong.key"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(key)],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        key.chmod(0o600)
+    elif failure == "missing_key":
+        key = key.parent / "absent.key"
+    elif failure == "cbc":
+        subprocess.run(["openssl", "cms", "-encrypt", "-binary", "-aes-256-cbc", "-in", str(data / "applications.json"),
+                        "-outform", "DER", "-out", str(archive), str(certificate)], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        expected = hashlib.sha256(archive.read_bytes()).hexdigest()
+    target = tmp_path / "restored"
+    with pytest.raises(BackupError):
+        restore_encrypted_backup(archive, target, certificate, key, scratch, expected_sha256=expected)
+    assert not target.exists()
+    assert not list(scratch.iterdir())
+
+
+def test_backup_cli_is_importable_outside_project(tmp_path):
+    import subprocess
+    import sys
+    script = Path(__file__).resolve().parents[1] / "scripts" / "jobinja_backup.py"
+    result = subprocess.run([sys.executable, str(script), "--help"], cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 0
+    assert "backup-encrypted" in result.stdout and "restore-encrypted" in result.stdout
+
+
+@pytest.mark.parametrize("name", ["bad?.pdf", "bad|name.pdf", "bad<name>.pdf", "bad\x01.pdf",
+                                  "COM¹.txt", "CONOUT$.txt", "NUL .txt"])
+def test_verify_rejects_windows_unsafe_archive_paths(tmp_path, name):
+    archive = tmp_path / "backup.zip"
+    payload = b"synthetic"
+    manifest = {"schema_version": 1, "files": [
+        {"path": name, "sha256": hashlib.sha256(payload).hexdigest(), "size_bytes": len(payload)}
+    ]}
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr(name, payload)
+        bundle.writestr("backup-manifest.json", json.dumps(manifest))
+        bundle.writestr("backup-metadata.json", json.dumps({"schema_version": 1, "file_count": 1}))
+    _sidecar(archive)
+    with pytest.raises(BackupError, match="platform"):
+        verify_backup(archive)
+
+
+@pytest.mark.parametrize("mode", ["pkcs1", "oaep-sha1", "mgf1-sha1"])
+def test_encrypted_restore_rejects_unsupported_rsa_wrapping(encrypted_recovery_fixture, tmp_path, mode):
+    import subprocess
+    from jobinja.backup import restore_encrypted_backup
+    data, scratch, certificate, key, archive, _ = encrypted_recovery_fixture
+    plain = create_backup(data, tmp_path / "plain-backup")["archive_path"]
+    args = ["openssl", "cms", "-encrypt", "-binary", "-aes-256-gcm", "-in", plain,
+            "-outform", "DER", "-out", str(archive), "-recip", str(certificate)]
+    if mode != "pkcs1":
+        args += ["-keyopt", "rsa_padding_mode:oaep", "-keyopt", "rsa_oaep_md:" + ("sha1" if mode == "oaep-sha1" else "sha256")]
+        if mode == "mgf1-sha1":
+            args += ["-keyopt", "rsa_mgf1_md:sha1"]
+    subprocess.run(args, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    expected = hashlib.sha256(archive.read_bytes()).hexdigest()
+    target = tmp_path / "unsupported-restore"
+    with pytest.raises(BackupError, match="supported authenticated"):
+        restore_encrypted_backup(archive, target, certificate, key, scratch, expected_sha256=expected)
+    assert not target.exists() and not list(scratch.iterdir())
+
+
+def test_archive_rejects_embedded_nul_filename(tmp_path):
+    archive = tmp_path / "backup.zip"
+    payload = b"synthetic"
+    manifest = {"schema_version": 1, "files": [
+        {"path": "resume.pdf", "size_bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
+    ]}
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("resume.pdfXsuffix", payload)
+        bundle.writestr("backup-manifest.json", json.dumps(manifest))
+        bundle.writestr("backup-metadata.json", json.dumps({"file_count": 1}))
+    archive.write_bytes(archive.read_bytes().replace(b"resume.pdfXsuffix", b"resume.pdf\x00suffix"))
+    _sidecar(archive)
+    with pytest.raises(BackupError, match="non-canonical"):
+        verify_backup(archive)
+
+
+def test_backup_rejects_hard_link(tmp_path):
+    import os
+    data = tmp_path / "source"
+    data.mkdir()
+    original = tmp_path / "synthetic.pdf"
+    original.write_bytes(b"synthetic")
+    os.link(original, data / "resume.pdf")
+    with pytest.raises(BackupError, match="non-regular"):
+        create_backup(data, tmp_path / "backups")
+    assert not list((tmp_path / "backups").iterdir())
+
+
+def test_backup_rejects_redirected_subtree(tmp_path):
+    import os
+    import subprocess
+    data = tmp_path / "source"
+    data.mkdir()
+    (data / "applications.json").write_text("{}")
+    external = tmp_path / "external"
+    external.mkdir()
+    (external / "synthetic.pdf").write_bytes(b"synthetic")
+    redirected = data / "redirected"
+    if os.name == "nt":
+        subprocess.run(["cmd.exe", "/c", "mklink", "/J", str(redirected), str(external)],
+                       check=True, capture_output=True)
+        assert redirected.is_junction()
+    else:
+        redirected.symlink_to(external, target_is_directory=True)
+        assert redirected.is_symlink()
+    with pytest.raises(BackupError, match="redirected directory"):
+        create_backup(data, tmp_path / "backups")
+    assert not list((tmp_path / "backups").iterdir())
+
+
+def test_verify_rejects_invalid_or_missing_sidecar(tmp_path):
+    data = tmp_path / "source"
+    data.mkdir()
+    (data / "applications.json").write_text("{}")
+    archive = Path(create_backup(data, tmp_path / "backups")["archive_path"])
+    sidecar = archive.with_name(archive.name + ".sha256")
+    sidecar.write_text("invalid digest")
+    with pytest.raises(BackupError, match="sidecar is invalid"):
+        verify_backup(archive)
+    sidecar.unlink()
+    with pytest.raises(BackupError, match="sidecar is missing"):
+        verify_backup(archive)

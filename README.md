@@ -226,6 +226,16 @@ python scripts/jobinja_backup.py restore /path/to/backup.zip /tmp/jobinja-restor
 
 Restore always targets a new isolated directory. A second folder on the same filesystem is not an independent disaster-recovery backup.
 
+For an independent encrypted copy, use OpenSSL 3 CMS with an owner-controlled RSA recipient certificate and a separate, local owner-only scratch directory. The private key is never needed during backup creation. These commands do not upload, deploy, or authorize Production operations:
+
+```bash
+python scripts/jobinja_backup.py backup-encrypted --data-dir /private/snapshot --destination /private/encrypted --recipient-certificate /private/public.crt --scratch-dir /private/scratch
+python scripts/jobinja_backup.py restore-encrypted /private/retrieved/backup.cms /private/isolated-restore --recipient-certificate /private/public.crt --private-key /offline/key/private.key --scratch-dir /private/scratch --expected-sha256 <independently-retained-ciphertext-sha256>
+```
+
+Prepare these paths with synthetic data first. Use an existing owner-only scratch directory (0700 on Linux, private ACL on Windows), separate from the source, encrypted destination, live mount and private key. For an encrypted private key, append `--prompt-passphrase` in a private interactive terminal; never put the password or key in command history, Git, chat or the backup. The encrypted destination contains only `backup.cms`; record the reported ciphertext digest independently in an owner-controlled record. Upload only the encrypted file to the approved independent destination after separate authorization. Download the same object and compare its digest before the separate isolated restore. The CMS envelope authenticates ciphertext with AES-256-GCM and uses RSA-OAEP-SHA256 key wrapping with MGF1-SHA256. Restore rejects other key-wrapping profiles and archive paths unsafe on either Linux or Windows; the envelope does not by itself authenticate the backup sender. The independently retained digest and correct recipient certificate are essential. `requires_independent_restore` is not recovery acceptance. The decrypted archive is kept in private scratch and removed on normal completion/failure; after a crash inspect and securely dispose of stranded private staging. On a recovered private dataset, verify application startup using its exact supported revision, record counts, original digests, Excel links, and disable all external integrations. Never restore into the live data tree. The legacy deployed source may require a separately authorized consistent snapshot/writer-quiescence procedure before using the helper. No Production backup or restore is implied by synthetic tests.
+
+
 ## n8n
 
 The checked-in workflow uses the Flask API's asynchronous start/status contract. Configure its API origin and the existing Header Auth credential with header name `Authorization` and value `Bearer <JOBINJA_API_TOKEN>`. Never put tokens in workflow JSON or notes. Keep the production schedule disabled until live acceptance and explicit release approval.
