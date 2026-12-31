@@ -578,12 +578,21 @@ def test_encrypted_restore_preserves_two_document_types_and_health(tmp_path, mon
     assert {row.application.application_id for row in before} == {"pdf", "docx"}
     assert all(row.checkpoint == Checkpoint.EXPORTED for row in before)
 
-    backup = create_backup(cfg["DATA_DIR"], tmp_path / "backup")
-    archive = Path(backup["archive_path"])
-    encrypted_roundtrip = _encrypted_backup_roundtrip(archive, tmp_path)
-    assert verify_backup(encrypted_roundtrip)["verified"]
+    from jobinja.backup import create_encrypted_backup, restore_encrypted_backup
+    from jobinja.private_directory import private_directory
+    keys = private_directory(tmp_path / "synthetic-keys")
+    scratch = private_directory(tmp_path / "private-scratch")
+    certificate, key = keys / "public.crt", keys / "private.key"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-noenc", "-sha256", "-days", "1",
+                    "-subj", "/CN=JobInja synthetic recovery", "-keyout", str(key), "-out", str(certificate)],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    key.chmod(0o600)
+    backup = create_encrypted_backup(cfg["DATA_DIR"], tmp_path / "encrypted-backup", certificate, scratch)
     restored = tmp_path / "isolated"
-    assert restore_backup(encrypted_roundtrip, restored)["restore_status"] == "verified"
+    verified = restore_encrypted_backup(backup["encrypted_archive_path"], restored, certificate, key, scratch,
+                                        expected_sha256=backup["ciphertext_sha256"])
+    assert verified["restore_status"] == "verified" and verified["encryption_authenticated"]
+    assert not list(scratch.iterdir())
     after = JsonApplicationStore(restored / "applications.json").records()
     assert after == before
 
