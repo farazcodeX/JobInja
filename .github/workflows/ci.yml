@@ -93,6 +93,23 @@ jobs:
           cache-dependency-path: requirements*.txt
       - name: Record exact tested checkout
         run: python scripts/release_verification.py context
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Verify source checksums and coverage (Git blobs)
+        shell: bash
+        run: |
+          export LC_ALL=C
+          governed=$(mktemp)
+          git ls-files -- . ':!SOURCE_SHA256SUMS.txt' ':!docs/design/JOBINJA_REFERENCE_DESIGN_GUIDE.md' ':!docs/design/reference-research/**' | sort > "$governed"
+          git show HEAD:SOURCE_SHA256SUMS.txt | cut -c67- | sort | diff -u "$governed" -
+          rm "$governed"
+          while IFS= read -r line; do
+            expected="${line:0:64}"
+            path="${line:66}"
+            actual=$(git show "HEAD:$path" | sha256sum | cut -d' ' -f1)
+            test "$actual" = "$expected"
+          done < <(git show HEAD:SOURCE_SHA256SUMS.txt)
       - name: Install pinned dependencies
         run: python -m pip install -r requirements-verification.txt
       - run: python -m pip check
@@ -106,6 +123,6 @@ jobs:
             $opensslDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           }
       - name: Native Windows storage, ACL, upload, export and recovery tests
-        run: python -m pytest -q -ra tests/test_storage.py tests/test_backup.py tests/test_workflow.py tests/test_private_directory.py tests/test_resume.py tests/test_reporting.py tests/test_manual_intake.py tests/test_scans.py tests/test_launchers.py tests/test_operations.py tests/test_workbench.py tests/test_product_integration.py tests/test_deployment_integrity.py tests/test_health.py
+        run: python -m pytest -q -ra tests/test_storage.py tests/test_backup.py tests/test_workflow.py tests/test_private_directory.py tests/test_resume.py tests/test_reporting.py tests/test_manual_intake.py tests/test_scans.py tests/test_launchers.py tests/test_operations.py tests/test_workbench.py tests/test_product_integration.py tests/test_deployment_integrity.py tests/test_health.py tests/test_n8n_workflow.py tests/test_n8n_intake.py
       - name: Native batch launcher and loopback HTTP smoke
         run: python tests/launcher_http_smoke.py --windows-launcher

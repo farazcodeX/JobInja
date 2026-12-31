@@ -5,6 +5,8 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 import hashlib
+import base64
+import binascii
 from io import BytesIO
 from hmac import compare_digest
 import json
@@ -43,7 +45,7 @@ from jobinja.health import (
     employer_session_status, hr_rubric_status, n8n_status,
 )
 from jobinja.jobinja_export import ExportBundle, load_bundle
-from jobinja.resume import MAX_RESUME_BYTES, archived_resume_digest, resolve_archived_resume, validate_pdf_document
+from jobinja.resume import MAX_RESUME_BYTES, archived_resume_digest, resolve_archived_resume, validate_pdf_document, validate_docx_archive
 from jobinja.private_directory import directory_accessible, private_directory
 from jobinja.reporting import export_report
 from jobinja.publication import publish, publication_destination
@@ -753,22 +755,64 @@ def create_app(
             abort(403)
         if not (contract or manifest):
             abort(503, "Configure an employer posting scope first.")
-        request.max_content_length = 21 * 1024 * 1024  # 20 MiB original plus multipart fields
+        # The portable webhook uses bounded JSON, while original browser handoffs
+        # retain their existing multipart contract. Both enter the same worker.
+        request.max_content_length = 21 * 1024 * 1024
         from jobinja.storage import Application
         from pydantic import ValidationError
 
-        employer = request.form.get("employer_id", "").strip()
-        posting = request.form.get("job_id", "").strip()
-        applicant = request.form.get("application_id", "").strip()
-        name = request.form.get("candidate_name", "").strip()
-        title = request.form.get("job_title", "").strip()
-        upload = request.files.get("resume")
-        if not all(0 < len(value) <= 512 for value in (employer, posting, applicant, name, title)) or upload is None:
-            abort(400, "Provide employer, posting and application identifiers, names and the original CV.")
-        suffix = Path(upload.filename or "").suffix.lower()
+        keys = ("employer_id", "job_id", "application_id", "candidate_name", "job_title")
+        if request.is_json:
+            limit = 8 * 1024 * 1024
+            request.max_content_length = 12 * 1024 * 1024
+            fields = request.get_json()
+            if not isinstance(fields, dict) or set(fields) - {*keys, "applied_at", "filename", "resume_base64"}:
+                abort(400, "Invalid intake payload.")
+            if any(not isinstance(fields.get(key), str) for key in (*keys, "filename", "resume_base64")):
+                abort(400, "Invalid intake fields.")
+            if any(not 0 < len(fields[key].strip()) <= 512
+                   or re.search(r"[\x00-\x1f\x7f\ud800-\udfff]", fields[key]) for key in keys):
+                abort(400, "Invalid intake fields.")
+            applied = fields.get("applied_at")
+            if applied is not None:
+                if (not isinstance(applied, str) or len(applied) > 64
+                        or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T[^\s]+", applied)):
+                    abort(400, "Invalid application date.")
+                try:
+                    datetime.fromisoformat(applied)
+                except ValueError:
+                    abort(400, "Invalid application date.")
+            encoded = fields["resume_base64"]
+            if len(encoded) > 4 * ((limit + 2) // 3):
+                abort(413, "Original exceeds the JSON intake limit of 8 MiB.")
+            try:
+                content = base64.b64decode(encoded, validate=True)
+            except (ValueError, binascii.Error):
+                abort(400, "Invalid original encoding.")
+            if len(content) > limit:
+                abort(413, "Original exceeds the JSON intake limit of 8 MiB.")
+            if not content or base64.b64encode(content).decode("ascii") != encoded:
+                abort(400, "Invalid original encoding.")
+            filename = fields["filename"]
+            if (not 0 < len(filename) <= 255 or filename != filename.strip()
+                    or re.search(r'[\\/<>:"|?*\x00-\x1f\x7f\ud800-\udfff]', filename)
+                    or re.fullmatch(r"(?i:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])",
+                                    filename.split(".", 1)[0].rstrip(" "))):
+                abort(400, "Invalid original filename.")
+        else:
+            fields = request.form
+            upload = request.files.get("resume")
+            if upload is None:
+                abort(400, "Provide the original CV.")
+            filename = upload.filename or ""
+            content = upload.stream.read(20 * 1024 * 1024 + 1)
+
+        employer, posting, applicant, name, title = (fields.get(key, "").strip() for key in keys)
+        if not all(0 < len(value) <= 512 for value in (employer, posting, applicant, name, title)):
+            abort(400, "Provide employer, posting and application identifiers and names.")
+        suffix = Path(filename).suffix.lower()
         if suffix not in {".pdf", ".docx"}:
             abort(400, "Only PDF and DOCX originals are supported.")
-        content = upload.stream.read(20 * 1024 * 1024 + 1)
         if not content or len(content) > 20 * 1024 * 1024:
             abort(413, "The original CV is empty or exceeds 20 MiB.")
 
@@ -806,10 +850,28 @@ def create_app(
             return application, rubric
 
         try:
-            requested_applied_at = request.form.get("applied_at") or None
+            requested_applied_at = fields.get("applied_at") or None
             scoped_application()
         except (ValueError, OSError, ValidationError, InvalidStore):
             abort(403, "The employer, posting or application is outside the configured intake scope.")
+
+        # Reject malformed JSON originals before creating a run or applicant.
+        # The worker still applies the existing complete archival/extraction checks.
+        if request.is_json:
+            # Do not parse a second original while the serialized worker is active.
+            with runs.exclusive():
+                try:
+                    if suffix == ".pdf":
+                        if not content.startswith(b"%PDF-") or not content[-1024:].rstrip().endswith(b"%%EOF"):
+                            raise ValueError("Invalid PDF envelope")
+                        with pymupdf.open(stream=content, filetype="pdf") as document:
+                            validate_pdf_document(document)
+                    else:
+                        validate_docx_archive(BytesIO(content))
+                        from docx import Document
+                        Document(BytesIO(content))
+                except Exception:
+                    abort(400, "The original CV failed document validation.")
 
         def process_received():
             scoped_records()
