@@ -97,6 +97,14 @@ jobs:
         run: python -m pip install -r requirements-verification.txt
       - run: python -m pip check
       - run: python -m compileall -q jobinja scripts tests
+      - name: Require OpenSSL CMS for native encrypted recovery
+        shell: pwsh
+        run: |
+          if (-not (Get-Command openssl -ErrorAction SilentlyContinue)) {
+            $opensslDir = Join-Path $env:ProgramFiles 'Git\usr\bin'
+            if (-not (Test-Path (Join-Path $opensslDir 'openssl.exe'))) { throw 'OpenSSL CMS executable missing' }
+            $opensslDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
       - name: Native Windows storage, ACL, upload, export and recovery tests
         run: python -m pytest -q -ra tests/test_storage.py tests/test_backup.py tests/test_workflow.py tests/test_private_directory.py tests/test_resume.py tests/test_reporting.py tests/test_manual_intake.py tests/test_scans.py tests/test_launchers.py tests/test_operations.py tests/test_workbench.py tests/test_product_integration.py tests/test_deployment_integrity.py tests/test_health.py
       - name: Native batch launcher and loopback HTTP smoke
