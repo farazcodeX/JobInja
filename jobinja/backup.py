@@ -8,19 +8,24 @@ from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
+import ctypes
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import shutil
 import stat
+import subprocess
+import sys
 import tempfile
 from typing import Iterator
 from uuid import uuid4
 import zipfile
 
+from jobinja.private_directory import private_directory
 from jobinja.scans import scan_lock_path
-from jobinja.storage import RunInProgress, _lock_file
+from jobinja.storage import InvalidStore, RunInProgress, _lock_file, _reject_redirected_path
 
 
 class BackupError(RuntimeError):
@@ -41,7 +46,7 @@ _EXCLUDED_NAME_PARTS = (
     "browser-profile", "browser_profile", "playwright", "cookie", "session",
     "auth-state", "auth_state", "employer-contract", "employer_contract",
 )
-_EXCLUDED_SUFFIXES = {".tmp", ".part", ".crdownload", ".download"}
+_EXCLUDED_SUFFIXES = {".tmp", ".part", ".crdownload", ".download", ".key", ".pem", ".p12", ".pfx", ".jks", ".kdbx"}
 
 
 def _sha256(path: Path) -> str:
@@ -88,15 +93,69 @@ def _safe_member(name: str) -> PurePosixPath:
         raise BackupError("Backup contains an absolute archive path.")
     if any(part in {"", ".", ".."} for part in posix.parts):
         raise BackupError("Backup contains a path traversal entry.")
-    if any(":" in part or part.rstrip(" .") != part for part in posix.parts):
+    if any(part.rstrip(" .") != part or any(ord(char) < 32 or char in '<>:"|?*' for char in part)
+           for part in posix.parts):
         raise BackupError("Backup contains a platform-unsafe archive path.")
-    reserved = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
-                *(f"LPT{i}" for i in range(1, 10))}
-    if any(part.split(".", 1)[0].upper() in reserved for part in posix.parts):
+    reserved = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+                *(prefix + digit for prefix in ("COM", "LPT") for digit in "123456789¹²³")}
+    if any(part.split(".", 1)[0].rstrip(" ").upper() in reserved for part in posix.parts):
         raise BackupError("Backup contains a reserved platform filename.")
-    if posix.as_posix() != name.rstrip("/"):
+    if posix.as_posix() != name:
         raise BackupError("Backup contains a non-canonical archive path.")
     return posix
+
+
+def _unredirected(path: str | Path) -> Path:
+    try:
+        return _reject_redirected_path(Path(path))
+    except (InvalidStore, OSError):
+        raise BackupError("A backup or restore path is redirected or inaccessible.") from None
+
+
+def _overlaps(a: Path, b: Path) -> bool:
+    return a.is_relative_to(b) or b.is_relative_to(a)
+
+
+def _publish_directory(staging: Path, target: Path) -> None:
+    """Publish atomically without replacing even an empty directory on Linux/Windows."""
+    if os.name == "nt":
+        os.rename(staging, target)  # Windows rename fails if the destination exists.
+    elif sys.platform.startswith("linux"):
+        # POSIX rename can replace an empty directory after a check-then-rename race.
+        try:
+            rename = ctypes.CDLL(None, use_errno=True).renameat2
+        except AttributeError:
+            raise BackupError("Atomic no-replace publication is unavailable on this system.") from None
+        rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        rename.restype = ctypes.c_int
+        if rename(-100, os.fsencode(staging), -100, os.fsencode(target), 1) != 0:
+            code = ctypes.get_errno()
+            if code in {errno.EEXIST, errno.ENOTEMPTY}:
+                raise BackupError("Backup or restore destination already exists; refusing to replace it.")
+            raise BackupError("Atomic no-replace publication failed; no data was replaced.")
+    else:
+        raise BackupError("Atomic no-replace publication is supported on Linux and Windows only.")
+
+
+def _validate_path_set(names: list[str]) -> None:
+    # Reject aliases and file/directory conflicts on all platforms, even when
+    # the archive happens to be created on a case-sensitive filesystem.
+    files = set()
+    directories = {}
+    for name in names:
+        path = _safe_member(name)
+        key = name.casefold()
+        if key in files or key in directories:
+            raise BackupError("The backup contains conflicting or case-aliased paths.")
+        files.add(key)
+        for parent in path.parents:
+            if parent == PurePosixPath("."):
+                continue
+            spelling = parent.as_posix()
+            key = spelling.casefold()
+            if key in files or (key in directories and directories[key] != spelling):
+                raise BackupError("The backup contains conflicting or case-aliased paths.")
+            directories[key] = spelling
 
 
 def _is_symlink(info: zipfile.ZipInfo) -> bool:
@@ -136,7 +195,11 @@ def _consistent_snapshot_locks(data_dir: Path) -> Iterator[None]:
         for path in lock_paths:
             if path.is_symlink() or path.is_junction():
                 raise BackupError("A persistent-data lock path is redirected.")
-            lock = stack.enter_context(path.open("a+", encoding="utf-8"))
+            lock = stack.enter_context(open(path, "a+", encoding="utf-8", opener=lambda name, flags: os.open(name, flags | getattr(os, "O_NOFOLLOW", 0), 0o600)))
+            opened = os.fstat(lock.fileno())
+            current = path.stat(follow_symlinks=False)
+            if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1 or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
+                raise BackupError("A persistent-data lock path is redirected or non-regular.")
             try:
                 _lock_file(lock)
             except RunInProgress:
@@ -146,12 +209,15 @@ def _consistent_snapshot_locks(data_dir: Path) -> Iterator[None]:
 
 def _copy_stable(source: Path, destination: Path) -> tuple[str, int]:
     before = source.stat(follow_symlinks=False)
-    if not stat.S_ISREG(before.st_mode):
+    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
         raise BackupError("Persistent data contains a non-regular file.")
     digest = hashlib.sha256()
     size = 0
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with source.open("rb") as incoming, destination.open("xb") as outgoing:
+    with open(source, "rb", opener=lambda name, flags: os.open(name, flags | getattr(os, "O_NOFOLLOW", 0))) as incoming, destination.open("xb") as outgoing:
+        opened = os.fstat(incoming.fileno())
+        if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino) or opened.st_nlink != 1:
+            raise BackupError("A persistent file was replaced during backup.")
         for chunk in iter(lambda: incoming.read(1024 * 1024), b""):
             outgoing.write(chunk)
             digest.update(chunk)
@@ -169,7 +235,13 @@ def _copy_stable(source: Path, destination: Path) -> tuple[str, int]:
 
 def _collect_files(data_dir: Path) -> list[Path]:
     selected: list[Path] = []
-    for current, dirs, files in os.walk(data_dir, topdown=True, followlinks=False):
+
+    def fail_walk(_error: OSError) -> None:
+        # os.walk normally ignores scandir failures, which could silently omit
+        # an entire directory and publish a seemingly valid partial backup.
+        raise BackupError("Persistent-data inventory could not be enumerated.") from None
+
+    for current, dirs, files in os.walk(data_dir, topdown=True, followlinks=False, onerror=fail_walk):
         current_path = Path(current)
         relative_dir = current_path.relative_to(data_dir)
         kept_dirs = []
@@ -194,6 +266,10 @@ def _collect_files(data_dir: Path) -> list[Path]:
             selected.append(source)
             if len(selected) > _MAX_FILES:
                 raise BackupError("Persistent data contains too many files for one backup.")
+    if not selected:
+        # An initialized empty applications store is still a nonempty payload.
+        # A missing mount, incorrect root or entirely excluded tree is not.
+        raise BackupError("Refusing an unexplained empty persistent-data inventory.")
     return selected
 
 
@@ -208,9 +284,7 @@ def _snapshot_inventory(data_dir: Path) -> dict[Path, tuple[int, int, int, int, 
 
 def create_backup(data_dir: str | Path, destination: str | Path) -> dict:
     """Create and verify an immutable backup directory; never replace an existing one."""
-    source_root = Path(data_dir)
-    if source_root.is_symlink() or source_root.is_junction():
-        raise BackupError("The persistent-data directory must not be redirected.")
+    source_root = _unredirected(data_dir)
     try:
         source_root = source_root.resolve(strict=True)
     except OSError:
@@ -218,18 +292,15 @@ def create_backup(data_dir: str | Path, destination: str | Path) -> dict:
     if not source_root.is_dir():
         raise BackupError("The persistent-data path must be a directory.")
 
-    destination_root = Path(destination)
-    if destination_root.is_symlink() or destination_root.is_junction():
-        raise BackupError("The backup destination must not be redirected.")
+    destination_root = _unredirected(destination)
+    if _overlaps(destination_root, source_root):
+        raise BackupError("Keep the backup destination outside the persistent-data tree.")
     try:
-        destination_root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        destination_root = destination_root.resolve(strict=True)
-    except OSError:
+        destination_root = private_directory(destination_root)
+    except (OSError, ValueError):
         raise BackupError("The backup destination is unavailable or not writable.") from None
     if not destination_root.is_dir() or destination_root.is_relative_to(source_root) or source_root.is_relative_to(destination_root):
         raise BackupError("Keep the backup destination outside the persistent-data tree.")
-    if os.name == "posix":
-        destination_root.chmod(0o700)
 
     created_at = datetime.now(UTC).isoformat()
     identifier = uuid4().hex[:10]
@@ -250,6 +321,7 @@ def create_backup(data_dir: str | Path, destination: str | Path) -> dict:
         entries = []
         with _consistent_snapshot_locks(source_root):
             inventory = _snapshot_inventory(source_root)
+            _validate_path_set([p.relative_to(source_root).as_posix() for p in inventory] + [_MANIFEST, _ARCHIVE_METADATA])
             for source in inventory:
                 relative = source.relative_to(source_root)
                 digest, size = _copy_stable(source, payload_dir / relative)
@@ -298,10 +370,14 @@ def create_backup(data_dir: str | Path, destination: str | Path) -> dict:
         if os.name == "posix":
             for path in (archive, sidecar, temp_dir / "metadata.json"):
                 path.chmod(0o600)
+        for item in (archive, sidecar, temp_dir / "metadata.json"):
+            with item.open("r+b") as stream:
+                os.fsync(stream.fileno())
         shutil.rmtree(payload_dir)
+        _fsync_directory(temp_dir)
         if final_dir.exists() or final_dir.is_symlink() or final_dir.is_junction():
             raise BackupError("A backup with this identifier already exists; refusing to replace it.")
-        os.rename(temp_dir, final_dir)
+        _publish_directory(temp_dir, final_dir)
         _fsync_directory(destination_root)
         return metadata | {"backup_directory": str(final_dir), "archive_path": str(final_dir / "backup.zip")}
     except BackupError:
@@ -309,15 +385,21 @@ def create_backup(data_dir: str | Path, destination: str | Path) -> dict:
         raise
     except (OSError, ValueError, zipfile.BadZipFile, RuntimeError) as error:
         shutil.rmtree(temp_dir, ignore_errors=True)
-        raise BackupError("Backup failed before publication. Review storage capacity and permissions, then retry.") from error
+        raise BackupError("Backup failed before publication. Review storage capacity and permissions, then retry.") from None
+    finally:
+        if temp_dir.exists():
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def verify_archive(archive_path: str | Path, *, expected_sha256: str | None = None) -> dict:
     """Verify archive CRCs, safe paths, file manifest, and every payload digest."""
-    archive = Path(archive_path)
-    if archive.is_symlink() or archive.is_junction() or not archive.is_file():
+    archive = _unredirected(archive_path)
+    if not archive.is_file():
         raise BackupError("The backup archive is missing or redirected.")
-    actual_archive_hash = _sha256(archive)
+    try:
+        actual_archive_hash = _sha256(archive)
+    except OSError:
+        raise BackupError("The backup archive could not be read.") from None
     if expected_sha256 is not None and actual_archive_hash != expected_sha256:
         raise BackupError("The backup archive checksum does not match its sidecar.")
     try:
@@ -325,15 +407,19 @@ def verify_archive(archive_path: str | Path, *, expected_sha256: str | None = No
             infos = bundle.infolist()
             if len(infos) > _MAX_FILES + 2:
                 raise BackupError("The backup archive contains too many entries.")
+            if any(info.orig_filename != info.filename for info in infos):
+                raise BackupError("The backup archive contains a non-canonical archive path.")
             names = [info.filename for info in infos]
-            if len(names) != len(set(names)):
-                raise BackupError("The backup archive contains duplicate paths.")
+            _validate_path_set(names)
             for info in infos:
                 if info.is_dir():
                     raise BackupError("The backup archive contains unexpected directory entries.")
                 _safe_member(info.filename)
                 if _is_symlink(info):
                     raise BackupError("The backup archive contains a symbolic link.")
+                mode = (info.external_attr >> 16) & 0xFFFF
+                if stat.S_IFMT(mode) not in (0, stat.S_IFREG):
+                    raise BackupError("The backup archive contains a non-regular file.")
             declared_size = sum(info.file_size for info in infos)
             if declared_size > _MAX_RESTORE_BYTES:
                 raise BackupError("The backup exceeds the configured restore size limit.")
@@ -346,19 +432,25 @@ def verify_archive(archive_path: str | Path, *, expected_sha256: str | None = No
             metadata = json.loads(bundle.read(_ARCHIVE_METADATA))
             if not isinstance(manifest, dict) or not isinstance(metadata, dict):
                 raise BackupError("The backup manifest or metadata is malformed.")
-            if manifest.get("schema_version") != 1 or not isinstance(manifest.get("files"), list):
+            if type(manifest.get("schema_version")) is not int or manifest["schema_version"] != 1 or not isinstance(manifest.get("files"), list):
                 raise BackupError("The backup manifest has an unsupported schema.")
+            if not manifest["files"]:
+                raise BackupError("Refusing an unexplained empty persistent-data inventory.")
             expected = {}
             for row in manifest["files"]:
                 if not isinstance(row, dict) or set(row) != {"path", "sha256", "size_bytes"}:
                     raise BackupError("The backup manifest contains an invalid file record.")
                 path = _safe_member(row["path"]).as_posix()
-                if path in expected or not isinstance(row["size_bytes"], int) or row["size_bytes"] < 0:
+                if path in expected or type(row["size_bytes"]) is not int or row["size_bytes"] < 0:
                     raise BackupError("The backup manifest contains a duplicate or invalid file record.")
-                if not isinstance(row["sha256"], str) or len(row["sha256"]) != 64:
+                if not isinstance(row["sha256"], str) or len(row["sha256"]) != 64 or any(c not in "0123456789abcdef" for c in row["sha256"]):
                     raise BackupError("The backup manifest contains an invalid checksum.")
                 expected[path] = row
             payload_names = set(names) - {_MANIFEST, _ARCHIVE_METADATA}
+            for name in payload_names:
+                relative = Path(name)
+                if _excluded(relative, is_dir=False) or any(_excluded(parent, is_dir=True) for parent in relative.parents if parent != Path(".")):
+                    raise BackupError("The backup contains excluded sensitive or temporary data.")
             if payload_names != set(expected):
                 raise BackupError("The archive contents do not match the backup manifest.")
             total_bytes = 0
@@ -377,7 +469,7 @@ def verify_archive(archive_path: str | Path, *, expected_sha256: str | None = No
                     raise BackupError("A backed-up file failed SHA-256 verification.")
             if total_bytes > _MAX_RESTORE_BYTES:
                 raise BackupError("The backup exceeds the configured restore size limit.")
-            if metadata.get("file_count") != len(expected):
+            if type(metadata.get("file_count")) is not int or metadata["file_count"] != len(expected):
                 raise BackupError("Backup metadata and manifest file counts disagree.")
             return {
                 "verified": True,
@@ -389,8 +481,8 @@ def verify_archive(archive_path: str | Path, *, expected_sha256: str | None = No
             }
     except BackupError:
         raise
-    except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile, json.JSONDecodeError) as error:
-        raise BackupError("The backup is corrupted or incomplete and cannot be restored.") from error
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, zipfile.BadZipFile, json.JSONDecodeError):
+        raise BackupError("The backup is corrupted or incomplete and cannot be restored.") from None
 
 
 def verify_backup(archive_path: str | Path) -> dict:
@@ -413,7 +505,7 @@ def restore_backup(archive_path: str | Path, destination: str | Path) -> dict:
     target = Path(os.path.abspath(destination))
     # Never stage a restoration on the Railway live mount, even if the mount
     # is absent, or inside a differently configured application's live root.
-    protected = [Path("/data")]
+    protected = [Path(os.path.abspath("/data"))]
     if live_root := os.getenv("JOBINJA_DATA_DIR"):
         protected.append(Path(os.path.abspath(live_root)))
     if any(target.is_relative_to(root) for root in protected):
@@ -435,13 +527,20 @@ def restore_backup(archive_path: str | Path, destination: str | Path) -> dict:
     if target.exists() or target.is_symlink() or target.is_junction():
         raise BackupError("Restore destination already exists; choose a new empty path.")
     try:
-        staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.restore-", dir=parent))
-    except OSError:
+        staging = private_directory(parent / f".{target.name}.restore-{uuid4().hex}")
+    except (OSError, ValueError):
         raise BackupError("Could not create an isolated restore staging directory.") from None
     if os.name == "posix":
         staging.chmod(0o700)
+    copy_root = None
     try:
-        with zipfile.ZipFile(archive, "r") as bundle:
+        copy_root = private_directory(parent / (".jobinja-restore-input-" + uuid4().hex))
+        safe_archive = copy_root / "backup.zip"
+        digest, _ = _copy_stable(archive, safe_archive)
+        if digest != verification["archive_sha256"]:
+            raise BackupError("The backup archive changed during restore.")
+        verify_archive(safe_archive, expected_sha256=digest)
+        with zipfile.ZipFile(safe_archive, "r") as bundle:
             for info in bundle.infolist():
                 if info.filename in {_MANIFEST, _ARCHIVE_METADATA}:
                     continue
@@ -461,7 +560,7 @@ def restore_backup(archive_path: str | Path, destination: str | Path) -> dict:
         if _sha256(archive) != verification["archive_sha256"]:
             raise BackupError("The backup archive changed during restore.")
         # verify the staged tree against the manifest before publishing it
-        with zipfile.ZipFile(archive, "r") as bundle:
+        with zipfile.ZipFile(safe_archive, "r") as bundle:
             manifest = json.loads(bundle.read(_MANIFEST))
         for row in manifest["files"]:
             restored = staging.joinpath(*_safe_member(row["path"]).parts)
@@ -469,7 +568,7 @@ def restore_backup(archive_path: str | Path, destination: str | Path) -> dict:
                 raise BackupError("The restored directory failed checksum verification.")
         if target.exists() or target.is_symlink() or target.is_junction():
             raise BackupError("Restore destination appeared during extraction; refusing to replace it.")
-        os.rename(staging, target)
+        _publish_directory(staging, target)
         _fsync_directory(parent)
         return verification | {"restore_destination": str(target), "restore_status": "verified"}
     except BackupError:
@@ -477,4 +576,240 @@ def restore_backup(archive_path: str | Path, destination: str | Path) -> dict:
         raise
     except (OSError, ValueError, zipfile.BadZipFile) as error:
         shutil.rmtree(staging, ignore_errors=True)
-        raise BackupError("Restore failed. The target directory was not published.") from error
+        raise BackupError("Restore failed. The target directory was not published.") from None
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+        if copy_root is not None and copy_root.exists():
+            shutil.rmtree(copy_root, ignore_errors=True)
+
+
+# Standard CMS AuthEnvelopedData, AES-256-GCM. The small DER header reader
+# enforces our envelope profile; OpenSSL performs all cryptographic operations.
+_CMS_AUTH_ENVELOPE = bytes.fromhex("2a864886f70d0109100117")
+_CMS_DATA = bytes.fromhex("2a864886f70d010701")
+_AES256_GCM = bytes.fromhex("60864801650304012e")
+_RSA_OAEP = bytes.fromhex("2a864886f70d010107")
+_MGF1 = bytes.fromhex("2a864886f70d010108")
+_SHA256 = bytes.fromhex("608648016503040201")
+_MAX_CMS_BYTES = _MAX_RESTORE_BYTES + 1024 * 1024
+
+
+def _require_authenticated_cms(path: Path) -> None:
+    """Reject non-AEAD CMS (including CBC), short tags and trailing data before decryption."""
+    try:
+        size = path.stat().st_size
+        if not 0 < size <= _MAX_CMS_BYTES:
+            raise ValueError
+        with path.open("rb") as stream:
+            def tlv(tag: int, limit: int) -> int:
+                if stream.read(1) != bytes([tag]):
+                    raise ValueError
+                encoded = stream.read(1)
+                if not encoded:
+                    raise ValueError
+                length = encoded[0]
+                if length >= 128:
+                    count = length & 127
+                    if not 1 <= count <= 8:
+                        raise ValueError
+                    raw = stream.read(count)
+                    if len(raw) != count or raw[0] == 0:
+                        raise ValueError
+                    length = int.from_bytes(raw, "big")
+                    if length < 128:
+                        raise ValueError
+                end = stream.tell() + length
+                if end > limit:
+                    raise ValueError
+                return end
+
+            def literal(tag: int, value: bytes, limit: int) -> None:
+                end = tlv(tag, limit)
+                if end - stream.tell() != len(value) or stream.read(len(value)) != value:
+                    raise ValueError
+
+            outer = tlv(0x30, size)
+            if outer != size:
+                raise ValueError
+            literal(0x06, _CMS_AUTH_ENVELOPE, outer)
+            wrapper = tlv(0xA0, outer)
+            body = tlv(0x30, wrapper)
+            if body != wrapper or wrapper != outer:
+                raise ValueError
+            literal(0x02, b"\x00", body)
+            # Enforce the single RSA certificate recipient profile emitted by
+            # our backup command, including both OAEP and MGF1 SHA-256. Merely
+            # checking AES-GCM would also accept legacy RSA PKCS#1/SHA-1 wrapping.
+            def sha256_algorithm(limit: int) -> None:
+                end = tlv(0x30, limit)
+                literal(0x06, _SHA256, end)
+                if stream.tell() < end:
+                    literal(0x05, b"", end)
+                if stream.tell() != end:
+                    raise ValueError
+
+            recipients_end = tlv(0x31, body)
+            recipient_end = tlv(0x30, recipients_end)
+            literal(0x02, b"\x00", recipient_end)
+            issuer_end = tlv(0x30, recipient_end)
+            stream.seek(issuer_end)
+            wrap_end = tlv(0x30, recipient_end)
+            literal(0x06, _RSA_OAEP, wrap_end)
+            oaep_end = tlv(0x30, wrap_end)
+            hash_end = tlv(0xA0, oaep_end)
+            sha256_algorithm(hash_end)
+            if stream.tell() != hash_end:
+                raise ValueError
+            mask_end = tlv(0xA1, oaep_end)
+            mgf_end = tlv(0x30, mask_end)
+            literal(0x06, _MGF1, mgf_end)
+            sha256_algorithm(mgf_end)
+            if not stream.tell() == mgf_end == mask_end == oaep_end == wrap_end:
+                raise ValueError
+            wrapped_key_end = tlv(0x04, recipient_end)
+            if wrapped_key_end <= stream.tell() or wrapped_key_end != recipient_end or recipient_end != recipients_end:
+                raise ValueError
+            stream.seek(wrapped_key_end)
+            content_end = tlv(0x30, body)
+            literal(0x06, _CMS_DATA, content_end)
+            algorithm_end = tlv(0x30, content_end)
+            literal(0x06, _AES256_GCM, algorithm_end)
+            parameters_end = tlv(0x30, algorithm_end)
+            nonce_end = tlv(0x04, parameters_end)
+            if nonce_end - stream.tell() != 12:
+                raise ValueError
+            stream.seek(nonce_end)
+            literal(0x02, b"\x10", parameters_end)
+            if stream.tell() != algorithm_end or parameters_end != algorithm_end:
+                raise ValueError
+            cipher_end = tlv(0x80, content_end)
+            if cipher_end != content_end:
+                raise ValueError
+            stream.seek(cipher_end)
+            tag_end = tlv(0x04, body)
+            if tag_end - stream.tell() != 16 or tag_end != body:
+                raise ValueError
+    except (OSError, ValueError, OverflowError):
+        raise BackupError("Encrypted backup is not a supported authenticated AES-256-GCM CMS envelope.") from None
+
+
+def _cms_command(args: list[str], *, passphrase: str | None = None) -> None:
+    executable = shutil.which("openssl")
+    if not executable:
+        raise BackupError("OpenSSL 3 with CMS support is required for encrypted recovery.")
+    try:
+        result = subprocess.run([executable, "cms", *args], input=(passphrase + "\n").encode() if passphrase is not None else b"",
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    except (OSError, ValueError):
+        raise BackupError("OpenSSL could not run the encrypted recovery operation.") from None
+    if result.returncode:
+        raise BackupError("Encrypted recovery operation failed; check the recipient, key, envelope and available storage.")
+
+
+def _private_scratch(path: str | Path) -> Path:
+    root = _unredirected(path)
+    try:
+        return private_directory(root, create=False)
+    except (ValueError, OSError):
+        raise BackupError("Encrypted recovery requires an existing owner-only private directory.") from None
+
+
+def _private_file(path: Path) -> None:
+    with open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)):
+        pass
+
+
+def create_encrypted_backup(data_dir: str | Path, destination: str | Path, recipient_certificate: str | Path,
+                            scratch_dir: str | Path) -> dict:
+    """Create a verified snapshot locally; publish only recipient-encrypted CMS bytes.
+
+    This is not a recovery acceptance: the offline key holder must independently
+    retrieve, authenticate and restore the ciphertext before relying on it.
+    """
+    source, target, scratch = _unredirected(data_dir), _unredirected(destination), _private_scratch(scratch_dir)
+    certificate = _unredirected(recipient_certificate)
+    live_mount = Path(os.path.abspath("/data"))
+    if _overlaps(target, live_mount) or _overlaps(scratch, live_mount):
+        raise BackupError("Keep encrypted destination and plaintext scratch outside the live mount.")
+    if not certificate.is_file() or any(_overlaps(a, b) for a, b in ((source, target), (source, scratch), (target, scratch))):
+        raise BackupError("Keep source, private scratch and encrypted destination separate; supply a recipient certificate.")
+    try:
+        private_directory(target)
+        with tempfile.TemporaryDirectory(prefix=".jobinja-plaintext-", dir=scratch) as temporary:
+            archive = Path(create_backup(source, Path(temporary) / "snapshot")["archive_path"])
+            staging = Path(tempfile.mkdtemp(prefix=".jobinja-encrypted-", dir=target))
+            try:
+                encrypted = staging / "backup.cms"
+                _private_file(encrypted)
+                _cms_command(["-encrypt", "-binary", "-aes-256-gcm", "-in", str(archive), "-outform", "DER",
+                              "-out", str(encrypted), "-recip", str(certificate), "-keyopt", "rsa_padding_mode:oaep",
+                              "-keyopt", "rsa_oaep_md:sha256", "-keyopt", "rsa_mgf1_md:sha256"])
+                _require_authenticated_cms(encrypted)
+                digest = _sha256(encrypted)
+                with encrypted.open("r+b") as stream:
+                    os.fsync(stream.fileno())
+                result = {"ciphertext_sha256": digest, "ciphertext_size_bytes": encrypted.stat().st_size,
+                          "encryption": "CMS AuthEnvelopedData AES-256-GCM / RSA-OAEP-SHA256",
+                          "recovery_status": "requires_independent_restore"}
+                _fsync_directory(staging)
+                final = target / ("jobinja-encrypted-" + uuid4().hex)
+                _publish_directory(staging, final)
+                _fsync_directory(target)
+                return result | {"encrypted_archive_path": str(final / "backup.cms")}
+            finally:
+                if staging.exists():
+                    shutil.rmtree(staging, ignore_errors=True)
+    except BackupError:
+        raise
+    except (OSError, ValueError):
+        raise BackupError("Encrypted backup could not be completed; check private storage and permissions.") from None
+
+
+def restore_encrypted_backup(ciphertext: str | Path, destination: str | Path, recipient_certificate: str | Path,
+                             private_key: str | Path, scratch_dir: str | Path, *, expected_sha256: str,
+                             passphrase: str | None = None) -> dict:
+    """Authenticate encrypted bytes and restore only to a new isolated directory."""
+    encrypted, target, scratch = _unredirected(ciphertext), _unredirected(destination), _private_scratch(scratch_dir)
+    certificate, key = _unredirected(recipient_certificate), _unredirected(private_key)
+    if (not key.is_file() or not certificate.is_file() or key.is_relative_to(encrypted.parent)
+            or key.is_relative_to(scratch) or key.is_relative_to(target)
+            or (os.name == "posix" and (key.stat().st_mode & 0o077 or key.stat().st_uid != os.getuid()))):
+        raise BackupError("Keep the owner-only recovery key separate from encrypted data, scratch and restore destination.")
+    _private_scratch(key.parent)
+    if _overlaps(scratch, target) or _overlaps(scratch, encrypted.parent):
+        raise BackupError("Keep encrypted input, private scratch and restore destination separate.")
+    protected = [Path(os.path.abspath("/data"))]
+    if live_root := os.getenv("JOBINJA_DATA_DIR"):
+        protected.append(Path(os.path.abspath(live_root)))
+    if any(_overlaps(root, scratch) or target.is_relative_to(root) for root in protected):
+        raise BackupError("Restore destination and scratch must be outside the live data directory.")
+    if target.exists():
+        raise BackupError("Restore destination already exists; choose a new empty path.")
+    if not isinstance(expected_sha256, str) or len(expected_sha256) != 64 or any(c not in "0123456789abcdef" for c in expected_sha256):
+        raise BackupError("An independently retained encrypted archive SHA-256 is required.")
+    try:
+        if encrypted.stat().st_size > _MAX_CMS_BYTES:
+            raise BackupError("Encrypted backup exceeds the supported size limit.")
+        with tempfile.TemporaryDirectory(prefix=".jobinja-decrypt-", dir=scratch) as temporary:
+            working = Path(temporary)
+            sealed = working / "input.cms"
+            digest, _ = _copy_stable(encrypted, sealed)
+            if digest != expected_sha256:
+                raise BackupError("Encrypted backup SHA-256 differs from the independently retained digest.")
+            _require_authenticated_cms(sealed)
+            archive = working / "backup.zip"
+            _private_file(archive)
+            args = ["-decrypt", "-binary", "-inform", "DER", "-in", str(sealed), "-out", str(archive),
+                    "-recip", str(certificate), "-inkey", str(key)]
+            if passphrase is not None:
+                args += ["-passin", "stdin"]
+            _cms_command(args, passphrase=passphrase)
+            verified = verify_archive(archive)
+            archive.with_name("backup.zip.sha256").write_text(verified["archive_sha256"] + "  backup.zip\n", encoding="ascii")
+            result = restore_backup(archive, target)
+            return result | {"ciphertext_sha256": digest, "encryption_authenticated": True}
+    except BackupError:
+        raise
+    except (OSError, ValueError):
+        raise BackupError("Encrypted restore failed; no unverified restore was published.") from None
