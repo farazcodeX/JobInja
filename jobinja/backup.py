@@ -93,13 +93,14 @@ def _safe_member(name: str) -> PurePosixPath:
         raise BackupError("Backup contains an absolute archive path.")
     if any(part in {"", ".", ".."} for part in posix.parts):
         raise BackupError("Backup contains a path traversal entry.")
-    if any(":" in part or part.rstrip(" .") != part for part in posix.parts):
+    if any(part.rstrip(" .") != part or any(ord(char) < 32 or char in '<>:"|?*' for char in part)
+           for part in posix.parts):
         raise BackupError("Backup contains a platform-unsafe archive path.")
-    reserved = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
-                *(f"LPT{i}" for i in range(1, 10))}
-    if any(part.split(".", 1)[0].upper() in reserved for part in posix.parts):
+    reserved = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+                *(prefix + digit for prefix in ("COM", "LPT") for digit in "123456789¹²³")}
+    if any(part.split(".", 1)[0].rstrip(" ").upper() in reserved for part in posix.parts):
         raise BackupError("Backup contains a reserved platform filename.")
-    if posix.as_posix() != name.rstrip("/"):
+    if posix.as_posix() != name:
         raise BackupError("Backup contains a non-canonical archive path.")
     return posix
 
@@ -406,6 +407,8 @@ def verify_archive(archive_path: str | Path, *, expected_sha256: str | None = No
             infos = bundle.infolist()
             if len(infos) > _MAX_FILES + 2:
                 raise BackupError("The backup archive contains too many entries.")
+            if any(info.orig_filename != info.filename for info in infos):
+                raise BackupError("The backup archive contains a non-canonical archive path.")
             names = [info.filename for info in infos]
             _validate_path_set(names)
             for info in infos:
@@ -586,6 +589,9 @@ def restore_backup(archive_path: str | Path, destination: str | Path) -> dict:
 _CMS_AUTH_ENVELOPE = bytes.fromhex("2a864886f70d0109100117")
 _CMS_DATA = bytes.fromhex("2a864886f70d010701")
 _AES256_GCM = bytes.fromhex("60864801650304012e")
+_RSA_OAEP = bytes.fromhex("2a864886f70d010107")
+_MGF1 = bytes.fromhex("2a864886f70d010108")
+_SHA256 = bytes.fromhex("608648016503040201")
 _MAX_CMS_BYTES = _MAX_RESTORE_BYTES + 1024 * 1024
 
 
@@ -632,9 +638,39 @@ def _require_authenticated_cms(path: Path) -> None:
             if body != wrapper or wrapper != outer:
                 raise ValueError
             literal(0x02, b"\x00", body)
-            # This profile has a recipient set, no originatorInfo or authAttrs.
+            # Enforce the single RSA certificate recipient profile emitted by
+            # our backup command, including both OAEP and MGF1 SHA-256. Merely
+            # checking AES-GCM would also accept legacy RSA PKCS#1/SHA-1 wrapping.
+            def sha256_algorithm(limit: int) -> None:
+                end = tlv(0x30, limit)
+                literal(0x06, _SHA256, end)
+                if stream.tell() < end:
+                    literal(0x05, b"", end)
+                if stream.tell() != end:
+                    raise ValueError
+
             recipients_end = tlv(0x31, body)
-            stream.seek(recipients_end)
+            recipient_end = tlv(0x30, recipients_end)
+            literal(0x02, b"\x00", recipient_end)
+            issuer_end = tlv(0x30, recipient_end)
+            stream.seek(issuer_end)
+            wrap_end = tlv(0x30, recipient_end)
+            literal(0x06, _RSA_OAEP, wrap_end)
+            oaep_end = tlv(0x30, wrap_end)
+            hash_end = tlv(0xA0, oaep_end)
+            sha256_algorithm(hash_end)
+            if stream.tell() != hash_end:
+                raise ValueError
+            mask_end = tlv(0xA1, oaep_end)
+            mgf_end = tlv(0x30, mask_end)
+            literal(0x06, _MGF1, mgf_end)
+            sha256_algorithm(mgf_end)
+            if not stream.tell() == mgf_end == mask_end == oaep_end == wrap_end:
+                raise ValueError
+            wrapped_key_end = tlv(0x04, recipient_end)
+            if wrapped_key_end <= stream.tell() or wrapped_key_end != recipient_end or recipient_end != recipients_end:
+                raise ValueError
+            stream.seek(wrapped_key_end)
             content_end = tlv(0x30, body)
             literal(0x06, _CMS_DATA, content_end)
             algorithm_end = tlv(0x30, content_end)
@@ -708,7 +744,7 @@ def create_encrypted_backup(data_dir: str | Path, destination: str | Path, recip
                 _private_file(encrypted)
                 _cms_command(["-encrypt", "-binary", "-aes-256-gcm", "-in", str(archive), "-outform", "DER",
                               "-out", str(encrypted), "-recip", str(certificate), "-keyopt", "rsa_padding_mode:oaep",
-                              "-keyopt", "rsa_oaep_md:sha256"])
+                              "-keyopt", "rsa_oaep_md:sha256", "-keyopt", "rsa_mgf1_md:sha256"])
                 _require_authenticated_cms(encrypted)
                 digest = _sha256(encrypted)
                 with encrypted.open("r+b") as stream:
