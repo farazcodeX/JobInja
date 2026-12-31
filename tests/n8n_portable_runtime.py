@@ -13,12 +13,18 @@ import sqlite3
 import ssl
 import subprocess
 import tempfile
-from threading import Thread
+from threading import Event, Thread
 import time
+
+# The synthetic Gemini helper patches time.sleep globally to accelerate retries.
+# Preserve the real sleep for process readiness and worker polling.
+real_sleep = time.sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import build_opener, HTTPSHandler, ProxyHandler, Request
 
 from pytest import MonkeyPatch
+from flask import jsonify, request
+from jobinja import api
 from werkzeug.serving import make_server
 
 from jobinja.api import create_app
@@ -72,9 +78,25 @@ def main():
         print("Import/export: four governed structures identical and inactive", flush=True)
 
         # The test app can only use synthetic credentials and fixtures, including fake model transport.
+        for key in tuple(os.environ):
+            if key.startswith("JOBINJA_") or key in ("GEMINI_API_KEY", "OPENAI_API_KEY"):
+                monkey.delenv(key, raising=False)
         cfg = manifest_settings(root)
         calls = fake_gemini(monkey)
         app = create_app(cfg)
+        fault = {"timeout": False}
+        @app.before_request
+        def synthetic_timeout():
+            if fault["timeout"] and request.method == "POST" and request.path == "/api/employer/intake":
+                real_sleep(12)
+                return jsonify(error="Synthetic timeout"), 503
+        entered, release = Event(), Event()
+        collect = api.collect_received_resume
+        def held(*args, **kwargs):
+            entered.set()
+            assert release.wait(30), "Fixture collection hold timed out"
+            return collect(*args, **kwargs)
+        monkey.setattr(api, "collect_received_resume", held)
         http = make_server("127.0.0.1", 0, app, threaded=True,
                            ssl_context=(str(root/"tls.crt"), str(root/"tls.key")))
         backend = "https://127.0.0.1:"+str(http.server_port)
@@ -127,7 +149,7 @@ def main():
                 assert status == 200 and body["run_id"] == rid
                 if body["status"] != "running":
                     return body
-                time.sleep(.15)
+                real_sleep(.15)
             raise AssertionError("Backend terminal state not reached")
 
         thread = Thread(target=http.serve_forever, daemon=True)
@@ -135,25 +157,39 @@ def main():
         with (root/"runtime.log").open("wb") as log:
             process = subprocess.Popen([binary, "start"], cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT)
             try:
+                last_status = None
                 for _ in range(90):
                     assert process.poll() is None, "Runtime exited"
                     try:
-                        if req(url, data)[0] in (401, 403):
+                        last_status = req(url, data)[0]
+                        if last_status in (401, 403):
                             break
-                    except (URLError, TimeoutError):
-                        pass
-                    time.sleep(1)
+                    except (URLError, TimeoutError) as error:
+                        last_status = type(error).__name__
+                    real_sleep(1)
                 else:
-                    raise AssertionError("Local webhook did not become ready")
+                    diagnostic = (root/"runtime.log").read_text(errors="replace")
+                    # No headers, payloads, or errors are printed: only readiness markers.
+                    markers = {key: key in diagnostic for key in ("n8n ready on", "Registered runner", "Editor is now accessible", "Error fetching", "Activated workflow")}
+                    raise AssertionError(f"Local webhook readiness: {last_status}; {markers}")
                 expect("missing auth", req(url, data)[0], (401,403))
                 expect("wrong auth", req(url, data, {"X-JobInja-Webhook-Token":"wrong"})[0], (401,403))
                 expect("invalid encoding", req(url, data|{"resume_base64":"!!!"}, auth)[0], (400,))
                 expect("missing field", req(url, {k:v for k,v in data.items() if k!="job_id"}, auth)[0], (400,))
                 expect("posting mismatch", req(url, data|{"job_id":"other"}, auth)[0], (403,))
-                for label in ("authorized intake", "identical redelivery"):
-                    status, outcome = req(url, data, auth)
-                    expect(label, status, (202,))
-                    assert terminal(outcome)["status"] == "completed"
+                status, outcome = req(url, data, auth)
+                expect("authorized intake", status, (202,))
+                try:
+                    assert entered.wait(10)
+                    duplicate_status, duplicate = req(url, data, auth)
+                    expect("concurrent delivery", duplicate_status, (409,))
+                    assert duplicate["status"] == "retry_required" and "runId" not in duplicate
+                finally:
+                    release.set()
+                assert terminal(outcome)["status"] == "completed"
+                status, outcome = req(url, data, auth)
+                expect("identical redelivery", status, (202,))
+                assert terminal(outcome)["status"] == "completed"
                 store = JsonApplicationStore(cfg["DATA_DIR"]/"applications.json")
                 assert len(store.records()) == len(calls) == 1
                 registry = cfg["RUBRIC_APPROVALS"]
@@ -164,15 +200,36 @@ def main():
                 expect("revoked approval intake", status, (202,))
                 assert terminal(outcome)["reason_code"] == "evaluation_blocked"
                 assert len(store.records()) == 2 and len(calls) == 1
-                # Check actual n8n metadata, not just Flask success. Three handled
-                # rejections + two completions are successful; approval block fails.
+                # Test the actual HTTP Request node timeout and network failure.
+                fault["timeout"] = True
+                status, timed = req(url, data, auth)
+                expect("downstream timeout", status, (503,))
+                assert timed["reasonCode"] == "submission_unconfirmed"
+                fault["timeout"] = False
+                # Let accepted executions poll before closing the backend.
+                # Three handled rejections, busy, timeout and two completions
+                # are successful; approval block fails.
                 db = state/".n8n"/"database.sqlite"
                 for _ in range(60):
                     with sqlite3.connect(db) as connection:
                         counts = dict(connection.execute("select status,count(*) from execution_entity group by status"))
-                    if counts == {"error":1,"success":5}:
+                    if counts == {"error":1,"success":7}:
                         break
-                    time.sleep(1)
+                    real_sleep(1)
+                else:
+                    raise AssertionError(f"Unexpected n8n execution statuses: {counts}")
+                http.shutdown()
+                http.server_close()
+                thread.join(timeout=5)
+                status, unavailable = req(url, data, auth)
+                expect("downstream unavailable", status, (503,))
+                assert unavailable["reasonCode"] == "submission_unconfirmed"
+                for _ in range(10):
+                    with sqlite3.connect(db) as connection:
+                        counts = dict(connection.execute("select status,count(*) from execution_entity group by status"))
+                    if counts == {"error":1,"success":8}:
+                        break
+                    real_sleep(1)
                 else:
                     raise AssertionError(f"Unexpected n8n execution statuses: {counts}")
                 print("Runtime terminal execution metadata:", counts, flush=True)
