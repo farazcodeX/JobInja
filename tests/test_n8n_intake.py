@@ -178,3 +178,72 @@ def test_json_approval_failure_never_calls_provider(tmp_path, monkeypatch, modif
     assert status["status"] == "partial" and status["reason_code"] == "evaluation_blocked"
     row, = JsonApplicationStore(cfg["DATA_DIR"] / "applications.json").records()
     assert row.current_evaluation is None and not calls
+
+@pytest.mark.parametrize("changes", [
+    {"applied_at": "not-a-date"},
+    {"applied_at": "123"},
+    {"candidate_name": "Synthetic\x00applicant"},
+    {"filename": "NUL.pdf"},
+    {"filename": "bad?.pdf"},
+    {"resume_base64": "AB=="},
+    {"resume_base64": ""},
+])
+def test_invalid_json_metadata_rejected_before_worker(tmp_path, monkeypatch, changes):
+    cfg = manifest_settings(tmp_path)
+    calls = fake_gemini(monkeypatch)
+    client = create_app(cfg).test_client()
+    data = payload() | changes
+    assert post(client, data).status_code == 400
+    assert not JsonApplicationStore(cfg["DATA_DIR"] / "applications.json").records()
+    assert client.get("/api/scan/status", headers=HEADERS).json["status"] == "idle"
+    assert not calls
+
+
+def test_invalid_document_and_malformed_json_do_not_create_work(tmp_path, monkeypatch):
+    cfg = manifest_settings(tmp_path)
+    calls = fake_gemini(monkeypatch)
+    client = create_app(cfg).test_client()
+    assert client.post("/api/employer/intake", headers=HEADERS,
+                       data="{", content_type="application/json").status_code == 400
+    for data in (payload(b"not a PDF"), payload(b"%PDF-1.7\n%%EOF"),
+                 payload() | {"filename": "synthetic.docx"}):
+        assert post(client, data).status_code == 400
+    assert not JsonApplicationStore(cfg["DATA_DIR"] / "applications.json").records()
+    assert not calls
+
+
+@pytest.mark.parametrize("changes", [
+    {"candidate_name": "Synthetic\x00applicant"}, {"filename": "NUL.pdf"},
+    {"filename": "bad?.pdf"}, {"resume_base64": "AB=="}, {"applied_at": "123"},
+])
+def test_webhook_rejects_unsafe_metadata(changes):
+    assert code("Validate Intake", {"body": payload() | changes})["httpStatus"] == 400
+
+
+def test_json_oversized_original_rejected(tmp_path, monkeypatch):
+    cfg = manifest_settings(tmp_path)
+    calls = fake_gemini(monkeypatch)
+    client = create_app(cfg).test_client()
+    data = payload(b"x" * (8 * 1024 * 1024 + 1))
+    assert post(client, data).status_code == 413
+    assert not JsonApplicationStore(cfg["DATA_DIR"] / "applications.json").records()
+    assert not calls
+
+
+def test_exact_run_status_after_orphaned_worker_restart(tmp_path, monkeypatch):
+    cfg = manifest_settings(tmp_path)
+    calls = fake_gemini(monkeypatch)
+    client = create_app(cfg).test_client()
+    data = payload()
+    original = terminal(client, post(client, data))
+    scans = cfg["DATA_DIR"] / "scans.json"
+    runs = json.loads(scans.read_text())
+    orphan = "f" * 32
+    runs[orphan] = {"run_id": orphan, "status": "running", "source": "real"}
+    scans.write_text(json.dumps(runs))
+    restarted = create_app(cfg).test_client()
+    assert restarted.get("/api/scan/status?run_id="+orphan, headers=HEADERS).json["reason_code"] == "worker_interrupted"
+    assert restarted.get("/api/scan/status?run_id="+original["run_id"], headers=HEADERS).json["status"] == "completed"
+    retry = terminal(restarted, post(restarted, data))
+    assert retry["status"] == "completed" and retry["run_id"] != orphan
+    assert len(JsonApplicationStore(cfg["DATA_DIR"] / "applications.json").records()) == len(calls) == 1
