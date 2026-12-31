@@ -448,3 +448,104 @@ def test_backup_cli_is_importable_outside_project(tmp_path):
     result = subprocess.run([sys.executable, str(script), "--help"], cwd=tmp_path, capture_output=True, text=True)
     assert result.returncode == 0
     assert "backup-encrypted" in result.stdout and "restore-encrypted" in result.stdout
+
+
+@pytest.mark.parametrize("name", ["bad?.pdf", "bad|name.pdf", "bad<name>.pdf", "bad\x01.pdf",
+                                  "COM¹.txt", "CONOUT$.txt", "NUL .txt"])
+def test_verify_rejects_windows_unsafe_archive_paths(tmp_path, name):
+    archive = tmp_path / "backup.zip"
+    payload = b"synthetic"
+    manifest = {"schema_version": 1, "files": [
+        {"path": name, "sha256": hashlib.sha256(payload).hexdigest(), "size_bytes": len(payload)}
+    ]}
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr(name, payload)
+        bundle.writestr("backup-manifest.json", json.dumps(manifest))
+        bundle.writestr("backup-metadata.json", json.dumps({"schema_version": 1, "file_count": 1}))
+    _sidecar(archive)
+    with pytest.raises(BackupError, match="platform"):
+        verify_backup(archive)
+
+
+@pytest.mark.parametrize("mode", ["pkcs1", "oaep-sha1", "mgf1-sha1"])
+def test_encrypted_restore_rejects_unsupported_rsa_wrapping(encrypted_recovery_fixture, tmp_path, mode):
+    import subprocess
+    from jobinja.backup import restore_encrypted_backup
+    data, scratch, certificate, key, archive, _ = encrypted_recovery_fixture
+    plain = create_backup(data, tmp_path / "plain-backup")["archive_path"]
+    args = ["openssl", "cms", "-encrypt", "-binary", "-aes-256-gcm", "-in", plain,
+            "-outform", "DER", "-out", str(archive), "-recip", str(certificate)]
+    if mode != "pkcs1":
+        args += ["-keyopt", "rsa_padding_mode:oaep", "-keyopt", "rsa_oaep_md:" + ("sha1" if mode == "oaep-sha1" else "sha256")]
+        if mode == "mgf1-sha1":
+            args += ["-keyopt", "rsa_mgf1_md:sha1"]
+    subprocess.run(args, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    expected = hashlib.sha256(archive.read_bytes()).hexdigest()
+    target = tmp_path / "unsupported-restore"
+    with pytest.raises(BackupError, match="supported authenticated"):
+        restore_encrypted_backup(archive, target, certificate, key, scratch, expected_sha256=expected)
+    assert not target.exists() and not list(scratch.iterdir())
+
+
+def test_archive_rejects_embedded_nul_filename(tmp_path):
+    archive = tmp_path / "backup.zip"
+    payload = b"synthetic"
+    manifest = {"schema_version": 1, "files": [
+        {"path": "resume.pdf", "size_bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
+    ]}
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("resume.pdfXsuffix", payload)
+        bundle.writestr("backup-manifest.json", json.dumps(manifest))
+        bundle.writestr("backup-metadata.json", json.dumps({"file_count": 1}))
+    archive.write_bytes(archive.read_bytes().replace(b"resume.pdfXsuffix", b"resume.pdf\x00suffix"))
+    _sidecar(archive)
+    with pytest.raises(BackupError, match="non-canonical"):
+        verify_backup(archive)
+
+
+def test_backup_rejects_hard_link(tmp_path):
+    import os
+    data = tmp_path / "source"
+    data.mkdir()
+    original = tmp_path / "synthetic.pdf"
+    original.write_bytes(b"synthetic")
+    os.link(original, data / "resume.pdf")
+    with pytest.raises(BackupError, match="non-regular"):
+        create_backup(data, tmp_path / "backups")
+    assert not list((tmp_path / "backups").iterdir())
+
+
+def test_backup_rejects_redirected_subtree(tmp_path):
+    import os
+    import subprocess
+    data = tmp_path / "source"
+    data.mkdir()
+    (data / "applications.json").write_text("{}")
+    external = tmp_path / "external"
+    external.mkdir()
+    (external / "synthetic.pdf").write_bytes(b"synthetic")
+    redirected = data / "redirected"
+    if os.name == "nt":
+        subprocess.run(["cmd.exe", "/c", "mklink", "/J", str(redirected), str(external)],
+                       check=True, capture_output=True)
+        assert redirected.is_junction()
+    else:
+        redirected.symlink_to(external, target_is_directory=True)
+        assert redirected.is_symlink()
+    with pytest.raises(BackupError, match="redirected directory"):
+        create_backup(data, tmp_path / "backups")
+    assert not list((tmp_path / "backups").iterdir())
+
+
+def test_verify_rejects_invalid_or_missing_sidecar(tmp_path):
+    data = tmp_path / "source"
+    data.mkdir()
+    (data / "applications.json").write_text("{}")
+    archive = Path(create_backup(data, tmp_path / "backups")["archive_path"])
+    sidecar = archive.with_name(archive.name + ".sha256")
+    sidecar.write_text("invalid digest")
+    with pytest.raises(BackupError, match="sidecar is invalid"):
+        verify_backup(archive)
+    sidecar.unlink()
+    with pytest.raises(BackupError, match="sidecar is missing"):
+        verify_backup(archive)
