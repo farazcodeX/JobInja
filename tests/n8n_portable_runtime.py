@@ -84,7 +84,7 @@ def main():
         cfg = manifest_settings(root)
         calls = fake_gemini(monkey)
         app = create_app(cfg)
-        fault = {"timeout": False}
+        fault = {"timeout": False, "worker": False}
         @app.before_request
         def synthetic_timeout():
             if fault["timeout"] and request.method == "POST" and request.path == "/api/employer/intake":
@@ -95,6 +95,8 @@ def main():
         def held(*args, **kwargs):
             entered.set()
             assert release.wait(30), "Fixture collection hold timed out"
+            if fault["worker"]:
+                raise RuntimeError("Synthetic worker interruption")
             return collect(*args, **kwargs)
         monkey.setattr(api, "collect_received_resume", held)
         http = make_server("127.0.0.1", 0, app, threaded=True,
@@ -125,7 +127,7 @@ def main():
         opener = build_opener(ProxyHandler({}), HTTPSHandler(
             context=ssl.create_default_context(cafile=str(root/"tls.crt"))))
         def req(url, data=None, headers=None):
-            request = Request(url, data=json.dumps(data).encode() if data is not None else None,
+            request = Request(url, data=(data if isinstance(data, bytes) else json.dumps(data).encode()) if data is not None else None,
                               headers={"Content-Type":"application/json", **(headers or {})})
             try:
                 with opener.open(request, timeout=20) as response:
@@ -177,6 +179,9 @@ def main():
                 expect("invalid encoding", req(url, data|{"resume_base64":"!!!"}, auth)[0], (400,))
                 expect("missing field", req(url, {k:v for k,v in data.items() if k!="job_id"}, auth)[0], (400,))
                 expect("posting mismatch", req(url, data|{"job_id":"other"}, auth)[0], (403,))
+                expect("malformed JSON (n8n parser)", req(url, b"{", auth)[0], (422,))
+                expect("oversized original", req(url, payload(b"x" * (8 * 1024 * 1024 + 1)), auth)[0], (413,))
+                expect("malformed original", req(url, payload(b"not a PDF"), auth)[0], (400,))
                 status, outcome = req(url, data, auth)
                 expect("authorized intake", status, (202,))
                 try:
@@ -192,28 +197,46 @@ def main():
                 assert terminal(outcome)["status"] == "completed"
                 store = JsonApplicationStore(cfg["DATA_DIR"]/"applications.json")
                 assert len(store.records()) == len(calls) == 1
-                registry = cfg["RUBRIC_APPROVALS"]
-                obj = json.loads(registry.read_text())
-                obj["approvals"][0]["revoked_at"] = "2026-01-02T10:00:00Z"
-                registry.write_text(json.dumps(obj))
-                status, outcome = req(url, data|{"application_id":"a2"}, auth)
-                expect("revoked approval intake", status, (202,))
-                assert terminal(outcome)["reason_code"] == "evaluation_blocked"
-                assert len(store.records()) == 2 and len(calls) == 1
-                # Test the actual HTTP Request node timeout and network failure.
+                # Exercise a worker failure and retry the same identity without a duplicate call.
+                fault["worker"] = True
+                status, outcome = req(url, data, auth)
+                expect("worker failure receipt", status, (202,))
+                assert terminal(outcome)["status"] == "failed"
+                fault["worker"] = False
+                status, outcome = req(url, data, auth)
+                expect("worker recovery receipt", status, (202,))
+                assert terminal(outcome)["status"] == "completed"
+                assert len(store.records()) == len(calls) == 1
+                # Actual HTTP Request node timeout, then a confirmed retry.
                 fault["timeout"] = True
                 status, timed = req(url, data, auth)
                 expect("downstream timeout", status, (503,))
                 assert timed["reasonCode"] == "submission_unconfirmed"
                 fault["timeout"] = False
-                # Let accepted executions poll before closing the backend.
-                # Three handled rejections, busy, timeout and two completions
-                # are successful; approval block fails.
+                status, outcome = req(url, data, auth)
+                expect("transient recovery", status, (202,))
+                assert terminal(outcome)["status"] == "completed"
+                assert len(store.records()) == len(calls) == 1
+                registry = cfg["RUBRIC_APPROVALS"]
+                approved = json.loads(registry.read_text())
+                for i, (field, invalid) in enumerate((
+                    ("fingerprint", "0"*64),
+                    ("expires_at", "2026-01-02T10:00:00Z"),
+                    ("revoked_at", "2026-01-02T10:00:00Z"),
+                ), start=2):
+                    obj = json.loads(json.dumps(approved))
+                    obj["approvals"][0][field] = invalid
+                    registry.write_text(json.dumps(obj))
+                    status, outcome = req(url, data|{"application_id":f"a{i}"}, auth)
+                    expect(f"blocked approval ({field})", status, (202,))
+                    assert terminal(outcome)["reason_code"] == "evaluation_blocked"
+                    assert len(store.records()) == i and len(calls) == 1
+                # Wait until n8n itself completes the bounded exact-run polling.
                 db = state/".n8n"/"database.sqlite"
-                for _ in range(60):
+                for _ in range(90):
                     with sqlite3.connect(db) as connection:
                         counts = dict(connection.execute("select status,count(*) from execution_entity group by status"))
-                    if counts == {"error":1,"success":7}:
+                    if counts == {"error":4,"success":11}:
                         break
                     real_sleep(1)
                 else:
@@ -227,13 +250,13 @@ def main():
                 for _ in range(10):
                     with sqlite3.connect(db) as connection:
                         counts = dict(connection.execute("select status,count(*) from execution_entity group by status"))
-                    if counts == {"error":1,"success":8}:
+                    if counts == {"error":4,"success":12}:
                         break
                     real_sleep(1)
                 else:
                     raise AssertionError(f"Unexpected n8n execution statuses: {counts}")
                 print("Runtime terminal execution metadata:", counts, flush=True)
-                print("Two synthetic records; one synthetic provider call; no real data.", flush=True)
+                print("Four synthetic records; one synthetic provider call; no real data.", flush=True)
             finally:
                 process.terminate()
                 try:
