@@ -5,6 +5,8 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 import hashlib
+import base64
+import binascii
 from io import BytesIO
 from hmac import compare_digest
 import json
@@ -753,22 +755,49 @@ def create_app(
             abort(403)
         if not (contract or manifest):
             abort(503, "Configure an employer posting scope first.")
-        request.max_content_length = 21 * 1024 * 1024  # 20 MiB original plus multipart fields
+        # The portable webhook uses bounded JSON, while original browser handoffs
+        # retain their existing multipart contract. Both enter the same worker.
+        request.max_content_length = 21 * 1024 * 1024
         from jobinja.storage import Application
         from pydantic import ValidationError
 
-        employer = request.form.get("employer_id", "").strip()
-        posting = request.form.get("job_id", "").strip()
-        applicant = request.form.get("application_id", "").strip()
-        name = request.form.get("candidate_name", "").strip()
-        title = request.form.get("job_title", "").strip()
-        upload = request.files.get("resume")
-        if not all(0 < len(value) <= 512 for value in (employer, posting, applicant, name, title)) or upload is None:
-            abort(400, "Provide employer, posting and application identifiers, names and the original CV.")
-        suffix = Path(upload.filename or "").suffix.lower()
+        keys = ("employer_id", "job_id", "application_id", "candidate_name", "job_title")
+        if request.is_json:
+            limit = 8 * 1024 * 1024
+            request.max_content_length = 12 * 1024 * 1024
+            fields = request.get_json()
+            if not isinstance(fields, dict) or set(fields) - {*keys, "applied_at", "filename", "resume_base64"}:
+                abort(400, "Invalid intake payload.")
+            if any(not isinstance(fields.get(key), str) for key in (*keys, "filename", "resume_base64")):
+                abort(400, "Invalid intake fields.")
+            if fields.get("applied_at") is not None and not isinstance(fields["applied_at"], str):
+                abort(400, "Invalid application date.")
+            encoded = fields["resume_base64"]
+            if len(encoded) > 4 * ((limit + 2) // 3):
+                abort(413, "Original exceeds the JSON intake limit of 8 MiB.")
+            try:
+                content = base64.b64decode(encoded, validate=True)
+            except (ValueError, binascii.Error):
+                abort(400, "Invalid original encoding.")
+            if len(content) > limit:
+                abort(413, "Original exceeds the JSON intake limit of 8 MiB.")
+            filename = fields["filename"]
+            if len(filename) > 255 or re.search(r"[\\/\x00-\x1f]", filename):
+                abort(400, "Invalid original filename.")
+        else:
+            fields = request.form
+            upload = request.files.get("resume")
+            if upload is None:
+                abort(400, "Provide the original CV.")
+            filename = upload.filename or ""
+            content = upload.stream.read(20 * 1024 * 1024 + 1)
+
+        employer, posting, applicant, name, title = (fields.get(key, "").strip() for key in keys)
+        if not all(0 < len(value) <= 512 for value in (employer, posting, applicant, name, title)):
+            abort(400, "Provide employer, posting and application identifiers and names.")
+        suffix = Path(filename).suffix.lower()
         if suffix not in {".pdf", ".docx"}:
             abort(400, "Only PDF and DOCX originals are supported.")
-        content = upload.stream.read(20 * 1024 * 1024 + 1)
         if not content or len(content) > 20 * 1024 * 1024:
             abort(413, "The original CV is empty or exceeds 20 MiB.")
 
@@ -806,7 +835,7 @@ def create_app(
             return application, rubric
 
         try:
-            requested_applied_at = request.form.get("applied_at") or None
+            requested_applied_at = fields.get("applied_at") or None
             scoped_application()
         except (ValueError, OSError, ValidationError, InvalidStore):
             abort(403, "The employer, posting or application is outside the configured intake scope.")
