@@ -45,7 +45,7 @@ from jobinja.health import (
     employer_session_status, hr_rubric_status, n8n_status,
 )
 from jobinja.jobinja_export import ExportBundle, load_bundle
-from jobinja.resume import MAX_RESUME_BYTES, archived_resume_digest, resolve_archived_resume, validate_pdf_document
+from jobinja.resume import MAX_RESUME_BYTES, archived_resume_digest, resolve_archived_resume, validate_pdf_document, validate_docx_archive
 from jobinja.private_directory import directory_accessible, private_directory
 from jobinja.reporting import export_report
 from jobinja.publication import publish, publication_destination
@@ -770,8 +770,18 @@ def create_app(
                 abort(400, "Invalid intake payload.")
             if any(not isinstance(fields.get(key), str) for key in (*keys, "filename", "resume_base64")):
                 abort(400, "Invalid intake fields.")
-            if fields.get("applied_at") is not None and not isinstance(fields["applied_at"], str):
-                abort(400, "Invalid application date.")
+            if any(not 0 < len(fields[key].strip()) <= 512
+                   or re.search(r"[\x00-\x1f\x7f\ud800-\udfff]", fields[key]) for key in keys):
+                abort(400, "Invalid intake fields.")
+            applied = fields.get("applied_at")
+            if applied is not None:
+                if (not isinstance(applied, str) or len(applied) > 64
+                        or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T[^\s]+", applied)):
+                    abort(400, "Invalid application date.")
+                try:
+                    datetime.fromisoformat(applied)
+                except ValueError:
+                    abort(400, "Invalid application date.")
             encoded = fields["resume_base64"]
             if len(encoded) > 4 * ((limit + 2) // 3):
                 abort(413, "Original exceeds the JSON intake limit of 8 MiB.")
@@ -781,8 +791,13 @@ def create_app(
                 abort(400, "Invalid original encoding.")
             if len(content) > limit:
                 abort(413, "Original exceeds the JSON intake limit of 8 MiB.")
+            if not content or base64.b64encode(content).decode("ascii") != encoded:
+                abort(400, "Invalid original encoding.")
             filename = fields["filename"]
-            if len(filename) > 255 or re.search(r"[\\/\x00-\x1f]", filename):
+            if (not 0 < len(filename) <= 255 or filename != filename.strip()
+                    or re.search(r'[\\/<>:"|?*\x00-\x1f\x7f\ud800-\udfff]', filename)
+                    or re.fullmatch(r"(?i:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])",
+                                    filename.split(".", 1)[0].rstrip(" "))):
                 abort(400, "Invalid original filename.")
         else:
             fields = request.form
@@ -839,6 +854,24 @@ def create_app(
             scoped_application()
         except (ValueError, OSError, ValidationError, InvalidStore):
             abort(403, "The employer, posting or application is outside the configured intake scope.")
+
+        # Reject malformed JSON originals before creating a run or applicant.
+        # The worker still applies the existing complete archival/extraction checks.
+        if request.is_json:
+            # Do not parse a second original while the serialized worker is active.
+            with runs.exclusive():
+                try:
+                    if suffix == ".pdf":
+                        if not content.startswith(b"%PDF-") or not content[-1024:].rstrip().endswith(b"%%EOF"):
+                            raise ValueError("Invalid PDF envelope")
+                        with pymupdf.open(stream=content, filetype="pdf") as document:
+                            validate_pdf_document(document)
+                    else:
+                        validate_docx_archive(BytesIO(content))
+                        from docx import Document
+                        Document(BytesIO(content))
+                except Exception:
+                    abort(400, "The original CV failed document validation.")
 
         def process_received():
             scoped_records()
