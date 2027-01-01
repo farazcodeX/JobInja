@@ -556,7 +556,8 @@ def test_isolated_backup_restore_reads_original_and_report(tmp_path, monkeypatch
     assert len(calls) == 1
 
 
-def test_encrypted_restore_preserves_two_document_types_and_health(tmp_path, monkeypatch):
+@pytest.mark.parametrize("legacy", [False, True], ids=["current", "legacy-duplicate"])
+def test_encrypted_restore_preserves_two_document_types_and_health(tmp_path, monkeypatch, legacy):
     from docx import Document
 
     cfg = manifest_settings(tmp_path)
@@ -577,8 +578,21 @@ def test_encrypted_restore_preserves_two_document_types_and_health(tmp_path, mon
     assert len(before) == 2 and len(calls) == 1
     assert {row.application.application_id for row in before} == {"pdf", "docx"}
     assert all(row.checkpoint == Checkpoint.EXPORTED for row in before)
+    if legacy:
+        path = cfg["DATA_DIR"] / "applications.json"
+        snapshot = json.loads(path.read_bytes())
+        snapshot["version"] = 1
+        first = snapshot["records"][0]
+        # Distinct historical source keys for the same canonical application.
+        alternate = json.loads(json.dumps(first))
+        first["application"]["source"] = "jobinja"
+        alternate["application"]["source"] = "jobinja-employer"
+        snapshot["records"].append(alternate)
+        path.write_text(json.dumps(snapshot))
+        before = JsonApplicationStore(path).records()
+        assert len(before) == 2
 
-    from jobinja.backup import create_encrypted_backup, restore_encrypted_backup
+    from jobinja.backup import create_encrypted_backup, restore_encrypted_backup, _snapshot_inventory
     from jobinja.private_directory import private_directory
     keys = private_directory(tmp_path / "synthetic-keys")
     scratch = private_directory(tmp_path / "private-scratch")
@@ -587,14 +601,22 @@ def test_encrypted_restore_preserves_two_document_types_and_health(tmp_path, mon
                     "-subj", "/CN=JobInja synthetic recovery", "-keyout", str(key), "-out", str(certificate)],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     key.chmod(0o600)
-    backup = create_encrypted_backup(cfg["DATA_DIR"], tmp_path / "encrypted-backup", certificate, scratch)
+    source = cfg["DATA_DIR"]
+    source_files = {p.relative_to(source): p.read_bytes() for p in _snapshot_inventory(source)}
+    backup = create_encrypted_backup(source, tmp_path / "encrypted-backup", certificate, scratch)
     restored = tmp_path / "isolated"
     verified = restore_encrypted_backup(backup["encrypted_archive_path"], restored, certificate, key, scratch,
                                         expected_sha256=backup["ciphertext_sha256"])
     assert verified["restore_status"] == "verified" and verified["encryption_authenticated"]
+    assert backup["manifest_sha256"] == verified["manifest_sha256"]
+    assert backup["archive_sha256"] == verified["archive_sha256"]
+    assert backup["file_count"] == verified["file_count"]
+    assert backup["uncompressed_size_bytes"] == verified["uncompressed_size_bytes"]
     assert not list(scratch.iterdir())
     after = JsonApplicationStore(restored / "applications.json").records()
     assert after == before
+    assert {p.relative_to(restored): p.read_bytes() for p in _snapshot_inventory(restored)} == source_files
+    assert {p.relative_to(source): p.read_bytes() for p in _snapshot_inventory(source)} == source_files
 
     service = create_app(cfg | {"DATA_DIR": restored}).test_client()
     assert service.get("/healthz").status_code == 200
