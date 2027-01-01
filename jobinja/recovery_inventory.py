@@ -48,11 +48,14 @@ def _excluded(relative: Path, *, is_dir: bool) -> bool:
 
 
 
-def inventory_digest(root: Path, inventory: dict) -> str:
-    """Bind the selected snapshot to the root and exact relative metadata."""
+def inventory_digest(root: Path, inventory: dict, *, scan_name="scans.json",
+                     workflow_name="workflow.json", approval: Path | None = None) -> str:
+    """Bind selected metadata to the root and effective persistent-store layout."""
     info = root.stat(follow_symlinks=False)
     h = hashlib.sha256()
-    h.update(json.dumps([info.st_dev, info.st_ino]).encode("ascii") + b"\n")
+    h.update(json.dumps([info.st_dev, info.st_ino, scan_name, workflow_name,
+                         approval.as_posix() if approval is not None else None],
+                        ensure_ascii=True).encode("ascii") + b"\n")
     for path in sorted(inventory, key=lambda p: p.relative_to(root).as_posix()):
         row = [path.relative_to(root).as_posix(), *inventory[path]]
         h.update(json.dumps(row, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n")
@@ -78,26 +81,43 @@ def _category(relative: Path, scan_name: str, workflow_name: str, approval: Path
     return "other"
 
 
+def _metadata(info: os.stat_result) -> tuple:
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
 def inspect_inventory(root: Path, *, scan_name="scans.json", workflow_name="workflow.json",
                       approval: Path | None = None) -> dict:
     """Count all regular entries including exclusions; do not emit names or hashes of contents."""
     root = Path(root)
     result = {"complete": False, "selected_file_count": 0, "selected_bytes": 0,
               "excluded_file_count": 0, "excluded_bytes": 0, "allocated_bytes": 0,
+              "regular_file_count": 0, "directory_count": 0, "changed_entries": 0,
               "unsafe_entries": 0, "metadata_errors": 0, "categories": {},
-              "inventory_sha256": None, "directories": {"other": 0, "excluded": 0}, "file_types": {},
+              "inventory_sha256": None, "directories": {"other": 0, "excluded": 0, "resume_tree": 0}, "file_types": {},
               "expected": {}}
     inventory = {}
+    observed = {}
     seen = 0
     allocated = 0
     try:
         if not root.is_absolute() or root.resolve(strict=True) != root or not root.is_dir():
             raise OSError
-        device = root.stat().st_dev
+        root_info = root.stat(follow_symlinks=False)
+        device = root_info.st_dev
+        observed[root] = _metadata(root_info)
+        result["directory_count"] = 1  # Includes the inspected root.
+        allocated = getattr(root_info, "st_blocks", 0) * 512
         def fail(_error):
             result["metadata_errors"] += 1
         for current, dirs, files in os.walk(root, topdown=True, followlinks=False, onerror=fail):
             current_path = Path(current)
+            # Refuse to inspect entries of a directory whose identity changed
+            # after it was enumerated. The final pass also checks exclusions.
+            if (current_path.resolve(strict=True) != current_path
+                    or _metadata(current_path.stat(follow_symlinks=False)) != observed.get(current_path)):
+                result["changed_entries"] += 1
+                dirs[:] = []
+                continue
             for name in sorted(dirs + files):
                 child = current_path / name
                 rel = child.relative_to(root)
@@ -111,13 +131,19 @@ def inspect_inventory(root: Path, *, scan_name="scans.json", workflow_name="work
                         if name in dirs:
                             dirs.remove(name)
                         continue
+                    observed[child] = _metadata(info)
                     allocated += getattr(info, "st_blocks", 0) * 512
                     if stat.S_ISDIR(info.st_mode):
+                        result["directory_count"] += 1
                         if _excluded(rel, is_dir=True) or any(_excluded(parent, is_dir=True) for parent in rel.parents if parent != Path(".")):
                             result["directories"]["excluded"] += 1
-                        elif rel.parts[0] != "resumes":
+                        elif rel.parts[0] == "resumes":
+                            result["directories"]["resume_tree"] += 1
+                        else:
                             result["directories"]["other"] += 1
                         continue
+                    if stat.S_ISREG(info.st_mode):
+                        result["regular_file_count"] += 1
                     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                         result["unsafe_entries"] += 1
                         continue
@@ -134,11 +160,20 @@ def inspect_inventory(root: Path, *, scan_name="scans.json", workflow_name="work
                     counts = result["categories"].setdefault(cat, {"files": 0, "bytes": 0})
                     counts["files"] += 1
                     counts["bytes"] += info.st_size
-                    inventory[child] = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                    inventory[child] = _metadata(info)
                 except OSError:
                     result["metadata_errors"] += 1
                     if name in dirs:
                         dirs.remove(name)
+        # A read-only walk is not a transactional snapshot. Detect ordinary
+        # concurrent changes to the root, directories and selected/excluded
+        # files; publish no approval digest if the observation changed.
+        for path, before in observed.items():
+            try:
+                if path.resolve(strict=True) != path or _metadata(path.stat(follow_symlinks=False)) != before:
+                    result["changed_entries"] += 1
+            except OSError:
+                result["metadata_errors"] += 1
         result["selected_file_count"] = len(inventory)
         result["selected_bytes"] = sum(row[2] for row in inventory.values())
         result["allocated_bytes"] = allocated if os.name == "posix" else None
@@ -150,9 +185,10 @@ def inspect_inventory(root: Path, *, scan_name="scans.json", workflow_name="work
             "excel": root / "report.xlsx" in inventory,
             "approval_registry": None if approval is None else root / approval in inventory,
         }
-        result["complete"] = not result["metadata_errors"] and not result["unsafe_entries"]
+        result["complete"] = not (result["metadata_errors"] or result["unsafe_entries"] or result["changed_entries"])
         if result["complete"] and result["expected"]["applications"]:
-            result["inventory_sha256"] = inventory_digest(root, inventory)
+            result["inventory_sha256"] = inventory_digest(root, inventory, scan_name=scan_name,
+                                                          workflow_name=workflow_name, approval=approval)
     except (OSError, ValueError, RuntimeError):
         result["metadata_errors"] += 1
     return result
@@ -160,7 +196,12 @@ def inspect_inventory(root: Path, *, scan_name="scans.json", workflow_name="work
 
 def _mount_for(path: Path, mounts: list[tuple[str, Path]]) -> tuple[str, Path] | None:
     matching = [(identifier, target) for identifier, target in mounts if path.is_relative_to(target)]
-    return max(matching, key=lambda item: len(item[1].parts), default=None)
+    if not matching:
+        return None
+    depth = max(len(target.parts) for _, target in matching)
+    deepest = [entry for entry in matching if len(entry[1].parts) == depth]
+    # Stacked mounts at the same path are ambiguous in mountinfo alone.
+    return deepest[0] if len(deepest) == 1 else None
 
 
 def _mounts(proc: Path) -> list[tuple[str, Path]]:
@@ -177,15 +218,27 @@ def inspect_runtime(pid: int, expected_mount: Path = Path("/data")) -> dict:
     """Read only the allowlisted process settings; never emit its environment/cmdline."""
     result = {"timestamp_utc": datetime.now(UTC).isoformat(), "status": "UNVERIFIED",
               "runtime_revision_metadata": None, "runtime_source_sha256": {},
-              "mount_matches": False, "runtime_entrypoint_confirmed": False, "inventory": None}
+              "mount_matches": False, "runtime_entrypoint_confirmed": False, "inventory": None,
+              "backup_readiness": "NOT_ESTABLISHED"}
     try:
         if not sys.platform.startswith("linux") or pid <= 0:
             raise OSError
         proc = Path("/proc") / str(pid)
-        if (proc / "ns/mnt").stat().st_ino != Path("/proc/self/ns/mnt").stat().st_ino:
+        if (not os.path.samestat((proc / "ns/mnt").stat(), Path("/proc/self/ns/mnt").stat())
+                or not os.path.samestat((proc / "root").stat(), Path("/").stat())):
             raise OSError
-        command = (proc / "cmdline").read_bytes()
-        result["runtime_entrypoint_confirmed"] = b"gunicorn" in command and b"jobinja.api:create_app()" in command
+        # PID selection is an operator check, not a cryptographic source claim.
+        # Compare the exact target in an actual Gunicorn argv or process title.
+        args = (proc / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+        target = b"jobinja.api:create_app()"
+        executable = args[0].rsplit(b"/", 1)[-1]
+        title = args[0].rstrip()
+        result["runtime_entrypoint_confirmed"] = (
+            target in args[1:] and (executable == b"gunicorn" or
+                                    (executable.startswith(b"python") and
+                                     (args[1:3] == [b"-m", b"gunicorn"] or
+                                      args[1].rsplit(b"/", 1)[-1] == b"gunicorn")))
+        ) or title in (b"gunicorn: worker [" + target + b"]", b"gunicorn: master [" + target + b"]")
         if not result["runtime_entrypoint_confirmed"]:
             raise OSError
         wanted = {b"JOBINJA_DATA_DIR", b"RAILWAY_GIT_COMMIT_SHA", b"JOBINJA_SCAN_STORE_NAME",
@@ -212,13 +265,31 @@ def inspect_runtime(pid: int, expected_mount: Path = Path("/data")) -> dict:
         cwd = (proc / "cwd").resolve(strict=True)
         for name in ("jobinja/api.py", "jobinja/storage.py", "jobinja/scans.py", "deploy/start-flask.sh", "jobinja/provenance.py"):
             path = cwd / name
-            if path.is_file() and not path.is_symlink() and path.resolve() == path and path.stat().st_size <= 2 * 1024**2:
-                with path.open("rb") as stream:
-                    result["runtime_source_sha256"][name] = hashlib.file_digest(stream, "sha256").hexdigest()
+            if path.is_relative_to(configured) or (expected_mount != Path("/") and path.is_relative_to(expected_mount)):
+                continue
+            if path.is_file() and not path.is_symlink() and path.resolve() == path:
+                before = path.stat(follow_symlinks=False)
+                if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > 2 * 1024**2:
+                    continue
+                with open(path, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW)) as stream:
+                    if _metadata(os.fstat(stream.fileno())) != _metadata(before):
+                        raise OSError
+                    content = stream.read(2 * 1024**2 + 1)
+                    if len(content) != before.st_size:
+                        raise OSError
+                    digest = hashlib.sha256(content).hexdigest()
+                    if _metadata(path.stat(follow_symlinks=False)) != _metadata(before):
+                        raise OSError
+                    result["runtime_source_sha256"][name] = digest
         scan_name = settings.get("JOBINJA_SCAN_STORE_NAME", "scans.json")
         workflow_name = settings.get("JOBINJA_WORKFLOW_STORE_NAME", "workflow.json")
         if any(Path(name).name != name or not name.endswith(".json") or "\\" in name
                for name in (scan_name, workflow_name)):
+            raise OSError
+        reserved = {"applications.json", "jobs.json", "rubric-revisions.json", "demo-applications.json",
+                    "demo-jobs.json", "demo-scans.json", "demo-workflow.json"}
+        if scan_name.casefold() == workflow_name.casefold() or any(
+                name.casefold() in reserved for name in (scan_name, workflow_name)):
             raise OSError
         approval = settings.get("JOBINJA_RUBRIC_APPROVALS")
         approval_path = (cwd / approval) if approval else None
@@ -256,10 +327,22 @@ def inspect_runtime(pid: int, expected_mount: Path = Path("/data")) -> dict:
         result["inventory"] = inspect_inventory(configured, scan_name=scan_name, workflow_name=workflow_name,
             approval=approval_path.relative_to(configured) if approval_path and approval_path.is_relative_to(configured) else None)
         # Existing lock paths only. No acquisition and no creation at preflight.
-        result["lock_presence"] = {"applications": (configured / "applications.json.lock").is_file(),
-            "scans": (configured / Path(scan_name).with_suffix(".lock")).is_file(),
-            "workflow": (configured / (workflow_name + ".lock")).is_file(),
-            "jobs": (configured / "jobs.json.lock").is_file()}
+        def existing_lock(name):
+            path = configured / name
+            try:
+                info = path.stat(follow_symlinks=False)
+                return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not path.is_junction()
+            except OSError:
+                return False
+        result["lock_presence"] = {"applications": existing_lock("applications.json.lock"),
+            "scans": existing_lock(Path(scan_name).with_suffix(".lock")),
+            "workflow": existing_lock(workflow_name + ".lock"),
+            "jobs": existing_lock("jobs.json.lock")}
+        if (_mounts(proc) != mounts or not os.path.samestat((proc / "ns/mnt").stat(), Path("/proc/self/ns/mnt").stat())
+                or not os.path.samestat((proc / "root").stat(), Path("/").stat())):
+            result["mount_matches"] = False
+            result["inventory"]["complete"] = False
+            result["inventory"]["inventory_sha256"] = None
         if (result["mount_matches"] and result["inventory"]["inventory_sha256"]
                 and not result["external_approval_registry"]
                 and result["inventory"]["expected"]["approval_registry"] is not False):
