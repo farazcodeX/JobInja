@@ -960,3 +960,51 @@ def test_inventory_digest_failure_is_incomplete(tmp_path, monkeypatch):
     assert not result["complete"]
     assert result["metadata_errors"] == 1
     assert result["inventory_sha256"] is None and result["selected_inventory_sha256"] is None
+
+
+@pytest.mark.parametrize("scan_name,workflow_name", [
+    ("scan-token.json", "workflow.json"),
+    ("scans.json", "Review-Session.json"),
+])
+@pytest.mark.parametrize("present", [True, False])
+def test_configured_store_conflict_fails_closed(tmp_path, monkeypatch, scan_name, workflow_name, present):
+    from jobinja.recovery_inventory import inspect_inventory
+    data = tmp_path / "source"
+    data.mkdir()
+    (data / "applications.json").write_text('{"version":2,"records":[]}')
+    if present:
+        for name in (scan_name, workflow_name):
+            (data / name).write_text('{}')
+    monkeypatch.setenv("JOBINJA_SCAN_STORE_NAME", scan_name)
+    monkeypatch.setenv("JOBINJA_WORKFLOW_STORE_NAME", workflow_name)
+    inv = inspect_inventory(data, scan_name=scan_name, workflow_name=workflow_name)
+    assert inv["configured_store_conflict"] and not inv["complete"]
+    assert inv["inventory_sha256"] is None and inv["selected_inventory_sha256"] is None
+    for digest in (None, "0" * 64):
+        with pytest.raises(BackupError, match="privacy exclusions"):
+            create_backup(data, tmp_path / "backup", expected_inventory_sha256=digest)
+    assert not list((tmp_path / "backup").iterdir())
+    assert not list(data.glob("*.lock"))
+
+
+def test_safe_configured_stores_are_preserved(tmp_path, monkeypatch):
+    from jobinja.recovery_inventory import inspect_inventory
+    data = tmp_path / "source"
+    data.mkdir()
+    scan_name, workflow_name = "alternate-scans.json", "alternate-workflow.json"
+    monkeypatch.setenv("JOBINJA_SCAN_STORE_NAME", scan_name)
+    monkeypatch.setenv("JOBINJA_WORKFLOW_STORE_NAME", workflow_name)
+    files = {"applications.json": '{"version":2,"records":[]}', scan_name: '{"scans":[]}',
+             workflow_name: '{"reviews":[]}'}
+    for name, content in files.items():
+        (data / name).write_text(content)
+    for name in ("applications.json.lock", "alternate-scans.lock", "alternate-workflow.json.lock", "jobs.json.lock"):
+        (data / name).touch()
+    inv = inspect_inventory(data, scan_name=scan_name, workflow_name=workflow_name)
+    assert inv["complete"] and not inv["configured_store_conflict"]
+    assert inv["expected"]["scans"] and inv["expected"]["workflow"]
+    result = create_backup(data, tmp_path / "backup", expected_inventory_sha256=inv["inventory_sha256"])
+    target = tmp_path / "restore"
+    restore_backup(result["archive_path"], target)
+    for name, content in files.items():
+        assert (target / name).read_text() == content

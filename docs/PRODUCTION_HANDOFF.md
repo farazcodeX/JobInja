@@ -230,6 +230,12 @@ provenance remains unverified. Confirm the effective root is on the attached
 mount, the inventory is complete, the required artifact categories are present,
 and the filesystem accounting and exclusions are explained. An initialized
 nonempty applications file is not proof that its dataset is legitimately empty.
+A configured scan or workflow store name matching backup privacy exclusions
+(e.g. a name containing `token` or `session`) makes preflight incomplete without
+an approval digest; backup also refuses the configuration before opening writer
+locks. Do not relax privacy exclusions or rename live stores without a separate
+reviewed migration.
+
 The metadata-only preflight cannot establish record counts or JSON validity;
 those are checked in the separately authorized isolated restore. The total
 directory count includes the inspected root, and regular-file counts include

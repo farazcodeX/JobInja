@@ -25,7 +25,7 @@ from uuid import uuid4
 import zipfile
 
 from jobinja.private_directory import private_directory
-from jobinja.recovery_inventory import _excluded, inventory_digest, inspect_inventory, _mount_for, _mounts
+from jobinja.recovery_inventory import _configured_store_conflict, _excluded, inventory_digest, inspect_inventory, _mount_for, _mounts
 from jobinja.scans import scan_lock_path
 from jobinja.storage import InvalidStore, RunInProgress, _lock_file, _reject_redirected_path
 
@@ -227,6 +227,8 @@ def _consistent_snapshot_locks(data_dir: Path, *, existing_only=False, lock_prof
             or "/" in scan_name or "\\" in scan_name or not scan_name.endswith(".json")
             or scan_name in {"applications.json", workflow_name}):
         raise BackupError("The configured scan store name is invalid; refusing an inconsistent backup.")
+    if _configured_store_conflict(scan_name, workflow_name):
+        raise BackupError("A configured persistent store conflicts with backup privacy exclusions; refusing an incomplete backup.")
     workflow_lock_names = {f"{workflow_name}.lock", "workflow.json.lock"}
     scan_lock_names = {scan_lock_path(Path(scan_name)).name, "scans.lock"}
     lock_paths = sorted((
