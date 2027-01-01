@@ -67,7 +67,11 @@ def _category(relative: Path, scan_name: str, workflow_name: str, approval: Path
             "applications.json": "applications", "applications.json.v1.bak": "legacy_applications",
             scan_name: "scans", workflow_name: "workflow", "jobs.json": "jobs",
             "rubric-revisions.json": "rubric_revisions", "report.xlsx": "excel",
-            "cvs.csv": "csv", "cv.csv": "csv",
+            "applications.csv": "csv", "cvs.csv": "csv", "cv.csv": "csv",
+            "gemini-evaluation-cache.sqlite3": "evaluation_cache",
+            "gemini-evaluation-cache.sqlite3-wal": "evaluation_cache_auxiliary",
+            "gemini-evaluation-cache.sqlite3-shm": "evaluation_cache_auxiliary",
+            "gemini-evaluation-cache.sqlite3-journal": "evaluation_cache_auxiliary",
         }.get(relative.name, "other")
     if relative.parts[0] == "resumes":
         return {".pdf": "original_pdf", ".docx": "original_docx"}.get(relative.suffix.casefold(), "other_resume")
@@ -124,7 +128,7 @@ def inspect_inventory(root: Path, *, scan_name="scans.json", workflow_name="work
                         result["excluded_bytes"] += info.st_size
                         continue
                     suffix = rel.suffix.casefold()
-                    kind = suffix[1:] if suffix in {".pdf", ".docx", ".json", ".xlsx", ".csv", ".bak"} else "other"
+                    kind = suffix[1:] if suffix in {".pdf", ".docx", ".json", ".xlsx", ".csv", ".bak", ".sqlite3"} else "other"
                     result["file_types"][kind] = result["file_types"].get(kind, 0) + 1
                     cat = _category(rel, scan_name, workflow_name, approval)
                     counts = result["categories"].setdefault(cat, {"files": 0, "bytes": 0})
