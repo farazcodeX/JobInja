@@ -25,7 +25,7 @@ from uuid import uuid4
 import zipfile
 
 from jobinja.private_directory import private_directory
-from jobinja.recovery_inventory import _excluded, inventory_digest
+from jobinja.recovery_inventory import _excluded, inventory_digest, inspect_inventory, _mount_for, _mounts
 from jobinja.scans import scan_lock_path
 from jobinja.storage import InvalidStore, RunInProgress, _lock_file, _reject_redirected_path
 
@@ -90,6 +90,81 @@ def _unredirected(path: str | Path) -> Path:
 
 def _overlaps(a: Path, b: Path) -> bool:
     return a.is_relative_to(b) or b.is_relative_to(a)
+
+
+def _live_mount() -> Path:
+    return Path(os.path.abspath("/data"))
+
+
+def _protected_roots() -> list[Path]:
+    roots = [_live_mount()]
+    if configured := os.getenv("JOBINJA_DATA_DIR"):
+        roots.append(_unredirected(configured))
+    return roots
+
+
+def _railway_context() -> bool:
+    # Provider metadata is a conservative safety hint, not proof of provenance.
+    return any(os.getenv(name) for name in
+               ("RAILWAY_PROJECT_ID", "RAILWAY_SERVICE_ID", "RAILWAY_ENVIRONMENT_NAME"))
+
+
+def _live_source(source: Path) -> bool:
+    return _overlaps(source, _live_mount()) or _railway_context()
+
+
+def _require_live_source(source: Path, guarded: bool) -> bool:
+    if not _live_source(source):
+        return False
+    if not guarded:
+        raise BackupError("A live-mount backup requires a reviewed inventory and existing writer locks.")
+    configured = os.getenv("JOBINJA_DATA_DIR")
+    if (not configured or _unredirected(configured) != source
+            or not source.is_relative_to(_live_mount()) or not sys.platform.startswith("linux")):
+        raise BackupError("The live source must match the configured root on the reviewed persistent mount.")
+    try:
+        mounts = _mounts(Path("/proc/self"))
+        actual = _mount_for(source, mounts)
+        expected = _mount_for(_live_mount(), mounts)
+        if (not actual or actual != expected or actual[1] != _live_mount()
+                or source.stat().st_dev != _live_mount().stat().st_dev
+                or any(target != _live_mount() and target.is_relative_to(source) for _, target in mounts)):
+            raise OSError
+    except (OSError, ValueError, IndexError):
+        raise BackupError("The reviewed persistent mount is missing or ambiguous; refusing live backup.") from None
+    return True
+
+
+def _check_destination(path: Path, *, source: Path | None = None, live=False) -> None:
+    if any(_overlaps(path, root) for root in _protected_roots()):
+        raise BackupError("Keep recovery storage outside the live data directory and mount.")
+    if live and source is not None:
+        # Reject aliases on the source filesystem before creating any directory.
+        ancestor = path
+        while not ancestor.exists() and ancestor != ancestor.parent:
+            ancestor = ancestor.parent
+        try:
+            if ancestor.stat().st_dev == source.stat().st_dev:
+                raise BackupError("Keep live recovery staging on a separate filesystem.")
+        except OSError:
+            raise BackupError("Could not verify the recovery destination filesystem.") from None
+
+
+def _verify_reviewed_inventory(source: Path, digest: str) -> dict:
+    scan_name = os.getenv("JOBINJA_SCAN_STORE_NAME", "scans.json")
+    workflow_name = os.getenv("JOBINJA_WORKFLOW_STORE_NAME", "workflow.json")
+    approval = None
+    if configured := os.getenv("JOBINJA_RUBRIC_APPROVALS"):
+        path = _unredirected(configured)
+        if not path.is_relative_to(source):
+            raise BackupError("An external approval registry is not covered by this snapshot.")
+        approval = path.relative_to(source)
+    policy = {"scan_name": scan_name, "workflow_name": workflow_name, "approval": approval}
+    observation = inspect_inventory(source, **policy)
+    if (not observation["complete"] or observation["inventory_sha256"] != digest
+            or observation["expected"]["approval_registry"] is False):
+        raise BackupError("Persistent data no longer matches the complete reviewed inventory.")
+    return policy
 
 
 def _publish_directory(staging: Path, target: Path) -> None:
@@ -172,8 +247,9 @@ def _consistent_snapshot_locks(data_dir: Path, *, existing_only=False, lock_prof
         # Never use this profile for a newer deployment or a custom layout.
         if (scan_name != "scans.json" or workflow_name != "workflow.json"
                 or any((data_dir / name).exists() for name in (
-                    "workflow.json", "jobs.json", "rubric-revisions.json", "demo-applications.json",
-                    "demo-workflow.json", "demo-jobs.json", "demo-scans.json"))):
+                    "workflow.json", "jobs.json", "rubric-revisions.json", "workflow.json.lock", "jobs.json.lock",
+                    "demo-applications.json", "demo-workflow.json", "demo-jobs.json", "demo-scans.json",
+                    "demo-applications.json.lock", "demo-workflow.json.lock", "demo-jobs.json.lock", "demo-scans.lock"))):
             raise BackupError("The reviewed legacy lock profile cannot coordinate this persistent layout.")
         lock_paths = [data_dir / "applications.json.lock", data_dir / "scans.lock"]
     elif existing_only:
@@ -278,7 +354,8 @@ def _snapshot_inventory(data_dir: Path) -> dict[Path, tuple[int, int, int, int, 
 
 
 def create_backup(data_dir: str | Path, destination: str | Path, *,
-                  expected_inventory_sha256: str | None = None, lock_profile="current") -> dict:
+                  expected_inventory_sha256: str | None = None, lock_profile="current",
+                  _encrypted_staging=False) -> dict:
     """Create and verify an immutable backup directory; never replace an existing one."""
     source_root = _unredirected(data_dir)
     try:
@@ -289,14 +366,16 @@ def create_backup(data_dir: str | Path, destination: str | Path, *,
         raise BackupError("The persistent-data path must be a directory.")
 
     guarded = expected_inventory_sha256 is not None
-    if source_root.is_relative_to(Path(os.path.abspath("/data"))) and not guarded:
-        raise BackupError("A live-mount backup requires a reviewed inventory and existing writer locks.")
+    live = _require_live_source(source_root, guarded)
+    if live and not _encrypted_staging:
+        raise BackupError("A live backup must use the encrypted recovery command and private staging.")
     if lock_profile not in {"legacy", "current"} or (lock_profile == "legacy" and not guarded):
         raise BackupError("A legacy lock profile requires a reviewed inventory digest.")
     if guarded and (not isinstance(expected_inventory_sha256, str) or len(expected_inventory_sha256) != 64
                     or any(char not in "0123456789abcdef" for char in expected_inventory_sha256)):
         raise BackupError("A valid reviewed inventory SHA-256 is required.")
     destination_root = _unredirected(destination)
+    _check_destination(destination_root, source=source_root, live=live)
     if _overlaps(destination_root, source_root):
         raise BackupError("Keep the backup destination outside the persistent-data tree.")
     try:
@@ -324,13 +403,17 @@ def create_backup(data_dir: str | Path, destination: str | Path, *,
         payload_dir.mkdir(mode=0o700)
         entries = []
         with _consistent_snapshot_locks(source_root, existing_only=guarded, lock_profile=lock_profile):
+            policy = _verify_reviewed_inventory(source_root, expected_inventory_sha256) if guarded else {}
             inventory = _snapshot_inventory(source_root)
             if guarded and (source_root / "applications.json" not in inventory
                             or inventory[source_root / "applications.json"][2] <= 0
-                            or inventory_digest(source_root, inventory) != expected_inventory_sha256):
+                            or inventory_digest(source_root, inventory, **policy) != expected_inventory_sha256):
                 raise BackupError("Persistent data no longer matches the complete reviewed inventory.")
-            if sum(row[2] for row in inventory.values()) > _MAX_RESTORE_BYTES:
+            payload_bytes = sum(row[2] for row in inventory.values())
+            if payload_bytes > _MAX_RESTORE_BYTES:
                 raise BackupError("The persistent-data inventory exceeds the configured restore size limit.")
+            if shutil.disk_usage(destination_root).free < 2 * payload_bytes + len(inventory) * 1024 + 1024**2:
+                raise BackupError("Insufficient recovery staging capacity for a consistent snapshot.")
             _validate_path_set([p.relative_to(source_root).as_posix() for p in inventory] + [_MANIFEST, _ARCHIVE_METADATA])
             for source in inventory:
                 relative = source.relative_to(source_root)
@@ -338,6 +421,10 @@ def create_backup(data_dir: str | Path, destination: str | Path, *,
                 entries.append({"path": relative.as_posix(), "sha256": digest, "size_bytes": size})
             if inventory != _snapshot_inventory(source_root):
                 raise BackupError("Persistent data changed during the snapshot; no backup was published.")
+            if guarded:
+                _verify_reviewed_inventory(source_root, expected_inventory_sha256)
+            if live:
+                _require_live_source(source_root, True)
 
         manifest = {"schema_version": 1, "files": entries}
         archive_metadata = {
@@ -524,13 +611,12 @@ def verify_backup(archive_path: str | Path) -> dict:
 
 def restore_backup(archive_path: str | Path, destination: str | Path) -> dict:
     """Restore only into a new isolated directory; never merge or overwrite data."""
+    if _railway_context():
+        raise BackupError("Restore requires an isolated runtime without Railway service configuration.")
     target = Path(os.path.abspath(destination))
     # Never stage a restoration on the Railway live mount, even if the mount
     # is absent, or inside a differently configured application's live root.
-    protected = [Path(os.path.abspath("/data"))]
-    if live_root := os.getenv("JOBINJA_DATA_DIR"):
-        protected.append(Path(os.path.abspath(live_root)))
-    if any(target.is_relative_to(root) for root in protected):
+    if any(_overlaps(target, root) for root in _protected_roots()):
         raise BackupError("Restore destination must be outside the live data directory.")
     archive = Path(archive_path)
     verification = verify_backup(archive)
@@ -772,11 +858,12 @@ def create_encrypted_backup(data_dir: str | Path, destination: str | Path, recip
     This is not a recovery acceptance: the offline key holder must independently
     retrieve, authenticate and restore the ciphertext before relying on it.
     """
-    source, target, scratch = _unredirected(data_dir), _unredirected(destination), _private_scratch(scratch_dir)
+    source, target, scratch = _unredirected(data_dir), _unredirected(destination), _unredirected(scratch_dir)
+    live = _require_live_source(source, expected_inventory_sha256 is not None)
+    _check_destination(target, source=source, live=live)
+    _check_destination(scratch, source=source, live=live)
+    scratch = _private_scratch(scratch)
     certificate = _unredirected(recipient_certificate)
-    live_mount = Path(os.path.abspath("/data"))
-    if _overlaps(target, live_mount) or _overlaps(scratch, live_mount):
-        raise BackupError("Keep encrypted destination and plaintext scratch outside the live mount.")
     if not certificate.is_file() or any(_overlaps(a, b) for a, b in ((source, target), (source, scratch), (target, scratch))):
         raise BackupError("Keep source, private scratch and encrypted destination separate; supply a recipient certificate.")
     fingerprint = _recipient_fingerprint(certificate)
@@ -799,8 +886,11 @@ def create_encrypted_backup(data_dir: str | Path, destination: str | Path, recip
             if _recipient_fingerprint(frozen_certificate) != fingerprint:
                 raise BackupError("Public recovery certificate changed during backup.")
             receipt = create_backup(source, Path(temporary) / "snapshot",
-                                    expected_inventory_sha256=expected_inventory_sha256, lock_profile=lock_profile)
+                                    expected_inventory_sha256=expected_inventory_sha256, lock_profile=lock_profile,
+                                    _encrypted_staging=True)
             archive = Path(receipt["archive_path"])
+            if shutil.disk_usage(target).free < archive.stat().st_size + 1024**2:
+                raise BackupError("Insufficient ciphertext destination capacity.")
             staging = Path(tempfile.mkdtemp(prefix=".jobinja-encrypted-", dir=target))
             try:
                 encrypted = staging / "backup.cms"
@@ -839,6 +929,8 @@ def restore_encrypted_backup(ciphertext: str | Path, destination: str | Path, re
                              private_key: str | Path, scratch_dir: str | Path, *, expected_sha256: str,
                              passphrase: str | None = None) -> dict:
     """Authenticate encrypted bytes and restore only to a new isolated directory."""
+    if _railway_context():
+        raise BackupError("Restore requires an isolated runtime without Railway service configuration.")
     encrypted, target, scratch = _unredirected(ciphertext), _unredirected(destination), _private_scratch(scratch_dir)
     certificate, key = _unredirected(recipient_certificate), _unredirected(private_key)
     if (not key.is_file() or not certificate.is_file() or key.is_relative_to(encrypted.parent)
@@ -848,10 +940,7 @@ def restore_encrypted_backup(ciphertext: str | Path, destination: str | Path, re
     _private_scratch(key.parent)
     if _overlaps(scratch, target) or _overlaps(scratch, encrypted.parent):
         raise BackupError("Keep encrypted input, private scratch and restore destination separate.")
-    protected = [Path(os.path.abspath("/data"))]
-    if live_root := os.getenv("JOBINJA_DATA_DIR"):
-        protected.append(Path(os.path.abspath(live_root)))
-    if any(_overlaps(root, scratch) or target.is_relative_to(root) for root in protected):
+    if any(_overlaps(root, scratch) or _overlaps(target, root) for root in _protected_roots()):
         raise BackupError("Restore destination and scratch must be outside the live data directory.")
     if target.exists():
         raise BackupError("Restore destination already exists; choose a new empty path.")
