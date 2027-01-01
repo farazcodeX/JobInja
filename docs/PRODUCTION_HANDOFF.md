@@ -283,6 +283,9 @@ Record the private receipt (ciphertext, archive and manifest digests, counts,
 size and recipient fingerprint). Transfer only ciphertext to the authorized
 independent destination and independently retrieve and verify its SHA-256.
 Do not place plaintext, source inventory, private paths or recovery keys in Git.
+The archive verifier requires the supported version-1 schema in both the
+manifest and archive metadata; a missing, boolean, or unsupported metadata
+schema is rejected even if the payload hashes and sidecar agree.
 The backup is not independently recoverable until a separate restore passes.
 After separate restore authorization, on an isolated machine with the owner-held
 key, use the exact retrieved ciphertext:
