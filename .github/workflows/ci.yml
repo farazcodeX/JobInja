@@ -123,6 +123,6 @@ jobs:
             $opensslDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           }
       - name: Native Windows storage, ACL, upload, export and recovery tests
-        run: python -m pytest -q -ra tests/test_storage.py tests/test_backup.py tests/test_workflow.py tests/test_private_directory.py tests/test_resume.py tests/test_reporting.py tests/test_manual_intake.py tests/test_scans.py tests/test_launchers.py tests/test_operations.py tests/test_workbench.py tests/test_product_integration.py tests/test_deployment_integrity.py tests/test_health.py tests/test_n8n_workflow.py tests/test_n8n_intake.py
+        run: python -m pytest -q -ra tests/test_storage.py tests/test_backup.py tests/test_workflow.py tests/test_private_directory.py tests/test_resume.py tests/test_reporting.py tests/test_manual_intake.py tests/test_scans.py tests/test_launchers.py tests/test_operations.py tests/test_workbench.py tests/test_product_integration.py tests/test_deployment_integrity.py tests/test_health.py tests/test_n8n_workflow.py tests/test_n8n_intake.py tests/test_download_pipeline.py::test_encrypted_restore_preserves_two_document_types_and_health
       - name: Native batch launcher and loopback HTTP smoke
         run: python tests/launcher_http_smoke.py --windows-launcher

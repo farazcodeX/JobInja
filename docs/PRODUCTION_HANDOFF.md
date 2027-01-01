@@ -179,7 +179,7 @@ The existing browser adapter requires an authorized private browser profile and 
 
 ### Production acceptance checklist
 
-- [ ] Execute `backup` to a separately mounted destination; retain the output metadata and confirm `independent_destination: true`.
+- [ ] Execute `backup` to a separately mounted destination; retain the output metadata and confirm `destination_device_matches_data: false`; independently verify destination failure boundary, retention, quota, and retrieval. The local receipt leaves `independent_destination: null` because a device ID alone cannot establish independence.
 - [ ] Run `verify` and `restore` to a new isolated directory; inspect restored records, report and original-file hashes.
 - [ ] Confirm the Gemini cache directory is private and the HR approval flag/rubrics remain unchanged; keep real-CV evaluation opt-in.
 - [ ] Confirm pagination and dashboard layout in supported desktop, tablet and mobile browsers.
@@ -208,3 +208,90 @@ See [current evidence and exact handoff requirements](evidence/REMAINING_LIVE_AC
 The owner authorized `private-acceptance/railway-backups` outside Git, with a separate protected recipient-key directory. The local acceptance test uses standard OpenSSL CMS authenticated AES-256-GCM and verifies the decrypted exact archive through the existing backup/restore pipeline. Plaintext staging and restore validation should remain in restricted temporary RAM storage when capacity permits. Persist ciphertext and its SHA-256, with the original archive SHA-256 separately recorded in the restricted destination; authenticate/decrypt to isolated staging, verify the original digest and manifest before restoring, and never publish failed decryption output. The private recipient key must stay separate from the backup files, outside Git, with access mode 0600. The approved workspace and key share a retention boundary.
 
 The existing production revision predates the backup utility. The normal utility opens source lock files for writing and can create them, so invoking it against this source without first establishing compatible read-only lock coverage would violate the current no-production-data-modification gate. The approved CLI control plane and read-only dashboard succeeded, but filesystem SFTP failed hostname resolution; native manual backups require Pro. No genuine backup or isolated production restore exists. See [verified evidence and the exact recovery requirement](evidence/REMAINING_LIVE_ACCEPTANCE_2026-12-26.md#26-december-2026--approved-railway-access-and-encrypted-destination-follow-up).
+
+### Reviewed legacy-volume recovery preflight
+
+The provider's deployment metadata and a successful HTTP response do not prove
+runtime provenance or that application data is on the persistent mount. On the
+owner's already authorized SSH workstation, first verify the service, deployment,
+configured volume and AutoDeploy setting through the official Railway UI. In the
+running Linux container, use `python --version` and `ps -eo pid,comm` to identify
+the Gunicorn worker without disclosing command-line arguments. With Python 3.12+
+run the reviewed standalone `jobinja/recovery_inventory.py` via standard input
+(`python - --pid <worker-pid>`; supply the script from the reviewed checkout via
+the interactive shell's heredoc or supported SSH stdin). This does not install
+anything, write files, acquire locks, or read persistent payload contents.
+
+Keep the resulting JSON private. Compare the allowlisted source file hashes
+with the provider's source revision using `git show <sha>:<path> | sha256sum`.
+Neither a matching file hash nor a process environment SHA alone proves which
+code was loaded. If the deployed revision has no provenance endpoint, runtime
+provenance remains unverified. Confirm the effective root is on the attached
+mount, the inventory is complete, the required artifact categories are present,
+and the filesystem accounting and exclusions are explained. An initialized
+nonempty applications file is not proof that its dataset is legitimately empty.
+The metadata-only preflight cannot establish record counts or JSON validity;
+those are checked in the separately authorized isolated restore. The total
+directory count includes the inspected root, and regular-file counts include
+excluded regular entries. A separate metadata recheck detects ordinary concurrent
+changes; it is not an atomic snapshot. A changing or incomplete inventory has
+no approval digest. The approval digest binds all observed metadata, including regular excluded entries and directories; a distinct selected-file digest checks the payload snapshot. The approval digest also binds effective scan/workflow/approval store
+configuration; never reuse an old digest or one computed with different settings.
+`PREFLIGHT_METADATA_COMPLETE` is not backup readiness: the preflight explicitly
+reports `backup_readiness: NOT_ESTABLISHED`, and does not establish key custody,
+destination quota, writer compatibility, or authorization.
+
+**Only after reviewing this evidence and obtaining separate backup approval:**
+use the reviewed recovery code in the running container without replacing the
+deployed application. The legacy profile is valid only for a verified deployment
+whose application and scan writers use the existing `applications.json.lock`
+and `scans.lock`; it refuses current-state layouts or custom store names.
+The current profile requires the actual existing application, scan, workflow
+and job writer locks. Legacy additionally rejects current-only lock files even if
+the corresponding JSON does not yet exist. An external approval registry,
+unexpected writes, unexplained exclusions, a missing lock, unknown mount,
+or an unverified root blocks backup. The encrypted command rechecks included
+and excluded metadata while coordinating writers. In a Railway service context
+the source must equal the effective configured root on the actual reviewed
+`/data` mount: a fallback, ambiguous mount, or source-device staging alias is
+rejected before publishing. The normal plaintext backup command cannot be used
+for a live source. Restores reject Railway service context and must run on a
+separate isolated machine. Re-run preflight if inventory metadata changes; never create
+missing lock files or stop writers to make the guard succeed. Ensure the private
+scratch has enough free capacity, is outside the live volume on a different
+filesystem, and has restricted access. Local free-space checks reject insufficient
+snapshot/ciphertext staging capacity; they do not prove external quota or
+retention. A separate destination must have independently verified capacity, access,
+retention and ciphertext retrieval. Confirm the public certificate fingerprint
+with the custodian of the offline recovery key.
+
+```sh
+python scripts/jobinja_backup.py backup-encrypted \
+  --data-dir "$REVIEWED_DATA_ROOT" --destination "$PRIVATE_CIPHERTEXT_STAGING" \
+  --scratch-dir "$PRIVATE_SCRATCH" --recipient-certificate "$PUBLIC_CERT" \
+  --expected-inventory-sha256 "$REVIEWED_INVENTORY_SHA256" \
+  --lock-profile legacy --recipient-sha256 "$APPROVED_CERT_SHA256"
+```
+
+Record the private receipt (ciphertext, archive and manifest digests, counts,
+size and recipient fingerprint). Transfer only ciphertext to the authorized
+independent destination and independently retrieve and verify its SHA-256.
+Do not place plaintext, source inventory, private paths or recovery keys in Git.
+The backup is not independently recoverable until a separate restore passes.
+After separate restore authorization, on an isolated machine with the owner-held
+key, use the exact retrieved ciphertext:
+
+```sh
+python scripts/jobinja_backup.py restore-encrypted "$RETRIEVED_CIPHERTEXT" "$NEW_ISOLATED_ROOT" \
+  --recipient-certificate "$PUBLIC_CERT" --private-key "$OFFLINE_KEY_PATH" \
+  --scratch-dir "$PRIVATE_SCRATCH" --expected-sha256 "$CIPHERTEXT_SHA256" --prompt-passphrase
+```
+
+Ensure the isolated app has no production credentials, live integrations or
+network-facing listener. Compare every manifest entry, record count, original
+file digest, restored report and health/read-only application access with the
+approved inventory. Check provenance of the isolated application itself; never
+restore into the attached live mount. Synthetic fixtures, including an encrypted
+two-document restore that verifies legacy identity projection, test engineering
+readiness only; they do not prove production recoverability or independent key
+custody.

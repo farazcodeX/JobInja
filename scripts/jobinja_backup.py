@@ -31,6 +31,11 @@ def main(argv=None) -> int:
     encrypted_backup.add_argument("--destination", required=True)
     encrypted_backup.add_argument("--recipient-certificate", required=True)
     encrypted_backup.add_argument("--scratch-dir", required=True)
+    encrypted_backup.add_argument("--expected-inventory-sha256",
+                                 help="Require the exact reviewed metadata-only production inventory; never create missing writer locks")
+    encrypted_backup.add_argument("--recipient-sha256", help="Owner-approved public certificate SHA-256 fingerprint")
+    encrypted_backup.add_argument("--lock-profile", choices=("current", "legacy"), default="current",
+                                 help="Legacy only for independently verified legacy source with the two legacy writer locks")
     encrypted_restore = commands.add_parser("restore-encrypted", help="authenticate and restore to a new isolated directory")
     encrypted_restore.add_argument("archive")
     encrypted_restore.add_argument("destination")
@@ -46,7 +51,9 @@ def main(argv=None) -> int:
                 raise BackupError("Set JOBINJA_BACKUP_DIR or pass --destination.")
             result = create_backup(args.data_dir, args.destination)
         elif args.command == "backup-encrypted":
-            result = create_encrypted_backup(args.data_dir, args.destination, args.recipient_certificate, args.scratch_dir)
+            result = create_encrypted_backup(args.data_dir, args.destination, args.recipient_certificate, args.scratch_dir,
+                                             expected_inventory_sha256=args.expected_inventory_sha256,
+                                             lock_profile=args.lock_profile, expected_recipient_sha256=args.recipient_sha256)
         elif args.command == "restore-encrypted":
             if args.prompt_passphrase and not sys.stdin.isatty():
                 raise BackupError("A private interactive terminal is required for a key passphrase.")
