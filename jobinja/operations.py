@@ -13,6 +13,7 @@ from pathlib import Path
 import json
 import os
 import stat
+import shutil
 import sys
 import tempfile
 import time
@@ -24,6 +25,7 @@ from jobinja.health import (
 )
 from jobinja.private_directory import directory_accessible, private_directory
 from jobinja.publication import publication_destination
+from jobinja.resume import MAX_RESUME_BYTES
 
 MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
 CORE_PACKAGES = {
@@ -60,6 +62,7 @@ REASONS = frozenset({
     "runtime_supported", "runtime_non_target", "runtime_unsupported",
     "dependencies_match", "dependencies_missing", "dependencies_mismatch",
     "private_accessible", "unsafe_or_unwritable", "new_archive", "snapshot_valid",
+    "storage_near_capacity", "storage_capacity_exhausted", "storage_capacity_unverified",
     "snapshot_invalid", "snapshot_limit", "document_probe_required", "document_dependency_missing",
     "browser_dependency_missing", "browser_path_invalid", "browser_not_selected",
     "browser_installed_unverified", "browser_channel_unverified", "browser_missing",
@@ -123,6 +126,23 @@ def _private_existing(path: Path) -> bool:
         return directory_accessible(path)
     except (OSError, ValueError, RuntimeError):
         return False
+
+
+def _storage_capacity(path: Path) -> tuple[str, str]:
+    """Classify filesystem headroom; metadata only, not a write or quota probe."""
+    try:
+        usage = shutil.disk_usage(path)
+        if usage.total <= 0 or not 0 <= usage.free <= usage.total:
+            return "NOT_VERIFIED", "storage_capacity_unverified"
+        if usage.free == 0:
+            return "BLOCKED", "storage_capacity_exhausted"
+        # Warn at 10% remaining or when a single maximum-size original could
+        # exhaust the available space. This is a diagnostic, not a reservation.
+        if usage.free * 10 <= usage.total or usage.free <= MAX_RESUME_BYTES:
+            return "DEGRADED", "storage_near_capacity"
+        return "READY", "private_accessible"
+    except (OSError, ValueError, RuntimeError):
+        return "NOT_VERIFIED", "storage_capacity_unverified"
 
 
 def inspect_browser(binary: str | None, channel: str | None) -> tuple[str, str]:
@@ -203,8 +223,8 @@ def report(config: dict, data_dir: Path, *, store_paths: tuple[Path, ...],
         add("dependencies", "READY", "dependencies_match")
 
     storage_ok = _private_existing(data_dir)
-    add("storage", "READY" if storage_ok else "BLOCKED",
-        "private_accessible" if storage_ok else "unsafe_or_unwritable")
+    add("storage", *(_storage_capacity(data_dir) if storage_ok else
+                     ("BLOCKED", "unsafe_or_unwritable")))
     try:
         if not storage_ok:
             raise ValueError("Storage unavailable")
