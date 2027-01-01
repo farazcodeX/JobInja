@@ -93,7 +93,7 @@ def inspect_inventory(root: Path, *, scan_name="scans.json", workflow_name="work
               "excluded_file_count": 0, "excluded_bytes": 0, "allocated_bytes": 0,
               "regular_file_count": 0, "directory_count": 0, "changed_entries": 0,
               "unsafe_entries": 0, "metadata_errors": 0, "categories": {},
-              "inventory_sha256": None, "directories": {"other": 0, "excluded": 0, "resume_tree": 0}, "file_types": {},
+              "inventory_sha256": None, "selected_inventory_sha256": None, "directories": {"other": 0, "excluded": 0, "resume_tree": 0}, "file_types": {},
               "expected": {}}
     inventory = {}
     observed = {}
@@ -187,10 +187,17 @@ def inspect_inventory(root: Path, *, scan_name="scans.json", workflow_name="work
         }
         result["complete"] = not (result["metadata_errors"] or result["unsafe_entries"] or result["changed_entries"])
         if result["complete"] and result["expected"]["applications"]:
-            result["inventory_sha256"] = inventory_digest(root, inventory, scan_name=scan_name,
+            # The approval binds every observed entry, not only the payload.
+            # Keep a separate selected-file digest for the snapshot comparison.
+            result["inventory_sha256"] = inventory_digest(root, observed, scan_name=scan_name,
                                                           workflow_name=workflow_name, approval=approval)
+            result["selected_inventory_sha256"] = inventory_digest(root, inventory, scan_name=scan_name,
+                                                                   workflow_name=workflow_name, approval=approval)
     except (OSError, ValueError, RuntimeError):
         result["metadata_errors"] += 1
+        result["complete"] = False
+        result["inventory_sha256"] = None
+        result["selected_inventory_sha256"] = None
     return result
 
 
@@ -343,6 +350,7 @@ def inspect_runtime(pid: int, expected_mount: Path = Path("/data")) -> dict:
             result["mount_matches"] = False
             result["inventory"]["complete"] = False
             result["inventory"]["inventory_sha256"] = None
+            result["inventory"]["selected_inventory_sha256"] = None
         if (result["mount_matches"] and result["inventory"]["inventory_sha256"]
                 and not result["external_approval_registry"]
                 and result["inventory"]["expected"]["approval_registry"] is not False):

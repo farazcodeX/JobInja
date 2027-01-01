@@ -179,7 +179,7 @@ The existing browser adapter requires an authorized private browser profile and 
 
 ### Production acceptance checklist
 
-- [ ] Execute `backup` to a separately mounted destination; retain the output metadata and confirm `independent_destination: true`.
+- [ ] Execute `backup` to a separately mounted destination; retain the output metadata and confirm `destination_device_matches_data: false`; independently verify destination failure boundary, retention, quota, and retrieval. The local receipt leaves `independent_destination: null` because a device ID alone cannot establish independence.
 - [ ] Run `verify` and `restore` to a new isolated directory; inspect restored records, report and original-file hashes.
 - [ ] Confirm the Gemini cache directory is private and the HR approval flag/rubrics remain unchanged; keep real-CV evaluation opt-in.
 - [ ] Confirm pagination and dashboard layout in supported desktop, tablet and mobile browsers.
@@ -235,7 +235,7 @@ those are checked in the separately authorized isolated restore. The total
 directory count includes the inspected root, and regular-file counts include
 excluded regular entries. A separate metadata recheck detects ordinary concurrent
 changes; it is not an atomic snapshot. A changing or incomplete inventory has
-no approval digest. The digest also binds effective scan/workflow/approval store
+no approval digest. The approval digest binds all observed metadata, including regular excluded entries and directories; a distinct selected-file digest checks the payload snapshot. The approval digest also binds effective scan/workflow/approval store
 configuration; never reuse an old digest or one computed with different settings.
 `PREFLIGHT_METADATA_COMPLETE` is not backup readiness: the preflight explicitly
 reports `backup_readiness: NOT_ESTABLISHED`, and does not establish key custody,

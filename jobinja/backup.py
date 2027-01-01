@@ -150,7 +150,7 @@ def _check_destination(path: Path, *, source: Path | None = None, live=False) ->
             raise BackupError("Could not verify the recovery destination filesystem.") from None
 
 
-def _verify_reviewed_inventory(source: Path, digest: str) -> dict:
+def _verify_reviewed_inventory(source: Path, digest: str) -> tuple[dict, str]:
     scan_name = os.getenv("JOBINJA_SCAN_STORE_NAME", "scans.json")
     workflow_name = os.getenv("JOBINJA_WORKFLOW_STORE_NAME", "workflow.json")
     approval = None
@@ -164,7 +164,7 @@ def _verify_reviewed_inventory(source: Path, digest: str) -> dict:
     if (not observation["complete"] or observation["inventory_sha256"] != digest
             or observation["expected"]["approval_registry"] is False):
         raise BackupError("Persistent data no longer matches the complete reviewed inventory.")
-    return policy
+    return policy, observation["selected_inventory_sha256"]
 
 
 def _publish_directory(staging: Path, target: Path) -> None:
@@ -403,11 +403,11 @@ def create_backup(data_dir: str | Path, destination: str | Path, *,
         payload_dir.mkdir(mode=0o700)
         entries = []
         with _consistent_snapshot_locks(source_root, existing_only=guarded, lock_profile=lock_profile):
-            policy = _verify_reviewed_inventory(source_root, expected_inventory_sha256) if guarded else {}
+            policy, selected_digest = _verify_reviewed_inventory(source_root, expected_inventory_sha256) if guarded else ({}, None)
             inventory = _snapshot_inventory(source_root)
             if guarded and (source_root / "applications.json" not in inventory
                             or inventory[source_root / "applications.json"][2] <= 0
-                            or inventory_digest(source_root, inventory, **policy) != expected_inventory_sha256):
+                            or inventory_digest(source_root, inventory, **policy) != selected_digest):
                 raise BackupError("Persistent data no longer matches the complete reviewed inventory.")
             payload_bytes = sum(row[2] for row in inventory.values())
             if payload_bytes > _MAX_RESTORE_BYTES:
@@ -465,7 +465,7 @@ def create_backup(data_dir: str | Path, destination: str | Path, *,
             "uncompressed_size_bytes": sum(entry["size_bytes"] for entry in entries),
             "reviewed_inventory_sha256": expected_inventory_sha256,
             "verification_status": "verified",
-            "independent_destination": os.stat(destination_root).st_dev != os.stat(source_root).st_dev,
+            "independent_destination": None,  # Separate device does not establish independent retention or retrieval.
             "destination_device_matches_data": os.stat(destination_root).st_dev == os.stat(source_root).st_dev,
         }
         (temp_dir / "metadata.json").write_text(

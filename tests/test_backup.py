@@ -34,7 +34,8 @@ def test_backup_verifies_payload_excludes_secrets_and_restores_isolated(tmp_path
     assert result["verification_status"] == "verified"
     assert result["file_count"] == 3
     assert result["archive_size_bytes"] == archive.stat().st_size
-    assert result["independent_destination"] is (archive.stat().st_dev != data.stat().st_dev)
+    assert result["independent_destination"] is None
+    assert result["destination_device_matches_data"] is (archive.stat().st_dev == data.stat().st_dev)
     verified = verify_backup(archive)
     assert verified["verified"] and verified["file_count"] == 3
 
@@ -919,3 +920,43 @@ def test_reviewed_live_source_requires_encryption_and_off_mount_staging(tmp_path
         backup.create_encrypted_backup(source, mount / "ciphertext", tmp_path / "public.crt",
                                        tmp_path / "scratch", expected_inventory_sha256=digest)
     assert not (tmp_path / "plaintext").exists() and not (mount / "ciphertext").exists()
+
+
+@pytest.mark.parametrize("change", ["excluded_file", "excluded_directory"])
+def test_review_digest_binds_exclusions(tmp_path, change):
+    from jobinja.recovery_inventory import inspect_inventory
+    data = tmp_path / "source"
+    data.mkdir()
+    (data / "applications.json").write_text('{"version":2,"records":[]}')
+    for name in ("applications.json.lock", "scans.lock"):
+        (data / name).touch()
+    excluded = data / "logs"
+    excluded.mkdir()
+    entry = excluded / "synthetic.log"
+    entry.write_text("before")
+    old = inspect_inventory(data)
+    if change == "excluded_file":
+        entry.write_text("changed")
+    else:
+        (excluded / "nested").mkdir()
+    new = inspect_inventory(data)
+    assert new["complete"] and old["complete"]
+    assert old["selected_inventory_sha256"] == new["selected_inventory_sha256"]
+    assert old["inventory_sha256"] != new["inventory_sha256"]
+    with pytest.raises(BackupError, match="complete reviewed inventory"):
+        create_backup(data, tmp_path / "backup", expected_inventory_sha256=old["inventory_sha256"], lock_profile="legacy")
+    assert not list((tmp_path / "backup").iterdir())
+
+
+def test_inventory_digest_failure_is_incomplete(tmp_path, monkeypatch):
+    from jobinja import recovery_inventory
+    data = tmp_path / "source"
+    data.mkdir()
+    (data / "applications.json").write_text('{"version":2,"records":[]}')
+    def fail(*args, **kwargs):
+        raise OSError("synthetic metadata failure")
+    monkeypatch.setattr(recovery_inventory, "inventory_digest", fail)
+    result = recovery_inventory.inspect_inventory(data)
+    assert not result["complete"]
+    assert result["metadata_errors"] == 1
+    assert result["inventory_sha256"] is None and result["selected_inventory_sha256"] is None
