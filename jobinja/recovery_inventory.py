@@ -48,6 +48,11 @@ def _excluded(relative: Path, *, is_dir: bool) -> bool:
 
 
 
+def _configured_store_conflict(scan_name: str, workflow_name: str) -> bool:
+    """Configured authoritative stores must never match privacy exclusions."""
+    return any(_excluded(Path(name), is_dir=False) for name in (scan_name, workflow_name))
+
+
 def inventory_digest(root: Path, inventory: dict, *, scan_name="scans.json",
                      workflow_name="workflow.json", approval: Path | None = None) -> str:
     """Bind selected metadata to the root and effective persistent-store layout."""
@@ -94,7 +99,8 @@ def inspect_inventory(root: Path, *, scan_name="scans.json", workflow_name="work
               "regular_file_count": 0, "directory_count": 0, "changed_entries": 0,
               "unsafe_entries": 0, "metadata_errors": 0, "categories": {},
               "inventory_sha256": None, "selected_inventory_sha256": None, "directories": {"other": 0, "excluded": 0, "resume_tree": 0}, "file_types": {},
-              "expected": {}}
+              "expected": {},
+              "configured_store_conflict": _configured_store_conflict(scan_name, workflow_name)}
     inventory = {}
     observed = {}
     seen = 0
@@ -185,7 +191,8 @@ def inspect_inventory(root: Path, *, scan_name="scans.json", workflow_name="work
             "excel": root / "report.xlsx" in inventory,
             "approval_registry": None if approval is None else root / approval in inventory,
         }
-        result["complete"] = not (result["metadata_errors"] or result["unsafe_entries"] or result["changed_entries"])
+        result["complete"] = not (result["metadata_errors"] or result["unsafe_entries"] or result["changed_entries"]
+                                  or result["configured_store_conflict"])
         if result["complete"] and result["expected"]["applications"]:
             # The approval binds every observed entry, not only the payload.
             # Keep a separate selected-file digest for the snapshot comparison.
