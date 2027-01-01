@@ -549,3 +549,140 @@ def test_verify_rejects_invalid_or_missing_sidecar(tmp_path):
     sidecar.unlink()
     with pytest.raises(BackupError, match="sidecar is missing"):
         verify_backup(archive)
+
+
+def test_reviewed_inventory_binds_snapshot_without_changing_source_locks(tmp_path):
+    from jobinja.recovery_inventory import inspect_inventory
+    data = tmp_path / "source"
+    data.mkdir()
+    (data / "applications.json").write_text('{"version":2,"records":[]}')
+    (data / "resumes").mkdir()
+    (data / "resumes" / "SYNTHETIC_PRIVATE_NAME.pdf").write_bytes(b"synthetic pdf")
+    (data / ".env").write_text("SYNTHETIC_PRIVATE_SECRET")
+    for name in ("applications.json.lock", "scans.lock"):
+        (data / name).touch()
+    initial = {p.relative_to(data): (p.stat().st_mtime_ns, p.read_bytes())
+               for p in data.rglob("*") if p.is_file()}
+    inventory = inspect_inventory(data)
+    assert inventory["complete"] and inventory["expected"]["applications"]
+    assert inventory["selected_file_count"] == 2 and inventory["excluded_file_count"] == 3
+    assert inventory["categories"]["original_pdf"]["files"] == 1
+    assert "SYNTHETIC_PRIVATE" not in json.dumps(inventory)
+    digest = inventory["inventory_sha256"]
+    result = create_backup(data, tmp_path / "backups", expected_inventory_sha256=digest, lock_profile="legacy")
+    assert result["reviewed_inventory_sha256"] == digest
+    assert result["file_count"] == 2
+    assert verify_backup(result["archive_path"])["manifest_sha256"] == result["manifest_sha256"]
+    assert initial == {p.relative_to(data): (p.stat().st_mtime_ns, p.read_bytes())
+                       for p in data.rglob("*") if p.is_file()}
+    (data / "resumes" / "SYNTHETIC_PRIVATE_NAME.pdf").write_bytes(b"changed")
+    with pytest.raises(BackupError, match="reviewed inventory"):
+        create_backup(data, tmp_path / "changed", expected_inventory_sha256=digest, lock_profile="legacy")
+    assert not list((tmp_path / "changed").iterdir())
+
+
+def test_guarded_backup_refuses_missing_writer_locks_and_unexplained_partial_inventory(tmp_path):
+    from jobinja.recovery_inventory import inspect_inventory
+    data = tmp_path / "source"
+    data.mkdir()
+    (data / "report.xlsx").write_bytes(b"fixture")
+    incomplete = inspect_inventory(data)
+    assert incomplete["complete"] and not incomplete["expected"]["applications"]
+    assert incomplete["inventory_sha256"] is None
+    (data / "applications.json").write_text('{"version":2,"records":[]}')
+    guard = inspect_inventory(data)["inventory_sha256"]
+    with pytest.raises(BackupError, match="existing writer lock"):
+        create_backup(data, tmp_path / "backup", expected_inventory_sha256=guard, lock_profile="legacy")
+    assert not list(data.glob("*.lock"))
+    assert not list((tmp_path / "backup").iterdir())
+
+
+@pytest.mark.parametrize("member,limit", [("backup-manifest.json", "_MAX_MANIFEST_BYTES"),
+                                           ("backup-metadata.json", "_MAX_METADATA_BYTES")])
+def test_archive_rejects_oversized_metadata_before_decompression(tmp_path, monkeypatch, member, limit):
+    from jobinja import backup
+    data = tmp_path / "source"
+    data.mkdir()
+    (data / "applications.json").write_text('{"version":2,"records":[]}')
+    result = create_backup(data, tmp_path / "backups")
+    archive = Path(result["archive_path"])
+    with zipfile.ZipFile(archive) as bundle:
+        size = bundle.getinfo(member).file_size
+    monkeypatch.setattr(backup, limit, size - 1)
+    def unsafe_crc(*args, **kwargs):
+        pytest.fail("oversized manifest or metadata was decompressed")
+    monkeypatch.setattr(zipfile.ZipFile, "testzip", unsafe_crc)
+    with pytest.raises(BackupError, match="metadata exceeds"):
+        verify_backup(archive)
+
+
+def test_inventory_refuses_redirected_tree_and_never_opens_payload(tmp_path, monkeypatch):
+    from jobinja.recovery_inventory import inspect_inventory
+    data = tmp_path / "source"
+    data.mkdir()
+    (data / "applications.json").write_text('{"version":2,"records":[]}')
+    other = tmp_path / "private"
+    other.mkdir()
+    try:
+        (data / "redirect").symlink_to(other, target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlink creation unavailable on this platform")
+    def forbid(*args, **kwargs):
+        pytest.fail("metadata-only preflight read a payload")
+    monkeypatch.setattr(Path, "open", forbid)
+    result = inspect_inventory(data)
+    assert not result["complete"] and result["unsafe_entries"] == 1
+    assert result["inventory_sha256"] is None
+
+
+def test_encrypted_backup_rejects_recipient_mismatch_before_snapshot(encrypted_recovery_fixture, tmp_path, monkeypatch):
+    from jobinja import backup
+    data, scratch, certificate, _, _, receipt = encrypted_recovery_fixture
+    assert len(receipt["recipient_sha256"]) == 64
+    def forbidden(*args, **kwargs):
+        pytest.fail("unapproved certificate reached plaintext backup")
+    monkeypatch.setattr(backup, "create_backup", forbidden)
+    with pytest.raises(BackupError, match="fingerprint"):
+        backup.create_encrypted_backup(data, tmp_path / "mismatch", certificate, scratch,
+                                       expected_recipient_sha256="0" * 64)
+    assert not (tmp_path / "mismatch").exists()
+    assert not list(scratch.iterdir())
+
+
+def test_backup_rejects_inventory_over_restore_limit_before_copy(tmp_path, monkeypatch):
+    from jobinja import backup
+    data = tmp_path / "source"
+    data.mkdir()
+    (data / "applications.json").write_bytes(b"x" * 100)
+    monkeypatch.setattr(backup, "_MAX_RESTORE_BYTES", 99)
+    def forbidden(*args, **kwargs):
+        pytest.fail("over-limit source was copied")
+    monkeypatch.setattr(backup, "_copy_stable", forbidden)
+    with pytest.raises(BackupError, match="size limit"):
+        backup.create_backup(data, tmp_path / "backup")
+    assert not list((tmp_path / "backup").iterdir())
+
+
+def test_legacy_guard_rejects_current_writer_state(tmp_path):
+    from jobinja.recovery_inventory import inspect_inventory
+    data = tmp_path / "source"
+    data.mkdir()
+    (data / "applications.json").write_text('{"version":1,"records":[]}')
+    (data / "jobs.json").write_text('{}')
+    for lock in ("applications.json.lock", "scans.lock"):
+        (data / lock).touch()
+    digest = inspect_inventory(data)["inventory_sha256"]
+    with pytest.raises(BackupError, match="legacy lock profile"):
+        create_backup(data, tmp_path / "backup", expected_inventory_sha256=digest, lock_profile="legacy")
+    assert not list((tmp_path / "backup").iterdir())
+
+
+def test_runtime_preflight_rejects_unrelated_process():
+    import os
+    from jobinja.recovery_inventory import inspect_runtime, _mount_for
+    result = inspect_runtime(os.getpid())
+    assert result["status"] == "UNVERIFIED"
+    assert result["inventory"] is None
+    mounts = [("1", Path("/")), ("2", Path("/data")), ("3", Path("/data/nested"))]
+    assert _mount_for(Path("/data/apps"), mounts) == mounts[1]
+    assert _mount_for(Path("/data/nested/apps"), mounts) == mounts[2]
