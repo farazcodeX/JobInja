@@ -579,6 +579,8 @@ def verify_archive(archive_path: str | Path, *, expected_sha256: str | None = No
                     raise BackupError("A backed-up file failed SHA-256 verification.")
             if total_bytes > _MAX_RESTORE_BYTES:
                 raise BackupError("The backup exceeds the configured restore size limit.")
+            if type(metadata.get("schema_version")) is not int or metadata["schema_version"] != 1:
+                raise BackupError("The backup metadata has an unsupported schema.")
             if type(metadata.get("file_count")) is not int or metadata["file_count"] != len(expected):
                 raise BackupError("Backup metadata and manifest file counts disagree.")
             return {
