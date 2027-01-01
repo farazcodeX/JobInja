@@ -1008,3 +1008,24 @@ def test_safe_configured_stores_are_preserved(tmp_path, monkeypatch):
     restore_backup(result["archive_path"], target)
     for name, content in files.items():
         assert (target / name).read_text() == content
+
+
+@pytest.mark.parametrize("metadata", [{"file_count": 1}, {"schema_version": 999, "file_count": 1},
+                                      {"schema_version": True, "file_count": 1}])
+def test_verify_rejects_missing_or_unsupported_archive_metadata_schema(tmp_path, metadata):
+    archive = tmp_path / "backup.zip"
+    payload = b"synthetic-only"
+    manifest = {"schema_version": 1, "files": [
+        {"path": "applications.json", "sha256": hashlib.sha256(payload).hexdigest(), "size_bytes": len(payload)}
+    ]}
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("applications.json", payload)
+        bundle.writestr("backup-manifest.json", json.dumps(manifest))
+        bundle.writestr("backup-metadata.json", json.dumps(metadata))
+    _sidecar(archive)
+    with pytest.raises(BackupError, match="metadata has an unsupported schema"):
+        verify_backup(archive)
+    target = tmp_path / "restore"
+    with pytest.raises(BackupError, match="metadata has an unsupported schema"):
+        restore_backup(archive, target)
+    assert not target.exists()
