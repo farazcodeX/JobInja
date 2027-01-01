@@ -231,7 +231,15 @@ mount, the inventory is complete, the required artifact categories are present,
 and the filesystem accounting and exclusions are explained. An initialized
 nonempty applications file is not proof that its dataset is legitimately empty.
 The metadata-only preflight cannot establish record counts or JSON validity;
-those are checked in the separately authorized isolated restore.
+those are checked in the separately authorized isolated restore. The total
+directory count includes the inspected root, and regular-file counts include
+excluded regular entries. A separate metadata recheck detects ordinary concurrent
+changes; it is not an atomic snapshot. A changing or incomplete inventory has
+no approval digest. The digest also binds effective scan/workflow/approval store
+configuration; never reuse an old digest or one computed with different settings.
+`PREFLIGHT_METADATA_COMPLETE` is not backup readiness: the preflight explicitly
+reports `backup_readiness: NOT_ESTABLISHED`, and does not establish key custody,
+destination quota, writer compatibility, or authorization.
 
 **Only after reviewing this evidence and obtaining separate backup approval:**
 use the reviewed recovery code in the running container without replacing the
@@ -239,12 +247,21 @@ deployed application. The legacy profile is valid only for a verified deployment
 whose application and scan writers use the existing `applications.json.lock`
 and `scans.lock`; it refuses current-state layouts or custom store names.
 The current profile requires the actual existing application, scan, workflow
-and job writer locks. An external approval registry, unexpected writes,
-unexplained exclusions, a missing lock, unknown mount, or an unverified root
-blocks backup. Re-run preflight if inventory metadata changes; never create
+and job writer locks. Legacy additionally rejects current-only lock files even if
+the corresponding JSON does not yet exist. An external approval registry,
+unexpected writes, unexplained exclusions, a missing lock, unknown mount,
+or an unverified root blocks backup. The encrypted command rechecks included
+and excluded metadata while coordinating writers. In a Railway service context
+the source must equal the effective configured root on the actual reviewed
+`/data` mount: a fallback, ambiguous mount, or source-device staging alias is
+rejected before publishing. The normal plaintext backup command cannot be used
+for a live source. Restores reject Railway service context and must run on a
+separate isolated machine. Re-run preflight if inventory metadata changes; never create
 missing lock files or stop writers to make the guard succeed. Ensure the private
-scratch has enough free capacity, is outside the live volume, and has restricted
-access. A separate destination must have independently verified capacity, access,
+scratch has enough free capacity, is outside the live volume on a different
+filesystem, and has restricted access. Local free-space checks reject insufficient
+snapshot/ciphertext staging capacity; they do not prove external quota or
+retention. A separate destination must have independently verified capacity, access,
 retention and ciphertext retrieval. Confirm the public certificate fingerprint
 with the custodian of the offline recovery key.
 
