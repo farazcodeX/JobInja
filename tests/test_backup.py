@@ -686,3 +686,21 @@ def test_runtime_preflight_rejects_unrelated_process():
     mounts = [("1", Path("/")), ("2", Path("/data")), ("3", Path("/data/nested"))]
     assert _mount_for(Path("/data/apps"), mounts) == mounts[1]
     assert _mount_for(Path("/data/nested/apps"), mounts) == mounts[2]
+
+
+def test_metadata_inventory_classifies_generated_reports_and_provider_cache(tmp_path):
+    from jobinja.recovery_inventory import inspect_inventory
+    data = tmp_path / "source"
+    data.mkdir()
+    (data / "applications.json").write_text('{"version":2,"records":[]}')
+    for name in ("applications.csv", "report.xlsx", "gemini-evaluation-cache.sqlite3",
+                 "gemini-evaluation-cache.sqlite3-journal", "unknown.synthetic"):
+        (data / name).write_bytes(b"fixture")
+    result = inspect_inventory(data)
+    assert result["complete"] and result["inventory_sha256"]
+    assert result["categories"]["csv"] == {"files": 1, "bytes": 7}
+    assert result["categories"]["excel"]["files"] == 1
+    assert result["categories"]["evaluation_cache"]["files"] == 1
+    assert result["categories"]["evaluation_cache_auxiliary"]["files"] == 1
+    assert result["categories"]["other"]["files"] == 1
+    assert result["file_types"]["sqlite3"] == 1
