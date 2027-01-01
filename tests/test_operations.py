@@ -4,6 +4,8 @@ from io import BytesIO
 import json
 from pathlib import Path
 import subprocess
+import shutil
+from collections import namedtuple
 
 import pytest
 
@@ -59,6 +61,37 @@ def test_fresh_core_checks_are_actual_and_nonmutating(tmp_path, monkeypatch):
         assert support.headers["Cache-Control"] == "no-store"
         assert support.headers["Content-Disposition"] == 'attachment; filename="jobinja-support.json"'
         statuses(support)
+    assert snapshot(cfg["DATA_DIR"]) == before
+
+
+@pytest.mark.parametrize("total,free,state,reason", [
+    (500 * 1024**2, 200 * 1024**2, "READY", "private_accessible"),
+    (500 * 1024**2, 50 * 1024**2, "DEGRADED", "storage_near_capacity"),
+    (100 * 1024**2, 15 * 1024**2, "DEGRADED", "storage_near_capacity"),
+    (500 * 1024**2, 0, "BLOCKED", "storage_capacity_exhausted"),
+    (0, 0, "NOT_VERIFIED", "storage_capacity_unverified"),
+    (None, None, "NOT_VERIFIED", "storage_capacity_unverified"),
+])
+def test_storage_capacity_status_is_read_only_and_sanitized(tmp_path, monkeypatch, total, free, state, reason):
+    cfg = settings(tmp_path)
+    app = create_app(cfg)
+    before = snapshot(cfg["DATA_DIR"])
+    paths = []
+
+    def usage(path):
+        paths.append(Path(path))
+        if total is None:
+            raise OSError("SYNTHETIC_PRIVATE_PATH")
+        return namedtuple("Usage", "total used free")(total, total - free, free)
+
+    monkeypatch.setattr(shutil, "disk_usage", usage)
+    with app.test_client() as client:
+        for endpoint in ("/api/operations", "/api/operations/support"):
+            response = client.get(endpoint, headers=AUTH)
+            row = statuses(response)["storage"]
+            assert (row["state"], row["reason"]) == (state, reason)
+            assert "SYNTHETIC_PRIVATE_PATH" not in response.get_data(as_text=True)
+    assert paths == [Path(cfg["DATA_DIR"])] * 2
     assert snapshot(cfg["DATA_DIR"]) == before
 
 
